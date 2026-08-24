@@ -35,6 +35,9 @@ GLFWOpenGLDriver::GLFWOpenGLDriver (const char* windowTitle, ApplicationContext&
     // set X11-specific hints
     glfwWindowHintString (GLFW_X11_CLASS_NAME, "linux-wallpaperengine");
     glfwWindowHintString (GLFW_X11_INSTANCE_NAME, "linux-wallpaperengine");
+    // wayland equivalent, without it the toplevel has no app_id and compositors
+    // cannot target the window with rules (needed to use window mode as a wallpaper)
+    glfwWindowHintString (GLFW_WAYLAND_APP_ID, "linux-wallpaperengine");
 
     // for forced window mode, we can set some hints that'll help position the window
     if (context.settings.render.mode == Application::ApplicationContext::EXPLICIT_WINDOW) {

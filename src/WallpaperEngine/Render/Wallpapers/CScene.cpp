@@ -392,6 +392,8 @@ void CScene::updateMouse (const glm::ivec4& viewport) {
 
 const Scene& CScene::getScene () const { return *this->getWallpaperData ().as<Scene> (); }
 
+const Properties& CScene::getProperties () const { return this->getWallpaperData ().project.properties; }
+
 int CScene::getWidth () const { return this->m_camera->getWidth (); }
 
 int CScene::getHeight () const { return this->m_camera->getHeight (); }

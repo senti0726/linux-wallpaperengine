@@ -380,14 +380,18 @@ ScriptLayerHandle ScriptEngine::createLayerScript (
 	<< "    get dt()          { var c = globalThis.__sceneCtx; return c ? c.dt   : 0; },\n"
 	<< "    get fps()         { var c = globalThis.__sceneCtx; return c ? c.fps  : 60; },\n"
 	<< "  };\n"
-	// Minimal WE `engine` shim. Real Wallpaper Engine exposes a broad API
-	// (media events, audio buffer, user input); we provide just enough for
-	// the common built-in text scripts to run without ReferenceError.
-	// `frametime` is the per-frame delta in seconds (what InsertFPS reads).
-	<< "  var engine = {\n"
-	<< "    get frametime() { var c = globalThis.__sceneCtx; return c ? c.dt : 0; },\n"
-	<< "    get time()      { var c = globalThis.__sceneCtx; return c ? c.time : 0; },\n"
-	<< "  };\n"
+	// WE `engine` shim. It inherits from the real global engine object so the
+	// whole native API (userProperties, timeOfDay, setInterval, …) stays
+	// reachable - declaring a plain local object here instead would shadow the
+	// global and make every one of those read as undefined, which throws and
+	// kills the layer script before it can assign its text.
+	// `frametime`/`time` are overridden with the per-frame scene values
+	// (what InsertFPS and the clock scripts read).
+	<< "  var engine = Object.create(globalThis.engine || null);\n"
+	<< "  Object.defineProperties(engine, {\n"
+	<< "    frametime: { get: function() { var c = globalThis.__sceneCtx; return c ? c.dt   : 0; } },\n"
+	<< "    time:      { get: function() { var c = globalThis.__sceneCtx; return c ? c.time : 0; } },\n"
+	<< "  });\n"
 	<< "  function createScriptProperties() {\n"
 	<< "    var builder = {\n"
 	<< "      addSlider:   function(o){ if (!(o.name in __props)) __props[o.name] = o.value; return builder; },\n"

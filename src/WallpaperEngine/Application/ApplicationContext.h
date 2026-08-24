@@ -183,6 +183,20 @@ public:
 	    /** The path to where the screenshot must be saved */
 	    std::filesystem::path path;
 	} screenshot;
+
+	/**
+	 * Recording settings
+	 */
+	struct {
+	    /** If the background should be recorded to a video file */
+	    bool record;
+	    /** The frames to wait before recording starts, gives decoders time to warm up */
+	    uint32_t delay;
+	    /** How many seconds of video to record */
+	    uint32_t duration;
+	    /** The path to where the video must be saved */
+	    std::filesystem::path path;
+	} recording;
     } settings = {
         .general = {
             .onlyListProperties = false,
@@ -235,6 +249,12 @@ public:
             .delay = 5,
             .path = "",
         },
+        .recording = {
+            .record = false,
+            .delay = 30,
+            .duration = 10,
+            .path = "",
+        },
     };
 
     ApplicationState state;
@@ -257,6 +277,11 @@ private:
      * Validates the screenshot settings
      */
     void validateScreenshot () const;
+
+    /**
+     * Validates the recording settings
+     */
+    void validateRecording () const;
 
     /**
      * Validates a background parameter and returns the real bgIdOrPath to it

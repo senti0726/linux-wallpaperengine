@@ -120,10 +120,63 @@ void GLPlayer::clearPaused () {
     }
 }
 
+void GLPlayer::setFrameLocked (double secondsPerFrame) {
+    if (this->m_handle) {
+	sLog.exception ("Cannot set frame-locked mode after playback has started");
+    }
+
+    if (secondsPerFrame <= 0.0) {
+	sLog.exception ("Frame-locked mode needs a positive step");
+    }
+
+    this->m_frameLocked = true;
+    this->m_frameLockStep = secondsPerFrame;
+    // locked playback drives itself, so it must not also free-run
+    this->m_untimed = false;
+    this->m_paused = true;
+}
+
+void GLPlayer::advanceFrameLock () const {
+    // the container's fps is only known once the first frame has been decoded
+    if (this->m_frameLockFps <= 0.0) {
+	double fps = 0.0;
+
+	if (mpv_get_property (this->m_handle, "container-fps", MPV_FORMAT_DOUBLE, &fps) < 0 || fps <= 0.0) {
+	    // nothing to step against yet, try again on the next frame
+	    return;
+	}
+
+	this->m_frameLockFps = fps;
+    }
+
+    this->m_frameLockTime += this->m_frameLockStep;
+
+    // step until the video has caught up with the scene clock. when the recording fps is higher
+    // than the container's this steps on some frames and not others, which is exactly the
+    // duplication a real player would do
+    const auto target = static_cast<int64_t> (this->m_frameLockTime * this->m_frameLockFps);
+
+    // must be async: a blocking frame-step waits for the frame to be displayed, but display only
+    // happens in the mpv_render_context_render call below, so the synchronous form deadlocks
+    static const char* command[] = { "frame-step", nullptr };
+
+    while (this->m_frameLockStepped < target) {
+	if (mpv_command_async (this->m_handle, 0, command) < 0) {
+	    break;
+	}
+
+	this->m_frameLockStepped++;
+    }
+}
+
 void GLPlayer::render () const {
     // rendering should only happen if the texture is in use
     if (this->m_handle == nullptr) {
 	return;
+    }
+
+    if (this->m_frameLocked) {
+	this->advanceFrameLock ();
     }
 
     // read all the events available

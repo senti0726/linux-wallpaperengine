@@ -1,7 +1,9 @@
 #pragma once
 
 #include <chrono>
+#include <cstdio>
 #include <random>
+#include <vector>
 
 #include "WallpaperEngine/Application/ApplicationContext.h"
 #include "WallpaperEngine/Assets/AssetLocator.h"
@@ -140,6 +142,20 @@ private:
      * @param filename
      */
     void takeScreenshot (const std::filesystem::path& filename) const;
+    /**
+     * Spawns the ffmpeg process the rendered frames are fed to
+     *
+     * @param filename
+     */
+    void startRecording (const std::filesystem::path& filename);
+    /**
+     * Reads the current frame off the wallpaper's framebuffer and hands it over to ffmpeg
+     */
+    void recordFrame ();
+    /**
+     * Closes the pipe to ffmpeg and waits for it to finish writing the video file
+     */
+    void stopRecording ();
 
     struct ActivePlaylist {
 	ApplicationContext::PlaylistDefinition definition;
@@ -180,6 +196,19 @@ private:
     bool m_isPaused = false;
     bool m_screenShotTaken = false;
     uint32_t m_nextFrameScreenshot = 0;
+    /** The ffmpeg process frames are written to while recording */
+    FILE* m_recordingPipe = nullptr;
+    /** Scratch buffer holding the framebuffer contents of the frame being recorded */
+    std::vector<uint8_t> m_recordingBuffer {};
+    /** Frames written to ffmpeg so far */
+    uint32_t m_recordedFrames = 0;
+    /** Frames to record in total, calculated from the requested duration and the FPS limit */
+    uint32_t m_recordingFrameCount = 0;
+    /** Dimensions of the wallpaper being recorded */
+    int m_recordingWidth = 0;
+    int m_recordingHeight = 0;
+    /** Render time the recording started at, the recording clock counts frames up from here */
+    float m_recordingClockStart = 0.0f;
     std::chrono::steady_clock::time_point m_pauseStart {};
     GLuint m_destinationFramebuffer = 0;
 };

@@ -186,6 +186,9 @@ If you're one of those developers, feel free to open an issue to get your projec
 | `--clamping <mode>` | Set texture clamping: `clamp`, `border`, `repeat` |
 | `--assets-dir <path>` | Set custom path for assets |
 | `--screenshot <file>` | Save screenshot (PNG, JPEG, BMP) |
+| `--record <file>` | Record the background to a video file and exit (needs `ffmpeg`) |
+| `--record-duration <seconds>` | How many seconds to record, defaults to 10 |
+| `--record-delay <frames>` | Frames to render before recording starts, defaults to 30 |
 | `--list-properties` | Show customizable properties of a wallpaper |
 | `--set-property name=value` | Override a specific property |
 | `--disable-mouse` | Disable mouse interaction |
@@ -238,6 +241,25 @@ linux-wallpaperengine --screenshot ~/wallpaper.png 1845706469
 
 This can be useful as output for pywal or other color systems that use images as basis to generate a set of colors
 to apply to your system.
+
+#### Record a background to a video
+
+```bash
+linux-wallpaperengine --record ~/wallpaper.mp4 --record-duration 20 --disable-mouse 1845706469
+```
+
+Renders the background offscreen and pipes every frame to `ffmpeg`, then exits. The video keeps the wallpaper's
+native resolution, and the FPS limit (`--fps`, 30 by default) becomes the video's frame rate. The scene clock
+advances one frame at a time while recording, so playback speed is correct even when rendering and encoding are
+slower than real time. `.webm` output is encoded with VP9, anything else with x264.
+
+Recording reads back the wallpaper's framebuffer directly and does not need the window to be visible, but on
+Wayland the compositor stops driving the render loop for windows that aren't on screen. Run it under X11/XWayland
+to record in the background:
+
+```bash
+XDG_SESSION_TYPE=x11 linux-wallpaperengine --window 0x0x1280x720 --record ~/wallpaper.mp4 1845706469
+```
 
 #### View and change properties
 ```bash

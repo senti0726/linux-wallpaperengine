@@ -40,6 +40,16 @@ public:
 
     void setUntimed ();
     void clearUntimed ();
+    /**
+     * Locks playback to the caller's clock instead of the wall clock.
+     *
+     * Normally a video texture decodes in real time, which is correct on a live desktop. While
+     * recording, though, scene time advances one frame at a time and a 4K frame takes far longer
+     * than 1/fps to render and encode, so a wall-clock video races ahead of the scene. In locked
+     * mode the player is paused and stepped forward by exactly secondsPerFrame of video for every
+     * render () call, so the video advances at the same rate as everything else in the scene.
+     */
+    void setFrameLocked (double secondsPerFrame);
     void setMuted ();
     void clearMuted ();
     void setVolume (double volume);
@@ -47,6 +57,9 @@ public:
     void clearPaused ();
 
     void render () const;
+
+    /** Steps the paused video forward to match the caller's clock. Only used in frame-locked mode. */
+    void advanceFrameLock () const;
 
     int getWidth () const;
     int getHeight () const;
@@ -71,6 +84,14 @@ protected:
     bool m_muted = false;
     bool m_untimed = false;
     bool m_paused = false;
+    bool m_frameLocked = false;
+    double m_frameLockStep = 0.0;
+    /** video seconds consumed so far, advanced by m_frameLockStep on every render () */
+    mutable double m_frameLockTime = 0.0;
+    /** video frames already stepped through, so we only step when the clock crosses a frame */
+    mutable int64_t m_frameLockStepped = 0;
+    /** fps reported by the container, resolved lazily once decoding has started */
+    mutable double m_frameLockFps = 0.0;
     std::optional<std::filesystem::path> m_file;
     std::optional<MemoryStreamProtocolUniquePtr> m_stream;
     uint32_t m_usageCount = 0;

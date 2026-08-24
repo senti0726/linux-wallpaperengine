@@ -37,7 +37,17 @@ CTexture::CTexture (RenderContext& context, TextureUniquePtr header) :
 	// setup texture video player
 	this->m_player->setMuted ();
 	this->m_player->setVolume (0.0f);
-	this->m_player->setUntimed ();
+
+	// while recording, the scene clock advances one frame at a time and a frame takes much
+	// longer than 1/fps to render, so a wall-clock video would race ahead. lock it to the same
+	// clock the recorder uses instead
+	const auto& settings = this->getContext ().getApp ().getContext ().settings;
+
+	if (settings.recording.record && settings.render.maximumFPS > 0) {
+	    this->m_player->setFrameLocked (1.0 / static_cast<double> (settings.render.maximumFPS));
+	} else {
+	    this->m_player->setUntimed ();
+	}
 	// texture is ready, nothing else to do
 	return;
     }

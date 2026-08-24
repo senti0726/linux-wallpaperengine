@@ -27,6 +27,9 @@ public:
 
     [[nodiscard]] const Scene& getScene () const;
 
+    /** The wallpaper's user-configurable properties, exposed to scene scripts as engine.userProperties */
+    [[nodiscard]] const Properties& getProperties () const;
+
     [[nodiscard]] int getWidth () const override;
     [[nodiscard]] int getHeight () const override;
 

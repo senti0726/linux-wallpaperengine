@@ -552,6 +552,26 @@ void ApplicationContext::loadSettingsFromArgv () {
 	.default_value<uint32_t> (5)
 	.store_into (this->settings.screenshot.delay);
 
+    auto& recordingGroup = program.add_group ("Recording options");
+
+    recordingGroup.add_argument ("--record")
+	.help ("Records the background to a video file and exits, requires ffmpeg on the PATH")
+	.default_value ("")
+	.action ([this] (const std::string& value) -> void {
+	    this->settings.recording.record = true;
+	    this->settings.recording.path = value;
+	});
+
+    recordingGroup.add_argument ("--record-delay")
+	.help ("Frames to wait before the recording starts, gives video and web decoders time to warm up")
+	.default_value<uint32_t> (30)
+	.store_into (this->settings.recording.delay);
+
+    recordingGroup.add_argument ("--record-duration")
+	.help ("Seconds of video to record")
+	.default_value<uint32_t> (10)
+	.store_into (this->settings.recording.duration);
+
     auto& contentGroup = program.add_group ("Content options");
 
     contentGroup.add_argument ("--assets-dir")
@@ -681,12 +701,18 @@ void ApplicationContext::loadSettingsFromArgv () {
 	// perform some extra validation on the inputs
 	this->validateAssets ();
 	this->validateScreenshot ();
+	this->validateRecording ();
 
 	// setup application state
 	this->state.general.keepRunning = true;
 	this->state.audio.enabled = this->settings.audio.enabled;
 	this->state.audio.volume = this->settings.audio.volume;
 	this->state.mouse.enabled = this->settings.mouse.enabled;
+
+	if (this->settings.recording.record) {
+	    // pausing mid-recording would leave a frozen chunk in the middle of the video
+	    this->settings.render.pauseOnFullscreen = false;
+	}
 
 #if DEMOMODE
 	sLog.error ("WARNING: RUNNING IN DEMO MODE WILL STOP WALLPAPERS AFTER 5 SECONDS SO VIDEO CAN BE RECORDED");
@@ -743,5 +769,24 @@ void ApplicationContext::validateScreenshot () const {
 
     if (extension != ".bmp" && extension != ".png" && extension != ".jpeg" && extension != ".jpg") {
 	sLog.exception ("Cannot determine screenshot format, unknown extension ", extension);
+    }
+}
+
+void ApplicationContext::validateRecording () const {
+    if (!this->settings.recording.record) {
+	return;
+    }
+
+    if (this->settings.recording.path.empty ()) {
+	sLog.exception ("A destination file is required to record a background");
+    }
+
+    if (this->settings.recording.duration == 0) {
+	sLog.exception ("Cannot record a background for 0 seconds");
+    }
+
+    // the recording is driven by the render loop, so the framerate limit decides the video's framerate
+    if (this->settings.render.maximumFPS == 0) {
+	sLog.exception ("Cannot record a background without an FPS limit");
     }
 }

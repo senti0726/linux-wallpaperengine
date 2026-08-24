@@ -663,6 +663,113 @@ void WallpaperApplication::takeScreenshot (const std::filesystem::path& filename
     }).detach ();
 }
 
+void WallpaperApplication::startRecording (const std::filesystem::path& filename) {
+    const auto& wallpapers = this->m_renderContext->getWallpapers ();
+
+    if (wallpapers.size () > 1) {
+	sLog.exception ("Recording only supports one background at a time");
+    }
+
+    const auto& wallpaper = wallpapers.begin ()->second;
+
+    // the framebuffer is sampled as-is, so the video keeps the wallpaper's native resolution
+    this->m_recordingWidth = wallpaper->getWidth ();
+    this->m_recordingHeight = wallpaper->getHeight ();
+    this->m_recordingBuffer.resize (
+	static_cast<std::size_t> (this->m_recordingWidth) * this->m_recordingHeight * 3
+    );
+
+    const uint32_t fps = this->m_context.settings.render.maximumFPS;
+    this->m_recordingFrameCount = fps * this->m_context.settings.recording.duration;
+    this->m_recordingClockStart = this->m_videoDriver->getRenderTime ();
+
+    // webm is the only container we cannot feed h264 into, everything else defaults to x264
+    const bool webm = filename.extension () == ".webm";
+    // faststart is an mp4-only option, passing it to any other muxer makes ffmpeg bail out
+    const std::string codec = webm ? "-c:v libvpx-vp9 -b:v 0 -crf 24 -row-mt 1"
+				   : "-c:v libx264 -preset slow -crf 12 -movflags +faststart";
+
+    std::ostringstream command;
+
+    command << "ffmpeg -hide_banner -loglevel error -y"
+	    << " -f rawvideo -pixel_format rgb24"
+	    << " -video_size " << this->m_recordingWidth << "x" << this->m_recordingHeight << " -framerate " << fps
+	    << " -i - " << codec
+	    // yuv420p needs even dimensions, and it is what players expect from a wallpaper video
+	    << " -vf 'crop=trunc(iw/2)*2:trunc(ih/2)*2' -pix_fmt yuv420p '";
+
+    // single quotes protect everything but a single quote itself, so escape those the shell way
+    for (const char character : filename.string ()) {
+	if (character == '\'') {
+	    command << "'\\''";
+	} else {
+	    command << character;
+	}
+    }
+
+    command << "'";
+
+    sLog.out ("Recording ", this->m_recordingFrameCount, " frames at ", fps, "fps to ", filename);
+
+    this->m_recordingPipe = popen (command.str ().c_str (), "w");
+
+    if (this->m_recordingPipe == nullptr) {
+	sLog.exception ("Cannot spawn ffmpeg to record the background, is it installed?");
+    }
+}
+
+void WallpaperApplication::recordFrame () {
+    const auto& wallpaper = this->m_renderContext->getWallpapers ().begin ()->second;
+
+    if (!this->makeAnyViewportCurrent ()) {
+	sLog.error ("Cannot make a viewport current to read the frame from, stopping the recording");
+	this->m_recordedFrames = this->m_recordingFrameCount;
+	return;
+    }
+
+    glBindFramebuffer (GL_FRAMEBUFFER, wallpaper->getWallpaperFramebuffer ());
+    // the frame has to be complete before it can be read back
+    glFinish ();
+    glPixelStorei (GL_PACK_ALIGNMENT, 1);
+    glReadPixels (
+	0, 0, this->m_recordingWidth, this->m_recordingHeight, GL_RGB, GL_UNSIGNED_BYTE,
+	this->m_recordingBuffer.data ()
+    );
+    glBindFramebuffer (GL_FRAMEBUFFER, 0);
+
+    if (const GLenum error = glGetError (); error != GL_NO_ERROR) {
+	sLog.error ("Cannot obtain pixel data for the recording. OpenGL error: ", error);
+	return;
+    }
+
+    // FBO content is not flipped like the default framebuffer, so invert vflip logic just like screenshots do
+    const bool flip = !this->m_renderContext->getOutput ().renderVFlip ();
+    const std::size_t stride = static_cast<std::size_t> (this->m_recordingWidth) * 3;
+
+    for (int y = 0; y < this->m_recordingHeight; y++) {
+	const int source = flip ? (this->m_recordingHeight - y - 1) : y;
+
+	if (fwrite (this->m_recordingBuffer.data () + source * stride, 1, stride, this->m_recordingPipe) != stride) {
+	    sLog.error ("Cannot write frame data to ffmpeg, stopping the recording");
+	    this->m_recordedFrames = this->m_recordingFrameCount;
+	    return;
+	}
+    }
+
+    this->m_recordedFrames++;
+}
+
+void WallpaperApplication::stopRecording () {
+    if (this->m_recordingPipe == nullptr) {
+	return;
+    }
+
+    sLog.out ("Waiting for ffmpeg to finish writing ", this->m_context.settings.recording.path);
+
+    pclose (this->m_recordingPipe);
+    this->m_recordingPipe = nullptr;
+}
+
 void WallpaperApplication::setupOutput () {
     const char* XDG_SESSION_TYPE = getenv ("XDG_SESSION_TYPE");
 
@@ -885,6 +992,13 @@ void WallpaperApplication::render () {
 	g_TimeLast = g_Time;
 	// calculate the current time value
 	g_Time = m_videoDriver->getRenderTime ();
+
+	// while recording the clock advances one frame at a time instead of following the wall clock, so the
+	// resulting video plays back at the right speed no matter how long each frame takes to render and encode
+	if (this->m_recordingPipe != nullptr) {
+	    g_Time = this->m_recordingClockStart
+		+ static_cast<float> (this->m_recordedFrames) / this->m_context.settings.render.maximumFPS;
+	}
 	// update audio recorder
 	m_audioDriver->update ();
 	// update the media source
@@ -927,6 +1041,20 @@ void WallpaperApplication::render () {
 	    }
 	}
 #endif /* DEMOMODE */
+	// give video and web decoders some time to warm up before the first frame is captured
+	if (this->m_context.settings.recording.record
+	    && this->m_videoDriver->getFrameCounter () >= this->m_context.settings.recording.delay) {
+	    if (this->m_recordingPipe == nullptr) {
+		this->startRecording (this->m_context.settings.recording.path);
+	    }
+
+	    this->recordFrame ();
+
+	    if (this->m_recordedFrames >= this->m_recordingFrameCount) {
+		this->m_context.state.general.keepRunning = false;
+	    }
+	}
+
 	// check for fullscreen windows and wait until there's none fullscreen
 	if (this->m_fullScreenDetector->anythingFullscreen () && this->m_context.state.general.keepRunning) {
 	    this->m_isPaused = true;
@@ -966,6 +1094,8 @@ void WallpaperApplication::show () {
     while (this->m_context.state.general.keepRunning) {
 	render ();
     }
+    // flush the video before the rest of the app goes away
+    stopRecording ();
     cleanup ();
 }
 

@@ -1,6 +1,8 @@
 #include "EngineObject.h"
 #include "ScriptEngine.h"
+#include "WallpaperEngine/Data/Model/Property.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Render/Wallpapers/CScene.h"
 
 #include <ranges>
 
@@ -29,6 +31,50 @@ JSValue engine_get_runtime (JSContext* ctx, JSValueConst this_val, int argc, JSV
 
 JSValue engine_get_daytime (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     return JS_NewFloat64 (ctx, g_Daytime);
+}
+
+/**
+ * engine.userProperties exposes the wallpaper's user-configurable properties to scene scripts,
+ * keyed by property name. Wallpaper Engine's own clock/date layer scripts read from it, and
+ * reading a member off an undefined object throws, which kills the script before it can assign
+ * its text - so the whole layer silently renders nothing.
+ *
+ * Rebuilt per access so scripts observe property changes instead of a snapshot taken at startup.
+ */
+JSValue engine_get_user_properties (
+    JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic
+) {
+    const auto it = engineInstances.find (magic);
+
+    if (it == engineInstances.end ()) {
+	return JS_UNDEFINED;
+    }
+
+    JSValue result = JS_NewObject (ctx);
+
+    for (const auto& [name, property] : it->second.getScene ().getProperties ()) {
+	if (property == nullptr) {
+	    continue;
+	}
+
+	JSValue value;
+
+	switch (property->getType ()) {
+	    case WallpaperEngine::Data::Model::DynamicValue::Boolean: value = JS_NewBool (ctx, property->getBool ()); break;
+	    case WallpaperEngine::Data::Model::DynamicValue::Int: value = JS_NewInt32 (ctx, property->getInt ()); break;
+	    case WallpaperEngine::Data::Model::DynamicValue::Float: value = JS_NewFloat64 (ctx, property->getFloat ()); break;
+	    case WallpaperEngine::Data::Model::DynamicValue::String:
+		value = JS_NewString (ctx, property->getString ().c_str ());
+		break;
+	    // vectors and colors come through as their "x y z" textual form, which is what the
+	    // scripts that consume them expect to be able to split
+	    default: value = JS_NewString (ctx, property->toString ().c_str ()); break;
+	}
+
+	JS_SetPropertyStr (ctx, result, name.c_str (), value);
+    }
+
+    return result;
 }
 
 JSValue engine_stop_interval (
@@ -144,6 +190,11 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
 
     JS_DupValue (this->m_engine.getContext (), this->m_instance);
 
+    // Every magic-dispatched callback below resolves itself through this map, and the destructor
+    // erases from it, but nothing ever inserted - leaving setInterval/setTimeout unable to find
+    // their own instance and failing with an exception.
+    engineInstances.emplace (this->m_instanceId, *this);
+
     // set properties
     JS_SetOpaque (this->m_instance, this);
     JS_DefinePropertyGetSet (
@@ -159,6 +210,14 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
     JS_DefinePropertyGetSet (
 	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "timeOfDay"),
 	JS_NewCFunction (this->m_engine.getContext (), engine_get_daytime, "get", 0),
+	JS_NewCFunction (this->m_engine.getContext (), engine_set_value, "set", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyGetSet (
+	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "userProperties"),
+	JS_NewCFunctionMagic (
+	    this->m_engine.getContext (), engine_get_user_properties, "get", 0, JS_CFUNC_generic_magic,
+	    this->m_instanceId
+	),
 	JS_NewCFunction (this->m_engine.getContext (), engine_set_value, "set", 1), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (

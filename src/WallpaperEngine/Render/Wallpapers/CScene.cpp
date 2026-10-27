@@ -356,9 +356,34 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	if (std::ranges::find (debug.skipObjects, cur->getId ()) != debug.skipObjects.end ()) {
 	    continue;
 	}
+	if (this->isHiddenByParent (*cur)) {
+	    continue;
+	}
 
 	cur->render ();
     }
+}
+
+bool CScene::isHiddenByParent (const CObject& object) const {
+    // bounded walk, a malformed scene could have a parent cycle
+    const Object* current = &object.getObject ();
+
+    for (int depth = 0; depth < 32 && current->parent.has_value (); depth++) {
+	const CObject* parent = this->getObject (current->parent.value ());
+
+	if (parent == nullptr) {
+	    return false;
+	}
+
+	current = &parent->getObject ();
+
+	// groupVisible is the parent's own "visible", user property bindings included, whatever its type
+	if (current->groupVisible != nullptr && !current->groupVisible->value->getBool ()) {
+	    return true;
+	}
+    }
+
+    return false;
 }
 
 void CScene::updateMouse (const glm::ivec4& viewport) {

@@ -51,6 +51,8 @@ public:
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
     void updateMouse (const glm::ivec4& viewport);
+    /** true when any ancestor (usually a group) is hidden: WE hides a hidden parent's children too */
+    [[nodiscard]] bool isHiddenByParent (const CObject& object) const;
 
     friend class CWallpaper;
 

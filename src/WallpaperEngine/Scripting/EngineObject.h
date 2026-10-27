@@ -26,10 +26,12 @@ public:
     void tick ();
 
 protected:
+    // timers count scene time (g_Time), not the wall clock, so they keep step with the rest of the
+    // scene when --record renders slower than real time
     struct Timeout {
 	JSValue callback;
-	std::chrono::milliseconds duration;
-	std::chrono::steady_clock::time_point next;
+	double duration;
+	double next;
     };
 
     uint32_t m_nextTimeoutId = 0;

@@ -60,6 +60,10 @@ public:
 
     /** Steps the paused video forward to match the caller's clock. Only used in frame-locked mode. */
     void advanceFrameLock () const;
+    /** handles one mpv event, resizing the output texture on a video reconfig */
+    void handleEvent (const mpv_event* event) const;
+    /** draws mpv's current frame into the output texture */
+    void drawFrame () const;
 
     int getWidth () const;
     int getHeight () const;

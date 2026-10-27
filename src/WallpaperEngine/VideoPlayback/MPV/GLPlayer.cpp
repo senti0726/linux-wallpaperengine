@@ -156,17 +156,69 @@ void GLPlayer::advanceFrameLock () const {
     // duplication a real player would do
     const auto target = static_cast<int64_t> (this->m_frameLockTime * this->m_frameLockFps);
 
-    // must be async: a blocking frame-step waits for the frame to be displayed, but display only
-    // happens in the mpv_render_context_render call below, so the synchronous form deadlocks
+    // one step at a time, waiting for each to finish before the scene draws the texture. the step
+    // must be async: it only completes once its frame has been displayed, and display happens in
+    // mpv_render_context_render, so a blocking frame-step deadlocks; draw while waiting instead.
+    // Firing the steps without waiting (as this used to) let the scene sample the texture before
+    // the step landed, so a 30 fps recording of a 60 fps video showed each picture twice
     static const char* command[] = { "frame-step", nullptr };
 
     while (this->m_frameLockStepped < target) {
+	// the step is done once a drawn frame has moved the playback position. Neither the command
+	// reply nor MPV_RENDER_UPDATE_FRAME proves that on its own: both were seen to fire with the old
+	// picture still current, which left exact duplicates in recordings (58 in a 1260-frame render)
+	double before = -1.0;
+	mpv_get_property (this->m_handle, "time-pos", MPV_FORMAT_DOUBLE, &before);
+
 	if (mpv_command_async (this->m_handle, 0, command) < 0) {
 	    break;
 	}
 
 	this->m_frameLockStepped++;
+
+	// a 4K frame decodes in milliseconds; the timeout only guards against a stuck decoder
+	for (int tries = 0; tries < 2000; tries++) {
+	    this->handleEvent (mpv_wait_event (this->m_handle, 0.005));
+
+	    if (!(mpv_render_context_update (this->m_renderContext) & MPV_RENDER_UPDATE_FRAME)) {
+		continue;
+	    }
+
+	    this->drawFrame ();
+
+	    double after = -1.0;
+
+	    if (mpv_get_property (this->m_handle, "time-pos", MPV_FORMAT_DOUBLE, &after) >= 0 && after != before) {
+		break;
+	    }
+	}
     }
+}
+
+void GLPlayer::handleEvent (const mpv_event* event) const {
+    if (event == nullptr || event->event_id != MPV_EVENT_VIDEO_RECONFIG) {
+	return;
+    }
+
+    int64_t width, height;
+
+    if (mpv_get_property (this->m_handle, "dwidth", MPV_FORMAT_INT64, &width) < 0) {
+	return;
+    }
+
+    if (mpv_get_property (this->m_handle, "dheight", MPV_FORMAT_INT64, &height) < 0) {
+	return;
+    }
+
+    if (width < 0 || height < 0) {
+	return;
+    }
+
+    this->m_width = width;
+    this->m_height = height;
+    // reconfigure the texture
+    glBindTexture (GL_TEXTURE_2D, this->m_outputTexture);
+    glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, this->m_width, this->m_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 }
 
 void GLPlayer::render () const {
@@ -187,31 +239,13 @@ void GLPlayer::render () const {
 	    break;
 	}
 
-	if (event->event_id != MPV_EVENT_VIDEO_RECONFIG) {
-	    continue;
-	}
-
-	int64_t width, height;
-
-	if (mpv_get_property (this->m_handle, "dwidth", MPV_FORMAT_INT64, &width) < 0) {
-	    continue;
-	}
-
-	if (mpv_get_property (this->m_handle, "dheight", MPV_FORMAT_INT64, &height) < 0) {
-	    continue;
-	}
-
-	if (width < 0 || height < 0) {
-	    continue;
-	}
-
-	this->m_width = width;
-	this->m_height = height;
-	// reconfigure the texture
-	glBindTexture (GL_TEXTURE_2D, this->m_outputTexture);
-	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, this->m_width, this->m_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	this->handleEvent (event);
     }
 
+    this->drawFrame ();
+}
+
+void GLPlayer::drawFrame () const {
     // render the next
     glViewport (0, 0, this->m_width, this->m_height);
 

@@ -274,8 +274,8 @@ uint32_t EngineObject::reserveNextTimeoutId (JSValue function, uint64_t duration
     const auto id = ++this->m_nextTimeoutId;
 
     this->m_timeouts[id] = Timeout { .callback = function,
-				     .duration = std::chrono::milliseconds (duration),
-				     .next = std::chrono::steady_clock::now () + std::chrono::milliseconds (duration) };
+				     .duration = duration / 1000.0,
+				     .next = g_Time + duration / 1000.0 };
 
     return id;
 }
@@ -285,8 +285,8 @@ uint32_t EngineObject::reserveNextIntervalId (JSValue function, uint64_t duratio
 
     this->m_intervals[id]
 	= Timeout { .callback = function,
-		    .duration = std::chrono::milliseconds (duration),
-		    .next = std::chrono::steady_clock::now () + std::chrono::milliseconds (duration) };
+		    .duration = duration / 1000.0,
+		    .next = g_Time + duration / 1000.0 };
 
     return id;
 }
@@ -316,7 +316,7 @@ void EngineObject::clearTimeout (uint32_t id) {
 }
 
 void EngineObject::tick () {
-    const auto now = std::chrono::steady_clock::now ();
+    const double now = g_Time;
 
     // check any interval and run them if needed
     for (auto& timeout : this->m_intervals | std::views::values) {

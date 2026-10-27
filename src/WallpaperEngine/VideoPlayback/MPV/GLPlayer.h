@@ -91,8 +91,8 @@ protected:
     bool m_paused = false;
     bool m_frameLocked = false;
     double m_frameLockStep = 0.0;
-    /** video seconds consumed so far, advanced by m_frameLockStep on every render () */
-    mutable double m_frameLockTime = 0.0;
+    /** render () calls so far; the video time is this times m_frameLockStep */
+    mutable int64_t m_frameLockSlots = 0;
     /** video frames already stepped through, so we only step when the clock crosses a frame */
     mutable int64_t m_frameLockStepped = 0;
     /** fps reported by the container, resolved lazily once decoding has started */

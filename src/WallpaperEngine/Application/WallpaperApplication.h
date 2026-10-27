@@ -207,8 +207,6 @@ private:
     /** Dimensions of the wallpaper being recorded */
     int m_recordingWidth = 0;
     int m_recordingHeight = 0;
-    /** Render time the recording started at, the recording clock counts frames up from here */
-    float m_recordingClockStart = 0.0f;
     std::chrono::steady_clock::time_point m_pauseStart {};
     GLuint m_destinationFramebuffer = 0;
 };

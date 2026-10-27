@@ -1,5 +1,7 @@
 #include "GLPlayer.h"
 
+#include <cmath>
+
 #include "WallpaperEngine/Logging/Log.h"
 
 #include <mpv/render_gl.h>
@@ -149,12 +151,18 @@ void GLPlayer::advanceFrameLock () const {
 	this->m_frameLockFps = fps;
     }
 
-    this->m_frameLockTime += this->m_frameLockStep;
+    this->m_frameLockSlots++;
 
     // step until the video has caught up with the scene clock. when the recording fps is higher
     // than the container's this steps on some frames and not others, which is exactly the
-    // duplication a real player would do
-    const auto target = static_cast<int64_t> (this->m_frameLockTime * this->m_frameLockFps);
+    // duplication a real player would do.
+    //
+    // The video time is slots * step, not a running sum of step: summing 1/120 a few hundred times
+    // lands a hair under k/60, the floor picks frame k-1, and a 120 fps render's even frames stopped
+    // matching a 60 fps render of the same scene 74 frames in. The epsilon keeps an exact k/60 at k.
+    const auto target = static_cast<int64_t> (
+	std::floor (static_cast<double> (this->m_frameLockSlots) * this->m_frameLockStep * this->m_frameLockFps + 1e-6)
+    );
 
     // one step at a time, waiting for each to finish before the scene draws the texture.
     //

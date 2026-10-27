@@ -681,7 +681,6 @@ void WallpaperApplication::startRecording (const std::filesystem::path& filename
 
     const uint32_t fps = this->m_context.settings.render.maximumFPS;
     this->m_recordingFrameCount = fps * this->m_context.settings.recording.duration;
-    this->m_recordingClockStart = this->m_videoDriver->getRenderTime ();
 
     // webm is the only container we cannot feed h264 into, everything else defaults to x264
     const bool webm = filename.extension () == ".webm";
@@ -1003,10 +1002,14 @@ void WallpaperApplication::render () {
 	g_Time = m_videoDriver->getRenderTime ();
 
 	// while recording the clock advances one frame at a time instead of following the wall clock, so the
-	// resulting video plays back at the right speed no matter how long each frame takes to render and encode
-	if (this->m_recordingPipe != nullptr) {
-	    g_Time = this->m_recordingClockStart
-		+ static_cast<float> (this->m_recordedFrames) / this->m_context.settings.render.maximumFPS;
+	// resulting video plays back at the right speed no matter how long each frame takes to render and encode.
+	// It does so from the first frame, warm-up included: starting it at whatever the wall clock said when the
+	// warm-up ended put every render at a different scene time, so a 120 fps render's even frames did not
+	// match a 60 fps render of the same scene (particles off by up to 158/255). Now frame n of any
+	// recording is scene time (delay + n) / fps, the same on every run.
+	if (this->m_context.settings.recording.record) {
+	    g_Time = static_cast<float> (this->m_videoDriver->getFrameCounter ())
+		/ this->m_context.settings.render.maximumFPS;
 	}
 	// update audio recorder
 	m_audioDriver->update ();

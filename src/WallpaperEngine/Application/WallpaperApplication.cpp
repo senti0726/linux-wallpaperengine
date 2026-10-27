@@ -685,18 +685,27 @@ void WallpaperApplication::startRecording (const std::filesystem::path& filename
 
     // webm is the only container we cannot feed h264 into, everything else defaults to x264
     const bool webm = filename.extension () == ".webm";
+    // avi means a lossless RGB master (utvideo, same codec as the Windows reference recordings),
+    // so the frames can be compared bit for bit instead of through x264's 4:2:0 loss
+    const bool lossless = filename.extension () == ".avi";
     // faststart is an mp4-only option, passing it to any other muxer makes ffmpeg bail out
     const std::string codec = webm ? "-c:v libvpx-vp9 -b:v 0 -crf 24 -row-mt 1"
-				   : "-c:v libx264 -preset slow -crf 12 -movflags +faststart";
+			    : lossless ? "-c:v utvideo -pred median"
+				       : "-c:v libx264 -preset slow -crf 12 -movflags +faststart";
 
     std::ostringstream command;
 
     command << "ffmpeg -hide_banner -loglevel error -y"
 	    << " -f rawvideo -pixel_format rgb24"
 	    << " -video_size " << this->m_recordingWidth << "x" << this->m_recordingHeight << " -framerate " << fps
-	    << " -i - " << codec
-	    // yuv420p needs even dimensions, and it is what players expect from a wallpaper video
-	    << " -vf 'crop=trunc(iw/2)*2:trunc(ih/2)*2' -pix_fmt yuv420p '";
+	    << " -i - " << codec;
+
+    if (lossless) {
+	command << " -pix_fmt gbrp '";
+    } else {
+	// yuv420p needs even dimensions, and it is what players expect from a wallpaper video
+	command << " -vf 'crop=trunc(iw/2)*2:trunc(ih/2)*2' -pix_fmt yuv420p '";
+    }
 
     // single quotes protect everything but a single quote itself, so escape those the shell way
     for (const char character : filename.string ()) {

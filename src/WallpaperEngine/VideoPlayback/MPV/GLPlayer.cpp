@@ -156,41 +156,73 @@ void GLPlayer::advanceFrameLock () const {
     // duplication a real player would do
     const auto target = static_cast<int64_t> (this->m_frameLockTime * this->m_frameLockFps);
 
-    // one step at a time, waiting for each to finish before the scene draws the texture. the step
-    // must be async: it only completes once its frame has been displayed, and display happens in
-    // mpv_render_context_render, so a blocking frame-step deadlocks; draw while waiting instead.
-    // Firing the steps without waiting (as this used to) let the scene sample the texture before
-    // the step landed, so a 30 fps recording of a 60 fps video showed each picture twice
-    static const char* command[] = { "frame-step", nullptr };
+    // one step at a time, waiting for each to finish before the scene draws the texture.
+    //
+    // Looping is done here, not by mpv. With loop=inf a frame-step from the second-to-last frame
+    // lands on frame 0, so the last frame was never shown: a 1199-frame video cycled in 1198
+    // (2026-10-27, 3326873240). Wallpaper Engine shows every frame and then holds the last one
+    // for one more frame before it starts over: its 1199-frame video repeats every 1200 frames
+    // (the Windows reference repeats bit-exactly every 20.0 s). So mpv runs with keep-open, and
+    // once a step reaches the end the last frame is held for one step, then playback seeks to 0.
+    static const char* step[] = { "frame-step", nullptr };
+    static const char* rewind[] = { "seek", "0", "absolute+exact", nullptr };
 
     while (this->m_frameLockStepped < target) {
-	// the step is done once a drawn frame has moved the playback position. Neither the command
-	// reply nor MPV_RENDER_UPDATE_FRAME proves that on its own: both were seen to fire with the old
-	// picture still current, which left exact duplicates in recordings (58 in a 1260-frame render)
-	double before = -1.0;
-	mpv_get_property (this->m_handle, "time-pos", MPV_FORMAT_DOUBLE, &before);
-
-	if (mpv_command_async (this->m_handle, 0, command) < 0) {
-	    break;
-	}
-
 	this->m_frameLockStepped++;
 
-	// a 4K frame decodes in milliseconds; the timeout only guards against a stuck decoder
-	for (int tries = 0; tries < 2000; tries++) {
-	    this->handleEvent (mpv_wait_event (this->m_handle, 0.005));
+	if (this->m_frameLockHolding) {
+	    this->m_frameLockHolding = false;
+	    this->m_frameLockAtEnd = false;
+	    this->frameLockCommand (rewind);
+	    continue;
+	}
 
-	    if (!(mpv_render_context_update (this->m_renderContext) & MPV_RENDER_UPDATE_FRAME)) {
-		continue;
-	    }
+	if (this->m_frameLockAtEnd) {
+	    this->m_frameLockHolding = true;
+	    continue;
+	}
 
-	    this->drawFrame ();
+	this->frameLockCommand (step);
 
-	    double after = -1.0;
+	int eof = 0;
 
-	    if (mpv_get_property (this->m_handle, "time-pos", MPV_FORMAT_DOUBLE, &after) >= 0 && after != before) {
-		break;
-	    }
+	if (mpv_get_property (this->m_handle, "eof-reached", MPV_FORMAT_FLAG, &eof) >= 0 && eof) {
+	    this->m_frameLockAtEnd = true;
+	}
+    }
+}
+
+void GLPlayer::frameLockCommand (const char** command) const {
+    // the command must be async: a step only completes once its frame has been displayed, and
+    // display happens in mpv_render_context_render, so blocking on it deadlocks; draw while
+    // waiting instead. Firing steps without waiting (as this used to) let the scene sample the
+    // texture before the step landed, so a 30 fps recording of a 60 fps video showed each
+    // picture twice.
+    //
+    // It is done once a drawn frame has moved the playback position. Neither the command reply
+    // nor MPV_RENDER_UPDATE_FRAME proves that on its own: both were seen to fire with the old
+    // picture still current, which left exact duplicates in recordings (58 in a 1260-frame render)
+    double before = -1.0;
+    mpv_get_property (this->m_handle, "time-pos", MPV_FORMAT_DOUBLE, &before);
+
+    if (mpv_command_async (this->m_handle, 0, command) < 0) {
+	return;
+    }
+
+    // a 4K frame decodes in milliseconds; the timeout only guards against a stuck decoder
+    for (int tries = 0; tries < 2000; tries++) {
+	this->handleEvent (mpv_wait_event (this->m_handle, 0.005));
+
+	if (!(mpv_render_context_update (this->m_renderContext) & MPV_RENDER_UPDATE_FRAME)) {
+	    continue;
+	}
+
+	this->drawFrame ();
+
+	double after = -1.0;
+
+	if (mpv_get_property (this->m_handle, "time-pos", MPV_FORMAT_DOUBLE, &after) >= 0 && after != before) {
+	    break;
 	}
     }
 }
@@ -314,9 +346,11 @@ void GLPlayer::init () {
 	sLog.exception ("Could not initialize mpv context");
     }
 
-    // ensure video is muted and plays in a loop
+    // ensure video is muted and plays in a loop (frame-locked playback loops itself, see
+    // advanceFrameLock, and needs the last frame to stay up at the end)
     mpv_set_property_string (this->m_handle, "hwdec", "auto");
-    mpv_set_property_string (this->m_handle, "loop", "inf");
+    mpv_set_property_string (this->m_handle, "loop", this->m_frameLocked ? "no" : "inf");
+    mpv_set_property_string (this->m_handle, "keep-open", this->m_frameLocked ? "always" : "no");
     mpv_set_property (this->m_handle, "volume", MPV_FORMAT_DOUBLE, &this->m_volume);
 
     // initialize gl context for mpv

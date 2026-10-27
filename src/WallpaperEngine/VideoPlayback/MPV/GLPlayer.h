@@ -60,6 +60,7 @@ public:
 
     /** Steps the paused video forward to match the caller's clock. Only used in frame-locked mode. */
     void advanceFrameLock () const;
+    void frameLockCommand (const char** command) const;
     /** handles one mpv event, resizing the output texture on a video reconfig */
     void handleEvent (const mpv_event* event) const;
     /** draws mpv's current frame into the output texture */
@@ -96,6 +97,10 @@ protected:
     mutable int64_t m_frameLockStepped = 0;
     /** fps reported by the container, resolved lazily once decoding has started */
     mutable double m_frameLockFps = 0.0;
+    /** the last frame is on screen (mpv reported eof), so the next step loops instead */
+    mutable bool m_frameLockAtEnd = false;
+    /** the last frame has been shown for its extra slot; the next step seeks back to 0 */
+    mutable bool m_frameLockHolding = false;
     std::optional<std::filesystem::path> m_file;
     std::optional<MemoryStreamProtocolUniquePtr> m_stream;
     uint32_t m_usageCount = 0;

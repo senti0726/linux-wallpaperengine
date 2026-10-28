@@ -85,6 +85,11 @@ public:
 
 private:
     /**
+     * --control-stdin: reads whatever commands arrived (non-blocking) into the overlay state
+     */
+    void readControl ();
+    void runControlCommand (const std::string& line);
+    /**
      * Sets up an asset locator for the given background
      *
      * @param bg
@@ -194,6 +199,9 @@ private:
     std::unique_ptr<WallpaperEngine::Media::MediaSource> m_mediaSource = nullptr;
     std::mt19937 m_playlistRng { std::random_device {}() };
     bool m_isPaused = false;
+    /** --control-stdin: a partial command line read so far, frames shown since a hide finished fading */
+    std::string m_controlBuffer;
+    int m_clearFrames = 0;
     bool m_screenShotTaken = false;
     uint32_t m_nextFrameScreenshot = 0;
     /** The ffmpeg process frames are written to while recording */

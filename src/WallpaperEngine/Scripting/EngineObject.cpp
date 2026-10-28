@@ -34,6 +34,24 @@ JSValue engine_get_daytime (JSContext* ctx, JSValueConst this_val, int argc, JSV
 }
 
 /**
+ * engine.canvasSize: the scene's size in scene units (its orthogonal projection), what WE's layout scripts
+ * multiply their 0-1 sliders by (3326873240's clock widget: x * engine.canvasSize.x). Missing, every such
+ * script threw on its first line and its object stayed at the editor's position
+ */
+JSValue engine_get_canvas_size (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
+    const auto it = engineInstances.find (magic);
+
+    if (it == engineInstances.end ()) {
+	return JS_UNDEFINED;
+    }
+
+    JSValue result = JS_NewObject (ctx);
+    JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, it->second.getScene ().getWidth ()));
+    JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, it->second.getScene ().getHeight ()));
+    return result;
+}
+
+/**
  * engine.userProperties exposes the wallpaper's user-configurable properties to scene scripts,
  * keyed by property name. Wallpaper Engine's own clock/date layer scripts read from it, and
  * reading a member off an undefined object throws, which kills the script before it can assign
@@ -210,6 +228,14 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
     JS_DefinePropertyGetSet (
 	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "timeOfDay"),
 	JS_NewCFunction (this->m_engine.getContext (), engine_get_daytime, "get", 0),
+	JS_NewCFunction (this->m_engine.getContext (), engine_set_value, "set", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyGetSet (
+	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "canvasSize"),
+	JS_NewCFunctionMagic (
+	    this->m_engine.getContext (), engine_get_canvas_size, "get", 0, JS_CFUNC_generic_magic,
+	    this->m_instanceId
+	),
 	JS_NewCFunction (this->m_engine.getContext (), engine_set_value, "set", 1), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyGetSet (

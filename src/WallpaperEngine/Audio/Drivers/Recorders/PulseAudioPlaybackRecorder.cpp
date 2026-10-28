@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "PulseAudioPlaybackRecorder.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include <cmath>
@@ -107,17 +108,33 @@ void pa_server_info_cb (pa_context* ctx, const pa_server_info* info, void* userd
     spec.rate = 44100;
     spec.channels = 1;
 
+    std::string monitor_name (info->default_sink_name);
+    monitor_name += ".monitor";
+
+    // LWPE_AUDIO_SOURCE pins the source to record (a test sink's monitor, or easyeffects_sink.monitor)
+    if (const char* pinned = getenv ("LWPE_AUDIO_SOURCE"); pinned != nullptr && *pinned != '\0') {
+	monitor_name = pinned;
+    }
+
+    // Every sink/source event used to land here and open a new stream, without disconnecting the old one,
+    // whose own start was another source event: 22 live capture streams within seconds. Only a different
+    // default sink re-takes it now, and the old stream is disconnected first
+    if (recorder->captureStream && recorder->monitorName == monitor_name) {
+	return;
+    }
+
     if (recorder->captureStream) {
+	pa_stream_set_state_callback (recorder->captureStream, nullptr, nullptr);
+	pa_stream_set_read_callback (recorder->captureStream, nullptr, nullptr);
+	pa_stream_disconnect (recorder->captureStream);
 	pa_stream_unref (recorder->captureStream);
     }
 
+    recorder->monitorName = monitor_name;
     recorder->captureStream = pa_stream_new (ctx, "output monitor", &spec, nullptr);
 
     pa_stream_set_state_callback (recorder->captureStream, &pa_stream_notify_cb, userdata);
     pa_stream_set_read_callback (recorder->captureStream, &pa_stream_read_cb, userdata);
-
-    std::string monitor_name (info->default_sink_name);
-    monitor_name += ".monitor";
 
     // setup latency
     pa_buffer_attr attr {};
@@ -149,7 +166,11 @@ void pa_context_notify_cb (pa_context* ctx, void* userdata) {
 		pa_context_set_subscribe_callback (ctx, pa_context_subscribe_cb, userdata);
 		// set events mask and enable event callback.
 		pa_operation* o = pa_context_subscribe (
-		    ctx, static_cast<pa_subscription_mask_t> (PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SOURCE),
+		    // a change of default sink is a server event
+		    ctx,
+		    static_cast<pa_subscription_mask_t> (
+			PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SOURCE | PA_SUBSCRIPTION_MASK_SERVER
+		    ),
 		    nullptr, nullptr
 		);
 

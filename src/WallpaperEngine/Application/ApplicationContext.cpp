@@ -614,6 +614,34 @@ void ApplicationContext::loadSettingsFromArgv () {
 	})
 	.append ();
 
+    auto& overlayGroup = program.add_group ("Overlay (live parts over a video)");
+
+    overlayGroup.add_argument ("--only-object")
+	.help ("Draw only this object and its children (repeatable); the rest is set up but not drawn")
+	.action ([this] (const std::string& value) -> void {
+	    try {
+		this->settings.render.onlyObjects.emplace_back (std::stoi (value));
+	    } catch (const std::exception&) {
+		sLog.exception ("Invalid object id for --only-object: ", value);
+	    }
+	})
+	.append ();
+
+    overlayGroup.add_argument ("--transparent")
+	.help ("Transparent background: the output keeps the scene's alpha (premultiplied), no bloom")
+	.flag ()
+	.store_into (this->settings.render.transparent);
+
+    overlayGroup.add_argument ("--backdrop-luma")
+	.help ("Transparent: the brightness (0-1) that layer blend modes (overlay, screen...) blend against")
+	.scan<'g', float> ()
+	.store_into (this->settings.render.backdropLuma);
+
+    overlayGroup.add_argument ("--control-stdin")
+	.help ("Commands on stdin, one per line: play, pause, opacity V [MS], grade PNG|off, dim A R G B, fps N")
+	.flag ()
+	.store_into (this->settings.render.controlStdin);
+
     auto& debuggingGroup = program.add_group ("Debugging options");
 
     debuggingGroup.add_argument ("-z", "--dump-structure")

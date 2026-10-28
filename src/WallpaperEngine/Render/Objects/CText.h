@@ -67,6 +67,10 @@ private:
 
     FT_Library m_ftLibrary = nullptr;
     FT_Face m_ftFace = nullptr;
+    /** CJK fallback for code points the scene's font lacks, loaded on first need */
+    FT_Face m_fallbackFace = nullptr;
+    bool m_fallbackTried = false;
+    FT_Face faceFor (char32_t cp);
     std::vector<uint8_t> m_fontData;
 
     GLuint m_texture = 0;

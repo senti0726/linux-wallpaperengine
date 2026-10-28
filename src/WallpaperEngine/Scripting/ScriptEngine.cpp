@@ -153,14 +153,19 @@ static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source)
 	    JS_FreeValue (ctx, w);
 	});
 
-	if (!JS_IsNumber (x) || JS_IsNumber (y)) {
-	    sLog.exception ("Vector's x and y components must be numbers");
+	// was `|| JS_IsNumber (y)`, which refused every good vector, and fatally: a script's bad value is the
+	// script's problem, so it is logged and the value kept
+	if (!JS_IsNumber (x) || !JS_IsNumber (y)) {
+	    sLog.error ("Vector's x and y components must be numbers");
+	    return;
 	}
 
 	double xVal = 0.0f, yVal = 0.0f, zVal = 0.0f, wVal = 0.0f;
 
 	JS_ToFloat64 (ctx, &xVal, x);
 	JS_ToFloat64 (ctx, &yVal, y);
+	JS_ToFloat64 (ctx, &zVal, z);
+	JS_ToFloat64 (ctx, &wVal, w);
 
 	if (!JS_IsNumber (z)) {
 	    source.update (glm::vec2 (xVal, yVal), DynamicValue::UpdateSource::Script);
@@ -557,6 +562,11 @@ void ScriptEngine::destroyLayer (ScriptLayerHandle handle) {
 }
 
 JSValue ScriptEngine::call (JSValue module, int argc, JSValue argv[], const char* name) {
+    // a script that failed to load has no namespace
+    if (!JS_IsObject (module)) {
+	return JS_UNDEFINED;
+    }
+
     // check if there's an update method and run it
     JSValue function = JS_GetPropertyStr (this->m_context, module, name);
     ScopeGuard guard ([&] () { JS_FreeValue (this->m_context, function); });
@@ -581,14 +591,14 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	return;
     }
 
-    // load the script and store it
-    JSValue module = JS_Eval (this->m_context, source->c_str (), source->size (), key.c_str (), JS_EVAL_TYPE_MODULE);
-
+    // store it first and mark it running while it loads: its top level runs createScriptProperties ()...finish (),
+    // which binds to the running module's values. Marked after the load, every script's properties were the
+    // previous script's (3326873240's x/y layout sliders read undefined, and every origin became 0)
     auto inserted = this->m_scriptModules.emplace (
 	key,
 	LoadedModule {
 	    .value = currentValue,
-	    .module = module,
+	    .module = JS_UNDEFINED,
 	}
     );
 
@@ -601,6 +611,39 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     // script properties do not need update as they're connected directly to the source data
     this->m_runningModule = &inserted.first->second;
 
+    // load the script. Evaluating a module returns its evaluation's promise, not its exports, so `update` was
+    // never found: every property script was skipped and its value set from `undefined`. Compile it, run it,
+    // and keep its namespace, which holds `update`
+    JSValue module = JS_UNDEFINED;
+    JSValue compiled = JS_Eval (
+	this->m_context, source->c_str (), source->size (), key.c_str (),
+	JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
+    );
+
+    if (JS_IsException (compiled)) {
+	logJSException (this->m_context, key.c_str ());
+    } else {
+	auto* definition = static_cast<JSModuleDef*> (JS_VALUE_GET_PTR (compiled));
+	JSValue evaluated = JS_EvalFunction (this->m_context, compiled);
+
+	if (JS_IsException (evaluated)) {
+	    logJSException (this->m_context, key.c_str ());
+	} else if (JS_PromiseState (this->m_context, evaluated) == JS_PROMISE_REJECTED) {
+	    // a throw at the module's top level rejects the promise instead of raising
+	    JSValue reason = JS_PromiseResult (this->m_context, evaluated);
+	    const char* text = JS_ToCString (this->m_context, reason);
+	    sLog.error ("ScriptEngine [", key, "]: ", text ? text : "(module failed to load)");
+	    JS_FreeCString (this->m_context, text);
+	    JS_FreeValue (this->m_context, reason);
+	} else {
+	    module = JS_GetModuleNamespace (this->m_context, definition);
+	}
+
+	JS_FreeValue (this->m_context, evaluated);
+    }
+
+    inserted.first->second.module = module;
+
     // check if there's an update method and run it
     JSValue args[] = { this->dynamicToJs (currentValue) };
     JSValue result = this->call (module, 1, args, "update");
@@ -611,6 +654,11 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     });
 
     if (JS_IsException (result)) {
+	logJSException (this->m_context, key.c_str ());
+	return;
+    }
+    // no update (), or one that returns nothing: the value stays as it is
+    if (JS_IsUndefined (result)) {
 	return;
     }
 
@@ -634,7 +682,7 @@ void ScriptEngine::tick () {
 	    JS_FreeValue (this->m_context, args[0]);
 	});
 
-	if (JS_IsException (result)) {
+	if (JS_IsException (result) || JS_IsUndefined (result)) {
 	    continue;
 	}
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <map>
+
 #include "WallpaperEngine/Render/Camera.h"
 
 #include "WallpaperEngine/Render/CWallpaper.h"
@@ -47,6 +49,12 @@ public:
 
     [[nodiscard]] const std::vector<CObject*>& getObjectsByRenderOrder () const;
     [[nodiscard]] const CObject* getObject (int id) const;
+    /**
+     * Overlay mode (--only-object): true when neither the object nor any of its ancestors is in the list, so
+     * it is never drawn and its videos never start. Works on the scene data, so it can be asked while the
+     * render objects are still being created
+     */
+    [[nodiscard]] bool isFilteredOut (const Object& object) const;
 
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
@@ -57,6 +65,7 @@ protected:
     friend class CWallpaper;
 
 private:
+    mutable std::map<int, bool> m_filteredOut;
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);

@@ -187,8 +187,17 @@ void WaylandOpenGLDriver::initEGL () {
 	EGL_SURFACE_TYPE,    EGL_WINDOW_BIT, EGL_RED_SIZE, 1, EGL_GREEN_SIZE, 1, EGL_BLUE_SIZE, 1, EGL_SAMPLES, 4,
 	EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE,
     };
+    // a transparent overlay needs an alpha channel (ARGB8888, which Wayland reads as premultiplied). No
+    // multisampling: the window only ever gets one full-screen copy of the scene buffer, and a 4K x4 buffer
+    // is 130 MB resolved every frame
+    const EGLint TRANSPARENT_CONFIG_ATTRIBUTES[] = {
+	EGL_SURFACE_TYPE, EGL_WINDOW_BIT,  EGL_RED_SIZE,        8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+	EGL_ALPHA_SIZE,   8,               EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,    EGL_NONE,
+    };
+    const EGLint* attributes
+	= m_context.settings.render.transparent ? TRANSPARENT_CONFIG_ATTRIBUTES : CONFIG_ATTRIBUTES;
 
-    if (!eglChooseConfig (m_eglContext.display, CONFIG_ATTRIBUTES, &m_eglContext.config, 1, &matchedConfigs)) {
+    if (!eglChooseConfig (m_eglContext.display, attributes, &m_eglContext.config, 1, &matchedConfigs)) {
 	this->finishEGL ();
 	sLog.exception ("eglChooseConfig failed!");
     }
@@ -410,7 +419,9 @@ void WaylandOpenGLDriver::dispatchEventQueue () {
 
     // TODO: WRITE A NON-BLOCKING VERSION OF THIS ONCE PARTICLE SIMULATION STARTS WORKING
     // TODO: OTHERWISE wl_display_dispatch WILL BLOCK IF NO SURFACES ARE BEING DRAWN
-    static float startTime, endTime, minimumTime = 1.0f / this->m_context.settings.render.maximumFPS;
+    // read every frame: an overlay's controller changes the rate as it runs (fps N on stdin)
+    static float startTime, endTime;
+    const float minimumTime = 1.0f / this->m_context.settings.render.maximumFPS;
     // get the start time of the frame
     startTime = this->getRenderTime ();
 

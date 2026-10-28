@@ -180,8 +180,11 @@ void WaylandOutputViewport::setupLS () {
 	    break;
     }
 
+    // its own namespace, so compositor layer rules can tell the overlay from a wallpaper
     layerSurface = zwlr_layer_shell_v1_get_layer_surface (
-	m_driver->getWaylandContext ()->layerShell, surface, output, wlrLayer, "linux-wallpaperengine"
+	m_driver->getWaylandContext ()->layerShell, surface, output, wlrLayer,
+	m_driver->getApp ().getContext ().settings.render.transparent ? "linux-wallpaperengine-overlay"
+								      : "linux-wallpaperengine"
     );
 
     if (!layerSurface) {
@@ -196,10 +199,13 @@ void WaylandOutputViewport::setupLS () {
     // Mark the surface as fully opaque so the compositor can skip rendering
     // anything below it and avoid alpha-blending. Wallpapers are by definition
     // the bottommost visible content, so this is always a win.
-    wl_region* opaqueRegion = wl_compositor_create_region (m_driver->getWaylandContext ()->compositor);
-    wl_region_add (opaqueRegion, 0, 0, INT32_MAX, INT32_MAX);
-    wl_surface_set_opaque_region (surface, opaqueRegion);
-    wl_region_destroy (opaqueRegion);
+    // Not a transparent overlay, which is drawn over another wallpaper
+    if (!m_driver->getApp ().getContext ().settings.render.transparent) {
+	wl_region* opaqueRegion = wl_compositor_create_region (m_driver->getWaylandContext ()->compositor);
+	wl_region_add (opaqueRegion, 0, 0, INT32_MAX, INT32_MAX);
+	wl_surface_set_opaque_region (surface, opaqueRegion);
+	wl_region_destroy (opaqueRegion);
+    }
 
     zwlr_layer_surface_v1_set_size (layerSurface, 0, 0);
     zwlr_layer_surface_v1_set_anchor (

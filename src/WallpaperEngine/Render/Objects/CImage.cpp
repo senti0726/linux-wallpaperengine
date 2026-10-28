@@ -373,12 +373,19 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->m_viewProjectionMatrix = glm::mat4 (1.0);
 
     // ensure the input texture is marked as used
-    // this makes video playback start if it's not already
-    this->m_texture->incrementUsageCount ();
+    // this makes video playback start if it's not already. An overlay never draws a filtered-out image, so its
+    // video (3326873240's 4K background) is never decoded
+    this->m_textureInUse = !this->getScene ().isFilteredOut (image);
+
+    if (this->m_textureInUse) {
+	this->m_texture->incrementUsageCount ();
+    }
 }
 
 CImage::~CImage () {
-    this->m_texture->decrementUsageCount ();
+    if (this->m_textureInUse) {
+	this->m_texture->decrementUsageCount ();
+    }
 
     // delete passes first as they depend on the image's data
     for (auto* pass : this->m_passes) {

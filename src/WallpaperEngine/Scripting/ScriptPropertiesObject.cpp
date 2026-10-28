@@ -1,4 +1,5 @@
 #include "ScriptPropertiesObject.h"
+#include "WallpaperEngine/Logging/Log.h"
 
 #include "Adapters/ScriptableObjectAdapter.h"
 #include "EngineObject.h"
@@ -58,7 +59,9 @@ JSValue scriptpropertiescreator_add (JSContext* ctx, JSValueConst this_val, int 
     // no need to do anything, any add call should just return itself
     // we'll set them either way as what comes in the DynamicValue
     // TODO: PROPERLY IMPLEMENT THIS CHAIN AT SOME POINT
-    return this_val;
+    // a returned value is owned by the caller: without the extra reference every chained call freed the
+    // creator once more (a crash, once createScriptProperties actually returned one)
+    return JS_DupValue (ctx, this_val);
 }
 
 JSValue scriptpropertiescreator_finish (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
@@ -169,8 +172,8 @@ ScriptPropertiesObject::ScriptPropertiesObject (ScriptEngine& engine, Render::Wa
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_engine.getGlobalThis (), "createScriptProperties",
 	JS_NewCFunctionMagic (
-	    this->m_engine.getContext (), scriptpropertiescreator_create, "createScriptProperties", 0, JS_CFUNC_generic,
-	    m_instanceId
+	    this->m_engine.getContext (), scriptpropertiescreator_create, "createScriptProperties", 0,
+	    JS_CFUNC_generic_magic, m_instanceId
 	),
 	JS_PROP_ENUMERABLE
     );

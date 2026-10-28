@@ -1,6 +1,7 @@
 #include "CText.h"
 
 #include <filesystem>
+#include <map>
 #include <vector>
 
 #include <ft2build.h>
@@ -104,6 +105,9 @@ CText::~CText () {
     }
     if (m_ftFace != nullptr) {
 	FT_Done_Face (m_ftFace);
+    }
+    if (m_fallbackFace != nullptr) {
+	FT_Done_Face (m_fallbackFace);
     }
     if (m_ftLibrary != nullptr) {
 	FT_Done_FreeType (m_ftLibrary);
@@ -228,55 +232,170 @@ void CText::initScriptLayer () {
     }
 }
 
+namespace {
+// UTF-8 to code points; a malformed byte stands for itself (Latin-1), as before
+std::vector<char32_t> decodeUtf8 (const std::string& text) {
+    std::vector<char32_t> out;
+    out.reserve (text.size ());
+
+    for (size_t i = 0; i < text.size ();) {
+	const auto c = static_cast<unsigned char> (text[i]);
+	const int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+	char32_t cp = extra == 3 ? c & 0x07 : extra == 2 ? c & 0x0F : extra == 1 ? c & 0x1F : c;
+	bool ok = i + extra < text.size () + (extra == 0 ? 1 : 0);
+
+	for (int k = 1; ok && k <= extra; k++) {
+	    const auto next = static_cast<unsigned char> (text[i + k]);
+	    ok = (next & 0xC0) == 0x80;
+	    cp = (cp << 6) | (next & 0x3F);
+	}
+
+	out.push_back (ok ? cp : static_cast<char32_t> (c));
+	i += ok ? extra + 1 : 1;
+    }
+
+    return out;
+}
+
+// For characters the scene's font lacks (3326873240's custom text is Chinese in a Latin font). Windows
+// falls back to Microsoft YaHei; Noto Sans CJK SC is the nearest thing here
+const char* kFallbackFonts[] = {
+    "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
+};
+} // namespace
+
+FT_Face CText::faceFor (char32_t cp) {
+    if (FT_Get_Char_Index (m_ftFace, cp) != 0 || cp < 0x80) {
+	return m_ftFace;
+    }
+
+    if (!m_fallbackTried) {
+	m_fallbackTried = true;
+
+	for (const auto* path : kFallbackFonts) {
+	    if (!std::filesystem::exists (path)) {
+		continue;
+	    }
+
+	    // a collection: take its Simplified Chinese face, else the first
+	    FT_Face first = nullptr;
+	    if (FT_New_Face (m_ftLibrary, path, 0, &first) != 0) {
+		continue;
+	    }
+
+	    const FT_Long faces = first->num_faces;
+	    m_fallbackFace = first;
+
+	    for (FT_Long index = 1; index < faces; index++) {
+		FT_Face face = nullptr;
+		if (FT_New_Face (m_ftLibrary, path, index, &face) != 0) {
+		    continue;
+		}
+		const std::string family = face->family_name ? face->family_name : "";
+		if (family.find (" SC") != std::string::npos) {
+		    FT_Done_Face (m_fallbackFace);
+		    m_fallbackFace = face;
+		    break;
+		}
+		FT_Done_Face (face);
+	    }
+	    break;
+	}
+    }
+
+    if (m_fallbackFace == nullptr || FT_Get_Char_Index (m_fallbackFace, cp) == 0) {
+	return m_ftFace;
+    }
+
+    FT_Set_Pixel_Sizes (m_fallbackFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
+    return m_fallbackFace;
+}
+
 void CText::rebuildTextureFrom (const std::string& text) {
-    // Two-pass rasterization: first measure the bounding box, then rasterize
-    // every glyph into a single grayscale bitmap. Phase 1 renders one line —
-    // multi-line wrapping, alignment, and padding come with Phase 2.
+    // Two-pass rasterization: first measure each line's box, then rasterize every glyph into a single
+    // grayscale bitmap. Lines ("\n") stack one font line-height apart and are aligned left, centre or right
+    // (horizontalalign) within the widest.
     //
     // Safe to call repeatedly: GL handles (texture, VAO, VBO) are reused when
     // already allocated, so dynamic/scripted text can regenerate the glyph
     // bitmap every time the rendered string changes without leaking.
-    FT_GlyphSlot slot = m_ftFace->glyph;
+    std::vector<std::vector<char32_t>> lines (1);
 
-    int penX = 0;
-    int maxAscent = 0;
-    int maxDescent = 0;
-
-    for (unsigned char c : text) {
-	if (FT_Load_Char (m_ftFace, static_cast<FT_ULong> (c), FT_LOAD_RENDER) != 0) {
-	    continue;
+    for (const char32_t cp : decodeUtf8 (text)) {
+	if (cp == U'\n') {
+	    lines.emplace_back ();
+	} else if (cp != U'\r') {
+	    lines.back ().push_back (cp);
 	}
-	penX += slot->advance.x >> 6;
-	maxAscent = std::max (maxAscent, slot->bitmap_top);
-	maxDescent = std::max (maxDescent, static_cast<int> (slot->bitmap.rows) - slot->bitmap_top);
     }
 
-    const int width = std::max (1, penX);
-    const int height = std::max (1, maxAscent + maxDescent);
+    struct LineBox {
+	int width = 0;
+	int ascent = 0;
+	int descent = 0;
+    };
+    std::vector<LineBox> boxes (lines.size ());
+
+    for (size_t l = 0; l < lines.size (); l++) {
+	for (const char32_t cp : lines[l]) {
+	    FT_Face face = this->faceFor (cp);
+	    if (FT_Load_Char (face, cp, FT_LOAD_RENDER) != 0) {
+		continue;
+	    }
+	    boxes[l].width += face->glyph->advance.x >> 6;
+	    boxes[l].ascent = std::max (boxes[l].ascent, face->glyph->bitmap_top);
+	    boxes[l].descent
+		= std::max (boxes[l].descent, static_cast<int> (face->glyph->bitmap.rows) - face->glyph->bitmap_top);
+	}
+    }
+
+    // one line keeps its tight box; more stack a font line-height apart
+    const int lineHeight = std::max (1, static_cast<int> (m_ftFace->size->metrics.height >> 6));
+    int maxWidth = 1;
+    for (const auto& box : boxes) {
+	maxWidth = std::max (maxWidth, box.width);
+    }
+    const int width = maxWidth;
+    const int height = std::max (
+	1, lines.size () == 1 ? boxes[0].ascent + boxes[0].descent
+			      : boxes.front ().ascent + lineHeight * static_cast<int> (lines.size () - 1)
+		+ boxes.back ().descent
+    );
     std::vector<uint8_t> pixels (static_cast<size_t> (width) * height, 0);
 
-    penX = 0;
-    for (unsigned char c : text) {
-	if (FT_Load_Char (m_ftFace, static_cast<FT_ULong> (c), FT_LOAD_RENDER) != 0) {
-	    continue;
-	}
+    int baseline = boxes.front ().ascent;
+    for (size_t l = 0; l < lines.size (); l++, baseline += lineHeight) {
+	int penX = m_text.alignment == "left" ? 0
+	    : m_text.alignment == "right"     ? width - boxes[l].width
+					      : (width - boxes[l].width) / 2;
 
-	const auto& bmp = slot->bitmap;
-	const int originX = penX + slot->bitmap_left;
-	const int originY = maxAscent - slot->bitmap_top;
-
-	for (unsigned int row = 0; row < bmp.rows; ++row) {
-	    for (unsigned int col = 0; col < bmp.width; ++col) {
-		const int dstX = originX + static_cast<int> (col);
-		const int dstY = originY + static_cast<int> (row);
-		if (dstX < 0 || dstX >= width || dstY < 0 || dstY >= height) {
-		    continue;
-		}
-		pixels[static_cast<size_t> (dstY) * width + dstX] = bmp.buffer[row * bmp.pitch + col];
+	for (const char32_t cp : lines[l]) {
+	    FT_Face face = this->faceFor (cp);
+	    if (FT_Load_Char (face, cp, FT_LOAD_RENDER) != 0) {
+		continue;
 	    }
-	}
 
-	penX += slot->advance.x >> 6;
+	    const auto& bmp = face->glyph->bitmap;
+	    const int originX = penX + face->glyph->bitmap_left;
+	    const int originY = baseline - face->glyph->bitmap_top;
+
+	    for (unsigned int row = 0; row < bmp.rows; ++row) {
+		for (unsigned int col = 0; col < bmp.width; ++col) {
+		    const int dstX = originX + static_cast<int> (col);
+		    const int dstY = originY + static_cast<int> (row);
+		    if (dstX < 0 || dstX >= width || dstY < 0 || dstY >= height) {
+			continue;
+		    }
+		    auto& dst = pixels[static_cast<size_t> (dstY) * width + dstX];
+		    dst = std::max (dst, bmp.buffer[row * bmp.pitch + col]);
+		}
+	    }
+
+	    penX += face->glyph->advance.x >> 6;
+	}
     }
 
     const bool firstUpload = (m_texture == 0);
@@ -409,17 +528,15 @@ void CText::render () {
     const glm::vec3 scale = transform.scale;
     const glm::vec3 origin = transform.origin;
 
-    // WE uses a Y-down coordinate system (origin at top-left, y increases downward).
-    // The final FBO is presented to screen with vflip=true on Wayland/GLFW, which maps
-    // GL y- to screen top and GL y+ to screen bottom. This effectively inverts Y again,
-    // so we need: gl_y = origin.y - scene_h/2  (not the CImage-style scene_h/2 - origin.y).
-    // CImage pre-compensates for X11 (no vflip) and gets corrected by the Wayland vflip.
-    // CText renders with direct vflip-aware coordinates.
+    // Scene coordinates are y-up from the bottom-left, as for images (CImage maps scene_h - y, which phase 2
+    // matched to WE pixel for pixel). This used to map y as y-down, so a text sat mirrored about the middle
+    // of the screen: 3326873240's clock widget came out at the bottom with its seconds under the clock
+    // instead of above it. The quad itself stays as it is (glyphs upright), only its position flips
     const float scene_w = getScene ().getCamera ().getWidth ();
     const float scene_h = getScene ().getCamera ().getHeight ();
     const glm::vec3 gl_origin = {
 	origin.x - scene_w * 0.5f,
-	origin.y - scene_h * 0.5f,
+	scene_h * 0.5f - origin.y,
 	origin.z,
     };
 
@@ -429,7 +546,12 @@ void CText::render () {
     const glm::mat4 mvp = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt () * model;
 
     glEnable (GL_BLEND);
-    glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // a transparent overlay keeps premultiplied coverage (CPass::setupRenderFramebuffer)
+    if (this->getContext ().getApp ().getContext ().settings.render.transparent) {
+	glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    } else {
+	glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
 
     glUseProgram (m_program);
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));

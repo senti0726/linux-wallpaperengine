@@ -125,15 +125,30 @@ void CPass::setupRenderFramebuffer () const {
     // set proper viewport based on what we're drawing to
     glViewport (0, 0, this->m_drawTo->getRealWidth (), this->m_drawTo->getRealHeight ());
 
+    // a transparent overlay's scene buffer is what the compositor blends over the video, so what lands in it
+    // must be premultiplied: colour as usual, but coverage builds up as 1 - (1 - a)(1 - a') instead of a * a,
+    // and additive light adds colour without covering anything. Only the scene buffer: the objects' own
+    // buffers keep the alpha their effects expect
+    const bool premultiplied = this->getContext ().getApp ().getContext ().settings.render.transparent
+	&& this->m_drawTo->getName () == "_rt_FullFrameBuffer";
+
     // set texture blending
     switch (this->getBlendingMode ()) {
 	case BlendingMode_Translucent:
 	    glEnable (GL_BLEND);
-	    glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	    if (premultiplied) {
+		glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	    } else {
+		glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	    }
 	    break;
 	case BlendingMode_Additive:
 	    glEnable (GL_BLEND);
-	    glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE, GL_SRC_ALPHA, GL_ONE);
+	    if (premultiplied) {
+		glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+	    } else {
+		glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE, GL_SRC_ALPHA, GL_ONE);
+	    }
 	    break;
 	case BlendingMode_Normal:
 	    glEnable (GL_BLEND);

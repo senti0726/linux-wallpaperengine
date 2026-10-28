@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <memory>
 #include <ostream>
 #include <sstream>
@@ -21,7 +23,16 @@ public:
 
     [[nodiscard]] static GLSLContext& get ();
 
+    /**
+     * Transparent overlay: layer blend modes (Overlay, Screen... in WE's genericimage shaders) blend against
+     * the scene behind, which the overlay does not have. With a backdrop set they blend against that grey
+     * instead and write premultiplied colour plus the layer's coverage, so the compositor's result over a
+     * video of that brightness is WE's exactly (and close for one near it)
+     */
+    void setOverlayBackdrop (float luma) { this->m_overlayBackdrop = luma; }
+
 private:
+    std::optional<float> m_overlayBackdrop;
     static std::unique_ptr<GLSLContext> sInstance;
 };
 } // namespace WallpaperEngine::Render::Shaders

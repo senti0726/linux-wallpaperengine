@@ -6,6 +6,7 @@
 #include "WallpaperEngine/Render/WallpaperState.h"
 
 #include "CScene.h"
+#include "WallpaperEngine/Scripting/ScriptableObject.h"
 #include "WallpaperEngine/Logging/Log.h"
 
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
@@ -88,7 +89,12 @@ CScene::CScene (
     // set clear color
     const glm::vec3 clearColor = scene->colors.clear->value->getVec3 ();
 
-    glClearColor (clearColor.r, clearColor.g, clearColor.b, 1.0f);
+    // a transparent overlay clears to nothing, so only what it draws covers the video under it
+    if (this->getContext ().getApp ().getContext ().settings.render.transparent) {
+	glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+    } else {
+	glClearColor (clearColor.r, clearColor.g, clearColor.b, 1.0f);
+    }
 
     // create all objects based off their dependencies
     for (const auto& object : scene->objects) {
@@ -158,7 +164,10 @@ CScene::CScene (
 	      ) } };
 
     // create image for bloom passes
-    if (scene->camera.bloom.enabled->value->getBool ()) {
+    // not in a transparent overlay: bloom composites the whole scene back opaque, and the video under the
+    // overlay has its own bloom already
+    if (scene->camera.bloom.enabled->value->getBool ()
+	&& !this->getContext ().getApp ().getContext ().settings.render.transparent) {
 	this->m_bloomObjectData = ObjectParser::parse (bloom, scene->project);
 	this->m_bloomObject = this->createObject (*this->m_bloomObjectData);
 
@@ -225,6 +234,13 @@ Render::CObject* CScene::createObject (const Object& object) {
     return renderObject;
 }
 
+namespace {
+class CGroup final : public Scripting::ScriptableObject {
+public:
+    CGroup (CScene& scene, const Object& object) : CObject (scene, object), ScriptableObject (scene, object) { }
+};
+} // namespace
+
 Render::CObject* CScene::dispatchObjectType (const Object& object) {
     Render::CObject* renderObject = nullptr;
 
@@ -244,8 +260,9 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 
 	renderObject = new Objects::CParticle (*this, particleData);
     } else {
-	sLog.error ("Unknown object type, creating placeholder, empty object: ", object.id);
-	renderObject = new CObject (*this, object);
+	// a group (or a type with nothing to draw): scriptable all the same, since its origin, scale and
+	// visibility can be scripts its children follow (3326873240's clock widget is placed by its group's)
+	renderObject = new CGroup (*this, object);
     }
 
     try {
@@ -326,6 +343,10 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
 	const Objects::CImage* image = cur->as<Objects::CImage> ();
 
+	if (this->isFilteredOut (cur->getObject ())) {
+	    continue;
+	}
+
 #if !NDEBUG
 	const std::string message = "Updating texture " + image->getImage ().model->filename;
 
@@ -359,6 +380,9 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	if (this->isHiddenByParent (*cur)) {
 	    continue;
 	}
+	if (this->isFilteredOut (cur->getObject ())) {
+	    continue;
+	}
 
 	cur->render ();
     }
@@ -384,6 +408,42 @@ bool CScene::isHiddenByParent (const CObject& object) const {
     }
 
     return false;
+}
+
+bool CScene::isFilteredOut (const Object& object) const {
+    const auto& only = this->getContext ().getApp ().getContext ().settings.render.onlyObjects;
+
+    if (only.empty ()) {
+	return false;
+    }
+
+    if (const auto cached = this->m_filteredOut.find (object.id); cached != this->m_filteredOut.end ()) {
+	return cached->second;
+    }
+
+    bool out = true;
+    const Object* current = &object;
+
+    // bounded walk, a malformed scene could have a parent cycle
+    for (int depth = 0; depth < 32 && current != nullptr; depth++) {
+	if (std::ranges::find (only, current->id) != only.end ()) {
+	    out = false;
+	    break;
+	}
+
+	if (!current->parent.has_value ()) {
+	    break;
+	}
+
+	const int parentId = current->parent.value ();
+	const auto& objects = this->getScene ().objects;
+	const auto parent = std::ranges::find_if (objects, [parentId] (const auto& o) { return o->id == parentId; });
+
+	current = parent == objects.end () ? nullptr : parent->get ();
+    }
+
+    this->m_filteredOut.emplace (object.id, out);
+    return out;
 }
 
 void CScene::updateMouse (const glm::ivec4& viewport) {

@@ -8,6 +8,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/Drivers/VideoFactories.h"
 #include "WallpaperEngine/Render/RenderContext.h"
+#include "WallpaperEngine/Render/Shaders/GLSLContext.h"
 
 #include "WallpaperEngine/Data/Dumpers/StringPrinter.h"
 #include "WallpaperEngine/Data/Parsers/ProjectParser.h"
@@ -24,6 +25,8 @@
 
 #include <algorithm>
 #include <climits>
+#include <fcntl.h>
+#include <sstream>
 #include <numeric>
 #include <unistd.h>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -938,6 +941,14 @@ void WallpaperApplication::setupOpenGLDebugging () {
 }
 
 void WallpaperApplication::setup () {
+    if (this->m_context.settings.render.controlStdin) {
+	fcntl (STDIN_FILENO, F_SETFL, fcntl (STDIN_FILENO, F_GETFL) | O_NONBLOCK);
+    }
+
+    if (this->m_context.settings.render.transparent) {
+	Render::Shaders::GLSLContext::get ().setOverlayBackdrop (this->m_context.settings.render.backdropLuma);
+    }
+
     this->setupOutput ();
     this->setupAudio ();
     this->prepareOutputs ();
@@ -967,9 +978,128 @@ void WallpaperApplication::setup () {
 #endif /* DEMOMODE */
 }
 
+static double steadySeconds () {
+    return std::chrono::duration<double> (std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+}
+
+void WallpaperApplication::readControl () {
+    char buffer[512];
+
+    while (true) {
+	const ssize_t count = read (STDIN_FILENO, buffer, sizeof (buffer));
+
+	if (count == 0) {
+	    // the controller went away (Quickshell restarted or quit): so does the overlay
+	    sLog.out ("Control stdin closed, stopping");
+	    this->m_context.state.general.keepRunning = false;
+	    return;
+	}
+
+	if (count < 0) {
+	    return;
+	}
+
+	this->m_controlBuffer.append (buffer, count);
+    }
+}
+
+void WallpaperApplication::runControlCommand (const std::string& line) {
+    auto& overlay = this->m_context.state.overlay;
+    std::istringstream in (line);
+    std::string command;
+    in >> command;
+
+    const auto now = steadySeconds ();
+    // the opacity it has right now, so a ramp turned around halfway does not jump
+    const auto current = [&overlay, now] () -> float {
+	if (overlay.rampDuration <= 0.0 || now >= overlay.rampStart + overlay.rampDuration) {
+	    return overlay.opacityTo;
+	}
+	const float t = static_cast<float> ((now - overlay.rampStart) / overlay.rampDuration);
+	return overlay.opacityFrom + (overlay.opacityTo - overlay.opacityFrom) * t;
+    };
+    const auto ramp = [&] (float to, double ms) {
+	overlay.opacityFrom = current ();
+	overlay.opacityTo = std::clamp (to, 0.0f, 1.0f);
+	overlay.rampStart = now;
+	overlay.rampDuration = std::max (0.0, ms / 1000.0);
+    };
+
+    if (command == "play") {
+	overlay.paused = false;
+	overlay.pauseWhenClear = false;
+    } else if (command == "pause") {
+	overlay.paused = true;
+    } else if (command == "show") {
+	double ms = 0;
+	in >> ms;
+	overlay.paused = false;
+	overlay.pauseWhenClear = false;
+	ramp (1.0f, ms);
+    } else if (command == "hide") {
+	double ms = 0;
+	in >> ms;
+	// fade out while still rendering, then stop once the clear frame is up
+	overlay.paused = false;
+	overlay.pauseWhenClear = true;
+	ramp (0.0f, ms);
+    } else if (command == "opacity") {
+	float to = 1.0f;
+	double ms = 0;
+	in >> to >> ms;
+	ramp (to, ms);
+    } else if (command == "grade") {
+	std::string path;
+	std::getline (in >> std::ws, path);
+	overlay.grade = path == "off" ? "" : path;
+	overlay.gradeSerial++;
+    } else if (command == "dim") {
+	glm::vec4 dim (0.0f);
+	in >> dim.a >> dim.r >> dim.g >> dim.b;
+	overlay.dim = glm::clamp (dim, glm::vec4 (0.0f), glm::vec4 (1.0f));
+    } else if (command == "fps") {
+	int fps = 0;
+	in >> fps;
+	if (fps > 0) {
+	    this->m_context.settings.render.maximumFPS = fps;
+	}
+    } else if (command == "quit") {
+	this->m_context.state.general.keepRunning = false;
+    } else if (!command.empty ()) {
+	sLog.error ("Unknown control command: ", line);
+    }
+}
+
 void WallpaperApplication::render () {
     static time_t seconds;
     static struct tm* timeinfo;
+
+    if (this->m_context.settings.render.controlStdin) {
+	this->readControl ();
+
+	for (size_t end; (end = this->m_controlBuffer.find ('\n')) != std::string::npos;) {
+	    this->runControlCommand (this->m_controlBuffer.substr (0, end));
+	    this->m_controlBuffer.erase (0, end + 1);
+	}
+
+	auto& overlay = this->m_context.state.overlay;
+
+	// a hide is over once a frame or two at opacity 0 have been presented
+	if (overlay.pauseWhenClear && overlay.opacityTo == 0.0f
+	    && steadySeconds () >= overlay.rampStart + overlay.rampDuration) {
+	    if (++this->m_clearFrames > 2) {
+		overlay.paused = true;
+		overlay.pauseWhenClear = false;
+	    }
+	} else {
+	    this->m_clearFrames = 0;
+	}
+
+	if (overlay.paused && this->m_context.state.general.keepRunning) {
+	    usleep (50000);
+	    return;
+	}
+    }
 
     if (this->m_isPaused) {
 	usleep (FULLSCREEN_CHECK_WAIT_TIME);

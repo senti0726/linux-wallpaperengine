@@ -135,6 +135,19 @@ public:
 		std::vector<int> skipEffects;
 	    } debug;
 
+	    /**
+	     * Overlay mode (the live parts over a pre-rendered video): draw only these objects and their
+	     * children, everything else is set up (scripts still see it) but never drawn, and its videos never
+	     * start. Empty = draw everything
+	     */
+	    std::vector<int> onlyObjects;
+	    /** Clear to transparent and keep the scene's alpha, premultiplied, for a compositor to blend */
+	    bool transparent;
+	    /** transparent: the brightness (0-1) layer blend modes blend against, the video's under the overlay */
+	    float backdropLuma;
+	    /** Read play/pause/opacity/grade/dim/fps commands from stdin, one per line */
+	    bool controlStdin;
+
 	    struct {
 		/** The window size used in explicit window */
 		glm::ivec4 geometry;
@@ -225,6 +238,10 @@ public:
 	                .skipObjects = {},
 	                .skipEffects = {},
 	            },
+            .onlyObjects = {},
+            .transparent = false,
+            .backdropLuma = 0.15f,
+            .controlStdin = false,
             .window = {
                 .geometry = {},
                 .clamp = TextureFlags_ClampUVs,

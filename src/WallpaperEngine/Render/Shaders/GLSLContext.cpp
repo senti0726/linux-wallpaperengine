@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <regex>
 #include "GLSLContext.h"
 #include "WallpaperEngine/Logging/Log.h"
 
@@ -131,7 +133,104 @@ GLSLContext& GLSLContext::get () {
     return *sInstance;
 }
 
-std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vertex, const std::string& fragment) {
+namespace {
+/**
+ * Drops each #endif that closes nothing. WE compiles such shaders (3082978660's Simple Audio Bars, both audio
+ * bars of 3326873240, has one after its DEFORMITY blocks) and glslang refuses them, which left those objects
+ * undrawn. A stray #endif is an error anywhere else, so this cannot change a shader that compiled before
+ */
+std::string dropUnmatchedEndifs (const std::string& source) {
+    std::string out;
+    out.reserve (source.size ());
+    int depth = 0;
+    size_t start = 0;
+
+    while (start < source.size ()) {
+	size_t end = source.find ('\n', start);
+	end = end == std::string::npos ? source.size () : end + 1;
+	const std::string line = source.substr (start, end - start);
+	const size_t first = line.find_first_not_of (" \t");
+	bool keep = true;
+
+	if (first != std::string::npos && line[first] == '#') {
+	    const size_t word = line.find_first_not_of (" \t", first + 1);
+	    const std::string directive = word == std::string::npos ? "" : line.substr (word, 6);
+
+	    if (directive.rfind ("if", 0) == 0) {
+		depth++;
+	    } else if (directive.rfind ("endif", 0) == 0) {
+		keep = depth > 0;
+		depth = std::max (0, depth - 1);
+	    }
+	}
+
+	if (keep) {
+	    out += line;
+	}
+
+	start = end;
+    }
+
+    return out;
+}
+
+/**
+ * HLSL lets a pixel shader write to its inputs; GLSL does not (3082978660's modified audio bars write
+ * v_TexCoord). For each varying the fragment shader assigns, the varying is renamed in both stages and the
+ * fragment gets a writable global of the old name, copied from it first thing in main. Shaders that never
+ * write a varying are returned as they are
+ */
+void copyAssignedVaryings (std::string& vertex, std::string& fragment) {
+    static const std::regex declaration (R"(\bvarying\s+(\w+)\s+(\w+)\s*;)");
+
+    for (auto it = std::sregex_iterator (fragment.begin (), fragment.end (), declaration);
+	 it != std::sregex_iterator (); ++it) {
+	const std::string type = (*it)[1];
+	const std::string name = (*it)[2];
+	const std::regex assigned ("\\b" + name + R"((\.\w+|\[[^\]]*\])?\s*([-+*/]?=)(?!=))");
+
+	if (!std::regex_search (fragment, assigned)) {
+	    continue;
+	}
+
+	const std::string renamed = name + "_weIn";
+	const std::regex word ("\\b" + name + "\\b");
+	vertex = std::regex_replace (vertex, word, renamed);
+	fragment = std::regex_replace (
+	    fragment, std::regex (R"(\bvarying\s+)" + type + R"(\s+)" + name + R"(\s*;)"),
+	    "varying " + type + " " + renamed + ";\n" + type + " " + name + ";"
+	);
+	fragment = std::regex_replace (
+	    fragment, std::regex (R"(\bvoid\s+main\s*\(\s*(void)?\s*\)\s*\{)"),
+	    "void main () {\n\t" + name + " = " + renamed + ";", std::regex_constants::format_first_only
+	);
+	// the search above restarted on a changed string
+	copyAssignedVaryings (vertex, fragment);
+	return;
+    }
+}
+} // namespace
+
+std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vertexIn, const std::string& fragmentIn) {
+    std::string vertex = dropUnmatchedEndifs (vertexIn);
+    std::string fragment = dropUnmatchedEndifs (fragmentIn);
+    copyAssignedVaryings (vertex, fragment);
+
+    if (this->m_overlayBackdrop.has_value ()) {
+	// the fragment colour is out_FragColor by now (ShaderUnit renames gl_FragColor)
+	static const std::regex blend (
+	    R"((\w*FragColor)\.rgb\s*=\s*ApplyBlending\s*\(\s*BLENDMODE\s*,\s*screen\.rgb\s*,\s*\1\.rgb\s*,\s*)"
+	    R"(\1\.a\s*\)\s*;\s*\1\.a\s*=\s*screen\.a\s*;)"
+	);
+	const std::string backdrop = std::to_string (this->m_overlayBackdrop.value ());
+	fragment = std::regex_replace (
+	    fragment, blend,
+	    "{ float overlayA = $1.a; vec3 overlayL = vec3(" + backdrop
+		+ "); vec3 overlayO = ApplyBlending(BLENDMODE, overlayL, $1.rgb, overlayA); "
+		  "$1.rgb = overlayA > 0.0 ? max(overlayO - overlayL * (1.0 - overlayA), vec3(0.0)) / overlayA "
+		  ": vec3(0.0); $1.a = overlayA; }"
+	);
+    }
     glslang::TShader vertexShader (EShLangVertex);
 
     const char* vertexSource = vertex.c_str ();

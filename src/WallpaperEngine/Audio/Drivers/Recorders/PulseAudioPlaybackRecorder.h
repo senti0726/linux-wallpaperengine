@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "PlaybackRecorder.h"
 #include "kiss_fftr.h"
 #include <pulse/pulseaudio.h>
@@ -21,6 +23,8 @@ public:
 	size_t currentWritePointer;
 	bool fullFrameReady;
 	pa_stream* captureStream;
+	/** the monitor the stream records, so only a change of default sink re-takes it */
+	std::string monitorName;
     };
 
     PulseAudioPlaybackRecorder ();

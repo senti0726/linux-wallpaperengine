@@ -162,6 +162,8 @@ private:
     glm::vec2 m_size = {};
 
     bool m_initialized = false;
+    /** false for an overlay's filtered-out image: its texture (a video) was never started */
+    bool m_textureInUse = false;
 
     struct {
 	struct {

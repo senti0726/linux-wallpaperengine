@@ -177,6 +177,15 @@ private:
     GLint g_Texture0 = GL_NONE;
     GLint a_Position = GL_NONE;
     GLint a_TexCoord = GL_NONE;
+    // transparent overlay only (shaders/grade.frag's lookup, the dim knob, the fade)
+    GLint g_Lut = GL_NONE;
+    GLint u_Grade = GL_NONE;
+    GLint u_Dim = GL_NONE;
+    GLint u_Opacity = GL_NONE;
+    GLuint m_lutTexture = GL_NONE;
+    uint32_t m_lutSerial = 0;
+    /** Loads the overlay's grade LUT when the controller changed it; false = no grade */
+    bool updateLut ();
     /** The framebuffer to draw the background to */
     GLuint m_destFramebuffer = GL_NONE;
     /** Setups OpenGL's shaders for this wallpaper backbuffer */

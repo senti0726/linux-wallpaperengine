@@ -7,6 +7,10 @@
 #include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
 
+#include <chrono>
+
+#include <stb_image.h>
+
 using namespace WallpaperEngine::Render;
 
 CWallpaper::CWallpaper (
@@ -116,6 +120,45 @@ void CWallpaper::setupShaders () {
 		    "out_FragColor = texture (g_Texture0, v_TexCoord);\n"
 		    "}";
 
+    // A transparent overlay is graded, dimmed and faded here, since the compositor puts it over a video that
+    // Quickshell grades and dims itself. The lookup is Quickshell's shaders/grade.frag (a 64^3 LUT as 64 blue
+    // slices side by side, red/green bilinear, blue mixed here), on un-premultiplied colour. A pixel with no
+    // coverage but some colour is additive light: graded as it is
+    static const char* TRANSPARENT_FRAGMENT
+	= "#version 330\n"
+	  "precision highp float;\n"
+	  "uniform sampler2D g_Texture0;\n"
+	  "uniform sampler2D g_Lut;\n"
+	  "uniform int u_Grade;\n"
+	  "uniform vec4 u_Dim;\n"
+	  "uniform float u_Opacity;\n"
+	  "in vec2 v_TexCoord;\n"
+	  "out vec4 out_FragColor;\n"
+	  "vec3 lookup (vec3 c) {\n"
+	  "    c = clamp (c, 0.0, 1.0);\n"
+	  "    float b = c.b * 63.0;\n"
+	  "    float b0 = floor (b);\n"
+	  "    float b1 = min (b0 + 1.0, 63.0);\n"
+	  "    float x = c.r * 63.0 + 0.5;\n"
+	  "    float y = (c.g * 63.0 + 0.5) / 64.0;\n"
+	  "    vec3 s0 = texture (g_Lut, vec2 ((b0 * 64.0 + x) / 4096.0, y)).rgb;\n"
+	  "    vec3 s1 = texture (g_Lut, vec2 ((b1 * 64.0 + x) / 4096.0, y)).rgb;\n"
+	  "    return mix (s0, s1, b - b0);\n"
+	  "}\n"
+	  "void main () {\n"
+	  "    vec4 t = texture (g_Texture0, v_TexCoord);\n"
+	  "    float a = t.a;\n"
+	  "    bool covered = a > 0.5 / 255.0;\n"
+	  "    vec3 c = covered ? t.rgb / a : t.rgb;\n"
+	  "    if (u_Grade == 1) c = lookup (c);\n"
+	  "    c = covered ? mix (c, u_Dim.rgb, u_Dim.a) : c * (1.0 - u_Dim.a);\n"
+	  "    out_FragColor = vec4 (covered ? c * a : c, a) * u_Opacity;\n"
+	  "}";
+
+    if (this->getContext ().getApp ().getContext ().settings.render.transparent) {
+	sourcePointer = TRANSPARENT_FRAGMENT;
+    }
+
     glShaderSource (fragmentShaderID, 1, &sourcePointer, nullptr);
     glCompileShader (fragmentShaderID);
 
@@ -178,6 +221,45 @@ void CWallpaper::setupShaders () {
     this->g_Texture0 = glGetUniformLocation (this->m_shader, "g_Texture0");
     this->a_Position = glGetAttribLocation (this->m_shader, "a_Position");
     this->a_TexCoord = glGetAttribLocation (this->m_shader, "a_TexCoord");
+    this->g_Lut = glGetUniformLocation (this->m_shader, "g_Lut");
+    this->u_Grade = glGetUniformLocation (this->m_shader, "u_Grade");
+    this->u_Dim = glGetUniformLocation (this->m_shader, "u_Dim");
+    this->u_Opacity = glGetUniformLocation (this->m_shader, "u_Opacity");
+}
+
+bool CWallpaper::updateLut () {
+    const auto& overlay = this->getContext ().getApp ().getContext ().state.overlay;
+
+    if (overlay.gradeSerial != this->m_lutSerial) {
+	this->m_lutSerial = overlay.gradeSerial;
+
+	if (this->m_lutTexture != GL_NONE) {
+	    glDeleteTextures (1, &this->m_lutTexture);
+	    this->m_lutTexture = GL_NONE;
+	}
+
+	if (!overlay.grade.empty ()) {
+	    int width = 0, height = 0, channels = 0;
+	    stbi_uc* pixels = stbi_load (overlay.grade.c_str (), &width, &height, &channels, 4);
+
+	    if (pixels == nullptr || width != 4096 || height != 64) {
+		sLog.error ("Grade LUT must be a 4096x64 image: ", overlay.grade);
+	    } else {
+		glGenTextures (1, &this->m_lutTexture);
+		glBindTexture (GL_TEXTURE_2D, this->m_lutTexture);
+		// bilinear and clamped, as the lookup relies on for red and green
+		glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	    }
+
+	    stbi_image_free (pixels);
+	}
+    }
+
+    return this->m_lutTexture != GL_NONE;
 }
 
 void CWallpaper::setDestinationFramebuffer (GLuint framebuffer) { this->m_destFramebuffer = framebuffer; }
@@ -298,6 +380,29 @@ void CWallpaper::render (
     glVertexAttribPointer (this->a_Position, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
 
     glUniform1i (this->g_Texture0, 0);
+
+    if (this->getContext ().getApp ().getContext ().settings.render.transparent) {
+	const auto& overlay = this->getContext ().getApp ().getContext ().state.overlay;
+	const double now
+	    = std::chrono::duration<double> (std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+	float opacity = overlay.opacityTo;
+
+	if (overlay.rampDuration > 0.0 && now < overlay.rampStart + overlay.rampDuration) {
+	    const float t = static_cast<float> (std::max (0.0, now - overlay.rampStart) / overlay.rampDuration);
+	    opacity = overlay.opacityFrom + (overlay.opacityTo - overlay.opacityFrom) * t;
+	}
+
+	const bool grade = this->updateLut ();
+
+	glActiveTexture (GL_TEXTURE1);
+	glBindTexture (GL_TEXTURE_2D, grade ? this->m_lutTexture : this->getWallpaperTexture ());
+	glActiveTexture (GL_TEXTURE0);
+	glUniform1i (this->g_Lut, 1);
+	glUniform1i (this->u_Grade, grade ? 1 : 0);
+	glUniform4f (this->u_Dim, overlay.dim.r, overlay.dim.g, overlay.dim.b, overlay.dim.a);
+	glUniform1f (this->u_Opacity, opacity);
+    }
+
     // write the framebuffer as is to the screen
     glBindBuffer (GL_ARRAY_BUFFER, this->m_texCoordBuffer);
     glDrawArrays (GL_TRIANGLES, 0, 6);

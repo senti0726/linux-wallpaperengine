@@ -291,15 +291,13 @@ void CParticle::update (float dt) {
 		    lifetimePos * m_spritesheetFrames * animSpeed, static_cast<float> (m_spritesheetFrames - 1)
 		);
 	    } else {
-		if (m_spritesheetDuration > 0.0f) {
-		    float timeInCycle = std::fmod (p.age * animSpeed, m_spritesheetDuration);
-		    float cyclePos = timeInCycle / m_spritesheetDuration;
-		    p.frame = std::fmod (cyclePos * m_spritesheetFrames, static_cast<float> (m_spritesheetFrames));
-		} else {
-		    p.frame = std::fmod (
-			lifetimePos * m_spritesheetFrames * animSpeed, static_cast<float> (m_spritesheetFrames)
-		    );
-		}
+		// "sequence" (the default) spreads the whole sheet over each particle's lifetime,
+		// sequencemultiplier times (docs.wallpaperengine.io, particle sprite sheets). The
+		// sheet's own duration is for animated images: 3409595232's fog (fog3, 64 frames
+		// in 1 s) on 3-5 s particles flickered through every second, a fast "wind"
+		p.frame = std::fmod (
+		    lifetimePos * m_spritesheetFrames * animSpeed, static_cast<float> (m_spritesheetFrames)
+		);
 	    }
 	}
     }

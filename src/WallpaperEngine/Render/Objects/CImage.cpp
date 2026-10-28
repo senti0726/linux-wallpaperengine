@@ -73,16 +73,56 @@ struct PuppetMeshBlock {
     uint32_t indexBytes = 0;
 };
 
+struct PuppetVertexLayout {
+    size_t stride = 0;
+    std::optional<size_t> boneIndexOffset = std::nullopt;
+    size_t uvOffset = 0;
+};
+
+/**
+ * The mesh block starts with a vertex format mask, and the mask, not the MDLV version, sets
+ * the layout: position (0x1, 12 bytes), normal (0x2, 12), tangent (0x4, 16), then bone
+ * indices + weights (0x01800000, 16 + 16), then uv (0x8, 8). Checked on every puppet in the
+ * workshop folder (MDLV0013/16/17/19/21/23): 0x0180000f = 80 bytes, 0x01800009 = 52, static
+ * meshes 0x9 = 20 and 0xf = 48. MDLV0013 writes 0 and means the 52-byte skinned layout.
+ */
+std::optional<PuppetVertexLayout> puppetVertexLayout (const uint32_t mask) {
+    constexpr uint32_t position = 0x1, normal = 0x2, tangent = 0x4, uv = 0x8, skin = 0x01800000;
+
+    if (mask == 0) {
+	return PuppetVertexLayout { .stride = 52, .boneIndexOffset = 12, .uvOffset = 44 };
+    }
+    if ((mask & ~(position | normal | tangent | uv | skin)) != 0 || (mask & (position | uv)) != (position | uv)
+	|| ((mask & skin) != 0 && (mask & skin) != skin)) {
+	return std::nullopt;
+    }
+
+    PuppetVertexLayout layout;
+    layout.stride = 12 + ((mask & normal) ? 12 : 0) + ((mask & tangent) ? 16 : 0);
+    if (mask & skin) {
+	layout.boneIndexOffset = layout.stride;
+	layout.stride += 32;
+    }
+    layout.uvOffset = layout.stride;
+    layout.stride += 8;
+    return layout;
+}
+
 std::optional<PuppetMeshBlock> findPuppetMeshBlock (
-    const BinaryReader& reader, size_t markerSize, size_t mdlsOffset, size_t meshHeaderSize, size_t vertexStride
+    const BinaryReader& reader, size_t markerSize, size_t mdlsOffset, size_t meshHeaderSize,
+    std::optional<PuppetVertexLayout>& layout
 ) {
     for (size_t offset = markerSize; offset + meshHeaderSize + sizeof (uint32_t) < mdlsOffset; offset++) {
-	reader.base ().seekg (static_cast<std::streamoff> (offset + sizeof (uint32_t)), std::ios::beg);
+	reader.base ().seekg (static_cast<std::streamoff> (offset), std::ios::beg);
+	layout = puppetVertexLayout (reader.nextUInt32 ());
+	if (!layout.has_value ()) {
+	    continue;
+	}
 	const uint32_t candidateVertexBytes = reader.nextUInt32 ();
 	const size_t verticesOffset = offset + meshHeaderSize;
 	const size_t indexLengthOffset = verticesOffset + candidateVertexBytes;
 
-	if (candidateVertexBytes == 0 || candidateVertexBytes % vertexStride != 0
+	if (candidateVertexBytes == 0 || candidateVertexBytes % layout->stride != 0
 	    || indexLengthOffset + sizeof (uint32_t) > mdlsOffset) {
 	    continue;
 	}
@@ -100,6 +140,7 @@ std::optional<PuppetMeshBlock> findPuppetMeshBlock (
 				 .indexBytes = candidateIndexBytes };
     }
 
+    layout = std::nullopt;
     return std::nullopt;
 }
 }
@@ -379,22 +420,7 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	const std::string puppetVersion
 	    = data.size () >= markerSize ? std::string (data.data (), strlen ("MDLV0021")) : "";
 
-	size_t vertexStride;
-	size_t uvOffset;
-	size_t boneIndexOffset;
-	size_t boneWeightOffset;
-
-	if (puppetVersion == "MDLV0013") {
-	    vertexStride = 52;
-	    uvOffset = 44;
-	    boneIndexOffset = 12;
-	    boneWeightOffset = 28;
-	} else if (puppetVersion == "MDLV0021" || puppetVersion == "MDLV0023") {
-	    vertexStride = 80;
-	    uvOffset = 72;
-	    boneIndexOffset = 40;
-	    boneWeightOffset = 56;
-	} else {
+	if (!puppetVersion.starts_with ("MDLV00")) {
 	    sLog.error ("Unsupported puppet model header ", puppetVersion, " in ", *this->getImage ().model->puppet);
 	    return false;
 	}
@@ -411,12 +437,14 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	auto meshBuffer = std::make_unique<char[]> (data.size ());
 	std::copy (data.begin (), data.end (), meshBuffer.get ());
 	const BinaryReader reader (std::make_shared<MemoryStream> (std::move (meshBuffer), data.size ()));
-	const auto meshBlock = findPuppetMeshBlock (reader, markerSize, mdlsOffset, meshHeaderSize, vertexStride);
+	std::optional<PuppetVertexLayout> layout;
+	const auto meshBlock = findPuppetMeshBlock (reader, markerSize, mdlsOffset, meshHeaderSize, layout);
 	if (!meshBlock.has_value ()) {
 	    sLog.error ("Could not find a usable MDLV mesh block in ", *this->getImage ().model->puppet);
 	    return false;
 	}
 
+	const size_t vertexStride = layout->stride;
 	const size_t vertexCount = meshBlock->vertexBytes / vertexStride;
 	const size_t verticesOffset = meshBlock->headerOffset + meshHeaderSize;
 	const size_t indicesOffset = verticesOffset + meshBlock->vertexBytes + sizeof (uint32_t);
@@ -439,17 +467,21 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	    const float x = reader.nextFloat ();
 	    const float y = reader.nextFloat ();
 	    const float z = reader.nextFloat ();
-	    reader.base ().seekg (static_cast<std::streamoff> (vertexOffset + boneIndexOffset), std::ios::beg);
-	    glm::uvec4 bones;
-	    for (int component = 0; component < 4; component++) {
-		bones[component] = reader.nextUInt32 ();
+	    // a static mesh has no weights: it stays in its rest pose
+	    glm::uvec4 bones (0);
+	    glm::vec4 weights (0.0f);
+	    if (layout->boneIndexOffset.has_value ()) {
+		reader.base ().seekg (
+		    static_cast<std::streamoff> (vertexOffset + *layout->boneIndexOffset), std::ios::beg
+		);
+		for (int component = 0; component < 4; component++) {
+		    bones[component] = reader.nextUInt32 ();
+		}
+		for (int component = 0; component < 4; component++) {
+		    weights[component] = reader.nextFloat ();
+		}
 	    }
-	    reader.base ().seekg (static_cast<std::streamoff> (vertexOffset + boneWeightOffset), std::ios::beg);
-	    glm::vec4 weights;
-	    for (int component = 0; component < 4; component++) {
-		weights[component] = reader.nextFloat ();
-	    }
-	    reader.base ().seekg (static_cast<std::streamoff> (vertexOffset + uvOffset), std::ios::beg);
+	    reader.base ().seekg (static_cast<std::streamoff> (vertexOffset + layout->uvOffset), std::ios::beg);
 	    const float u = reader.nextFloat ();
 	    const float v = reader.nextFloat ();
 
@@ -1186,6 +1218,11 @@ void CImage::setupPasses () {
 	    drawTo = this->getScene ().getFBO ();
 	    projection = &this->m_modelViewProjectionScreen;
 	    inverseProjection = &this->m_modelViewProjectionScreenInverse;
+	    // the puppet's geometry callback still feeds FBO-local positions
+	    if (isFirstPass && this->m_hasPuppetMesh) {
+		projection = &this->m_puppetModelViewProjectionScreen;
+		inverseProjection = &this->m_puppetModelViewProjectionScreenInverse;
+	    }
 	}
 
 	pass->setDestination (drawTo);
@@ -1495,6 +1532,17 @@ void CImage::updateScreenSpacePosition () {
 
     this->m_modelViewProjectionScreen = mvp;
     this->m_modelViewProjectionScreenInverse = glm::inverse (mvp);
+    if (this->m_hasPuppetMesh) {
+	// local (0, H) is the scene quad's (x, y) corner and local (0, 0) its (x, w), as the copy
+	// and scene quads pair up their texcoords
+	glm::mat4 localToScene = glm::translate (glm::mat4 (1.0f), { this->m_pos.x, this->m_pos.w, 0.0f });
+	localToScene = glm::scale (
+	    localToScene,
+	    { (this->m_pos.z - this->m_pos.x) / this->m_size.x, (this->m_pos.y - this->m_pos.w) / this->m_size.y, 1.0f }
+	);
+	this->m_puppetModelViewProjectionScreen = mvp * localToScene;
+	this->m_puppetModelViewProjectionScreenInverse = glm::inverse (this->m_puppetModelViewProjectionScreen);
+    }
     if (this->getImage ().model->passthrough) {
 	this->m_modelViewProjectionCopy = this->m_modelViewProjectionScreen;
 	this->m_modelViewProjectionCopyInverse = this->m_modelViewProjectionScreenInverse;

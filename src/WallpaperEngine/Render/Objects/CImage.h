@@ -137,6 +137,10 @@ private:
     glm::mat4 m_modelViewProjectionPass = {};
     glm::mat4 m_modelViewProjectionCopy = {};
     glm::mat4 m_modelViewProjectionScreenInverse = {};
+    /** Screen projection for a puppet mesh drawn straight to the screen (no effects): maps its
+     * FBO-local positions onto the object's scene quad first */
+    glm::mat4 m_puppetModelViewProjectionScreen = {};
+    glm::mat4 m_puppetModelViewProjectionScreenInverse = {};
     glm::mat4 m_modelViewProjectionPassInverse = {};
     glm::mat4 m_modelViewProjectionCopyInverse = {};
 

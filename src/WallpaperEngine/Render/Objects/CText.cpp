@@ -206,7 +206,7 @@ unsigned int CText::computeEffectivePixelSize () const {
     // pointsize, would rasterize glyphs to ~2px on screen (invisible). Rasterize
     // at higher resolution so that after the model scale is applied in render()
     // the on-screen size matches the intended pointsize.
-    const glm::vec3 initialScale = m_text.scale->value->getVec3 ();
+    const glm::vec3 initialScale = this->resolveTransform (m_text).scale;
     const float avgScale = (initialScale.x + initialScale.y) * 0.5f;
     const float compensate = (avgScale > 0.0f && avgScale < 1.0f) ? std::min (1.0f / avgScale, 32.0f) : 1.0f;
     return std::max<unsigned int> (1u, static_cast<unsigned int> (m_text.pointSize->value->getFloat () * compensate));
@@ -404,8 +404,10 @@ void CText::render () {
 
     const glm::vec4 color = m_text.color->value->getVec4 ();
     const float alpha = m_text.alpha->value->getFloat ();
-    const glm::vec3 scale = m_text.scale->value->getVec3 ();
-    const glm::vec3 origin = m_text.origin->value->getVec3 ();
+    // text inside a group (clock widgets) takes the group's origin and scale
+    const auto transform = this->resolveTransform (m_text);
+    const glm::vec3 scale = transform.scale;
+    const glm::vec3 origin = transform.origin;
 
     // WE uses a Y-down coordinate system (origin at top-left, y increases downward).
     // The final FBO is presented to screen with vflip=true on Wayland/GLFW, which maps

@@ -3,6 +3,7 @@
 #include "CRenderable.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 #include <optional>
@@ -10,6 +11,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtx/rotate_vector.hpp>
 #undef GLM_ENABLE_EXPERIMENTAL
@@ -31,12 +33,6 @@ using namespace WallpaperEngine::Data::Builders;
 using namespace WallpaperEngine::Data::Utils;
 
 namespace {
-glm::vec2 rotateVec2 (const glm::vec2& value, float angle) {
-    const float cosAngle = std::cos (angle);
-    const float sinAngle = std::sin (angle);
-    return { value.x * cosAngle - value.y * sinAngle, value.x * sinAngle + value.y * cosAngle };
-}
-
 bool isMagentaNeonTint (const glm::vec3& color) { return color.r > 0.55f && color.g < 0.25f && color.b > 0.45f; }
 
 std::optional<glm::vec3> findMagentaCompositeTint (const Image& image, const std::vector<int>& skippedEffectIds) {
@@ -108,65 +104,6 @@ std::optional<PuppetMeshBlock> findPuppetMeshBlock (
 }
 }
 
-CImage::ResolvedTransform CImage::localTransform (const Object& object) {
-    glm::vec3 origin = object.origin->value->getVec3 ();
-    glm::vec3 scale = glm::vec3 (1.0f);
-    float angle = 0.0f;
-
-    if (object.is<Image> ()) {
-	const auto* image = object.as<Image> ();
-	scale = image->scale->value->getVec3 ();
-	angle = image->angles->value->getVec3 ().z;
-    } else if (object.is<Text> ()) {
-	const auto* text = object.as<Text> ();
-	scale = text->scale->value->getVec3 ();
-    } else {
-	scale = object.groupScale->value->getVec3 ();
-	angle = object.groupAngles->value->getVec3 ().z;
-    }
-
-    return { origin, scale, angle };
-}
-
-CImage::ResolvedTransform CImage::resolveTransform (const Object& object) const {
-    constexpr int kMaxParentDepth = 32;
-
-    // Walk up the parent chain leaf-first, bounded by kMaxParentDepth to guard
-    // against cycles. chain[0] is the requested object; the last entry is the root.
-    const Object* chain[kMaxParentDepth + 1];
-    int count = 0;
-    const Object* current = &object;
-    chain[count++] = current;
-
-    while (current->parent.has_value ()) {
-	if (count > kMaxParentDepth) {
-	    sLog.error ("Parent transform chain is too deep; possible cycle at object id=", current->id);
-	    break;
-	}
-	const auto* parentObject = this->getScene ().getObject (current->parent.value ());
-	if (parentObject == nullptr) {
-	    break;
-	}
-	current = &parentObject->getObject ();
-	chain[count++] = current;
-    }
-
-    // Accumulate top-down: the root's local transform is already its resolved
-    // transform, then fold each child onto its already-resolved parent.
-    ResolvedTransform resolved = localTransform (*chain[count - 1]);
-    for (int i = count - 2; i >= 0; --i) {
-	ResolvedTransform local = localTransform (*chain[i]);
-	const glm::vec2 offset
-	    = rotateVec2 ({ local.origin.x * resolved.scale.x, local.origin.y * resolved.scale.y }, resolved.angle);
-	local.origin.x = resolved.origin.x + offset.x;
-	local.origin.y = resolved.origin.y + offset.y;
-	local.origin.z = resolved.origin.z + local.origin.z * resolved.scale.z;
-	resolved = { local.origin, local.scale * resolved.scale, local.angle + resolved.angle };
-    }
-
-    return resolved;
-}
-
 CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     CObject (scene, image), CRenderable (scene, image, *image.model->material), ScriptableObject (scene, image),
     m_sceneSpacePosition (GL_NONE), m_copySpacePosition (GL_NONE), m_passSpacePosition (GL_NONE),
@@ -228,6 +165,12 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	origin = { scene_width / 2, scene_height / 2, 0 };
 
 	// TODO: CHANGE ALIGNMENT TOO?
+    }
+    // load the puppet mesh early: the canvas may need to grow to fit the animated mesh,
+    // which affects the quad, the FBO sizes and the local projections below
+    this->m_hasPuppetMesh = this->loadPuppetMesh (size);
+    if (this->m_hasPuppetMesh) {
+	size = this->m_puppetSize;
     }
     this->m_size = size;
 
@@ -372,8 +315,6 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     glBindBuffer (GL_ARRAY_BUFFER, this->m_texcoordPass);
     glBufferData (GL_ARRAY_BUFFER, sizeof (texcoordPass), texcoordPass, GL_STATIC_DRAW);
 
-    this->m_hasPuppetMesh = this->loadPuppetMesh (size);
-
     // compute the center of the image in scene space for rotation
     this->m_sceneCenter
 	= glm::vec3 ((this->m_pos.x + this->m_pos.z) / 2.0f, (this->m_pos.y + this->m_pos.w) / 2.0f, 0.0f);
@@ -433,13 +374,27 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 
 	constexpr size_t markerSize = 9;
 	constexpr size_t meshHeaderSize = sizeof (uint32_t) * 2;
-	constexpr size_t vertexStride = 80;
 	constexpr size_t positionOffset = 0;
-	constexpr size_t uvOffset = 72;
 
 	const std::string puppetVersion
 	    = data.size () >= markerSize ? std::string (data.data (), strlen ("MDLV0021")) : "";
-	if (puppetVersion != "MDLV0021" && puppetVersion != "MDLV0023") {
+
+	size_t vertexStride;
+	size_t uvOffset;
+	size_t boneIndexOffset;
+	size_t boneWeightOffset;
+
+	if (puppetVersion == "MDLV0013") {
+	    vertexStride = 52;
+	    uvOffset = 44;
+	    boneIndexOffset = 12;
+	    boneWeightOffset = 28;
+	} else if (puppetVersion == "MDLV0021" || puppetVersion == "MDLV0023") {
+	    vertexStride = 80;
+	    uvOffset = 72;
+	    boneIndexOffset = 40;
+	    boneWeightOffset = 56;
+	} else {
 	    sLog.error ("Unsupported puppet model header ", puppetVersion, " in ", *this->getImage ().model->puppet);
 	    return false;
 	}
@@ -471,6 +426,10 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 
 	this->m_puppetRawPositions.clear ();
 	this->m_puppetRawPositions.reserve (vertexCount * 3);
+	this->m_puppetVertexBones.clear ();
+	this->m_puppetVertexBones.reserve (vertexCount);
+	this->m_puppetVertexWeights.clear ();
+	this->m_puppetVertexWeights.reserve (vertexCount);
 	texcoords.reserve (vertexCount * 2);
 	indices.reserve (indexCount);
 
@@ -480,6 +439,16 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	    const float x = reader.nextFloat ();
 	    const float y = reader.nextFloat ();
 	    const float z = reader.nextFloat ();
+	    reader.base ().seekg (static_cast<std::streamoff> (vertexOffset + boneIndexOffset), std::ios::beg);
+	    glm::uvec4 bones;
+	    for (int component = 0; component < 4; component++) {
+		bones[component] = reader.nextUInt32 ();
+	    }
+	    reader.base ().seekg (static_cast<std::streamoff> (vertexOffset + boneWeightOffset), std::ios::beg);
+	    glm::vec4 weights;
+	    for (int component = 0; component < 4; component++) {
+		weights[component] = reader.nextFloat ();
+	    }
 	    reader.base ().seekg (static_cast<std::streamoff> (vertexOffset + uvOffset), std::ios::beg);
 	    const float u = reader.nextFloat ();
 	    const float v = reader.nextFloat ();
@@ -487,6 +456,8 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	    this->m_puppetRawPositions.push_back (x);
 	    this->m_puppetRawPositions.push_back (y);
 	    this->m_puppetRawPositions.push_back (z);
+	    this->m_puppetVertexBones.push_back (bones);
+	    this->m_puppetVertexWeights.push_back (weights);
 	    texcoords.push_back (u);
 	    texcoords.push_back (v);
 	}
@@ -502,7 +473,15 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	    indices.push_back (value);
 	}
 
-	this->updatePuppetPositionBuffer (size);
+	if (!this->loadPuppetAnimationData (data, mdlsOffset)) {
+	    // no animation data means the mesh can only be rendered in its bind pose
+	    this->m_puppetBones.clear ();
+	    this->m_puppetAnimations.clear ();
+	}
+
+	// autosize: the canvas may need to grow so the animated mesh never clips
+	this->m_puppetSize = this->computePuppetCanvasSize (size);
+	this->updatePuppetPositionBuffer (this->m_puppetSize, this->m_puppetRawPositions);
 
 	glGenBuffers (1, &this->m_puppetTexCoord);
 	glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetTexCoord);
@@ -525,17 +504,397 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
     }
 }
 
-void CImage::updatePuppetPositionBuffer (const glm::vec2& size) {
-    if (this->m_puppetRawPositions.empty ()) {
+bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_t mdlsOffset) {
+    constexpr size_t markerSize = 9;
+
+    this->m_puppetBones.clear ();
+    this->m_puppetAnimations.clear ();
+
+    if (mdlsOffset + markerSize > data.size ()) {
+	return false;
+    }
+
+    const std::string skeletonVersion (data.data () + mdlsOffset, strlen ("MDLS0001"));
+    // MDLS0004 moved the bone name before the numeric fields; the older versions keep
+    // one byte there and a descriptor string (JSON constraints, often empty) after the matrix
+    const bool nameFirst = skeletonVersion == "MDLS0004";
+    if (!nameFirst && skeletonVersion != "MDLS0001" && skeletonVersion != "MDLS0002"
+	&& skeletonVersion != "MDLS0003") {
+	sLog.error ("Unsupported puppet skeleton header ", skeletonVersion, " in ", *this->getImage ().model->puppet);
+	return false;
+    }
+
+    size_t cursor = mdlsOffset + markerSize;
+    const auto ensure = [&data, &cursor] (const size_t bytes) {
+	if (cursor + bytes > data.size ()) {
+	    throw std::runtime_error ("puppet skeleton data out of bounds");
+	}
+    };
+    const auto readUInt32 = [&data, &cursor, &ensure] () {
+	ensure (sizeof (uint32_t));
+	uint32_t value;
+	std::memcpy (&value, data.data () + cursor, sizeof (value));
+	cursor += sizeof (value);
+	return value;
+    };
+    const auto readFloat = [&data, &cursor, &ensure] () {
+	ensure (sizeof (float));
+	float value;
+	std::memcpy (&value, data.data () + cursor, sizeof (value));
+	cursor += sizeof (value);
+	return value;
+    };
+    const auto readString = [&data, &cursor, &ensure] () {
+	std::string value;
+	while (true) {
+	    ensure (1);
+	    const char character = data[cursor++];
+	    if (character == 0) {
+		return value;
+	    }
+	    value += character;
+	}
+    };
+    const auto findSection = [&data] (const char* marker, const size_t from) {
+	for (size_t offset = from; offset + strlen (marker) < data.size (); offset++) {
+	    if (std::memcmp (data.data () + offset, marker, strlen (marker)) == 0) {
+		return offset;
+	    }
+	}
+	return data.size ();
+    };
+
+    try {
+	readUInt32 (); // end of the skeleton section (attachments, MDAT, may follow before MDLA)
+	const uint32_t boneCount = readUInt32 ();
+	if (boneCount == 0 || boneCount > 256) {
+	    return false;
+	}
+
+	std::vector<glm::mat4> bindWorld (boneCount);
+	for (uint32_t index = 0; index < boneCount; index++) {
+	    if (nameFirst) {
+		readString ();
+	    } else {
+		ensure (1);
+		cursor++;
+	    }
+	    readUInt32 (); // flags
+	    const auto parent = static_cast<int32_t> (readUInt32 ());
+	    const uint32_t matrixSize = readUInt32 ();
+	    if (matrixSize != sizeof (float) * 16 || parent < -1 || parent >= static_cast<int32_t> (index)) {
+		return false;
+	    }
+
+	    glm::mat4 local;
+	    ensure (matrixSize);
+	    std::memcpy (glm::value_ptr (local), data.data () + cursor, matrixSize);
+	    cursor += matrixSize;
+	    readString (); // descriptor
+
+	    bindWorld[index] = parent >= 0 ? bindWorld[parent] * local : local;
+	    this->m_puppetBones.push_back (
+		{ .parent = parent, .bindLocal = local, .inverseBindWorld = glm::inverse (bindWorld[index]) }
+	    );
+	}
+
+	const size_t mdlaOffset = findSection ("MDLA", cursor);
+	if (mdlaOffset + markerSize > data.size ()) {
+	    return false;
+	}
+
+	cursor = mdlaOffset + markerSize;
+	const size_t sectionEnd = std::min<size_t> (readUInt32 (), data.size ());
+	const uint32_t animationCount = readUInt32 ();
+	if (animationCount > 64) {
+	    return false;
+	}
+
+	// a record fits if its mode string and every track parse inside the section
+	const auto recordFits = [&] (const size_t offset) {
+	    const size_t saved = cursor;
+	    bool fits = false;
+	    try {
+		cursor = offset + sizeof (uint32_t) * 2;
+		readString ();
+		const auto mode = readString ();
+		readFloat ();
+		readUInt32 ();
+		readUInt32 ();
+		if ((mode == "loop" || mode == "mirror" || mode == "single") && readUInt32 () == boneCount) {
+		    fits = true;
+		    for (uint32_t track = 0; track < boneCount && fits; track++) {
+			readUInt32 ();
+			const uint32_t trackBytes = readUInt32 ();
+			fits = trackBytes % (sizeof (float) * 9) == 0 && cursor + trackBytes <= sectionEnd;
+			cursor += trackBytes;
+		    }
+		}
+	    } catch (const std::exception&) {
+		fits = false;
+	    }
+	    cursor = saved;
+	    return fits;
+	};
+
+	for (uint32_t index = 0; index < animationCount; index++) {
+	    PuppetAnimation animation;
+	    animation.id = readUInt32 ();
+	    readUInt32 (); // unknown
+	    animation.name = readString ();
+	    animation.mode = readString ();
+	    animation.fps = readFloat ();
+	    if (animation.fps <= 0.0f) {
+		animation.fps = 30.0f;
+	    }
+	    animation.frameCount = readUInt32 ();
+	    readUInt32 (); // unknown
+	    const uint32_t trackCount = readUInt32 ();
+	    if (trackCount != boneCount) {
+		return false;
+	    }
+
+	    animation.tracks.reserve (trackCount);
+	    for (uint32_t track = 0; track < trackCount; track++) {
+		readUInt32 (); // flags
+		const uint32_t trackBytes = readUInt32 ();
+		constexpr uint32_t frameSize = sizeof (float) * 9;
+		if (trackBytes % frameSize != 0) {
+		    return false;
+		}
+
+		std::vector<PuppetAnimationFrame> frames (trackBytes / frameSize);
+		for (auto& frame : frames) {
+		    for (int component = 0; component < 3; component++) {
+			frame.position[component] = readFloat ();
+		    }
+		    // XYZ Euler angles in the bind matrices' own space: they rebuild the MDLS
+		    // matrices exactly as they are, no axis negation (checked on 3409595232)
+		    glm::vec3 euler;
+		    for (int component = 0; component < 3; component++) {
+			euler[component] = readFloat ();
+		    }
+		    frame.rotation = glm::normalize (glm::quat (euler));
+		    for (int component = 0; component < 3; component++) {
+			frame.scale[component] = readFloat ();
+		    }
+		}
+
+		animation.tracks.push_back (std::move (frames));
+	    }
+
+	    const bool consistent = std::all_of (
+		animation.tracks.begin (), animation.tracks.end (),
+		[&animation] (const auto& track) { return !track.empty () && track.size () == animation.tracks.front ().size (); }
+	    );
+	    if (consistent) {
+		if (animation.frameCount == 0 || animation.frameCount >= animation.tracks.front ().size ()) {
+		    animation.frameCount = static_cast<uint32_t> (animation.tracks.front ().size () - 1);
+		}
+		this->m_puppetAnimations.push_back (std::move (animation));
+	    }
+
+	    // each record is followed by version-dependent metadata (35 zero bytes in
+	    // MDLA0006); step to the next byte where a whole record parses
+	    if (index + 1 < animationCount) {
+		size_t next = cursor;
+		while (next < sectionEnd && !recordFits (next)) {
+		    next++;
+		}
+		if (next >= sectionEnd) {
+		    throw std::runtime_error ("could not find the next animation record");
+		}
+		cursor = next;
+	    }
+	}
+    } catch (const std::exception& ex) {
+	sLog.error ("Could not load puppet animation ", *this->getImage ().model->puppet, ": ", ex.what ());
+	return false;
+    }
+
+    sLog.out (
+	"Loaded puppet skeleton ", *this->getImage ().model->puppet, " bones=", this->m_puppetBones.size (),
+	" animations=", this->m_puppetAnimations.size ()
+    );
+
+    return !this->m_puppetAnimations.empty ();
+}
+
+std::vector<CImage::PuppetLayer> CImage::activePuppetLayers () const {
+    std::vector<PuppetLayer> layers;
+
+    for (const auto& layer : this->getImage ().animationLayers) {
+	if (!layer->visible->value->getBool ()) {
+	    continue;
+	}
+
+	const auto animationId = static_cast<uint32_t> (layer->animation->value->getInt ());
+	const auto match = std::find_if (
+	    this->m_puppetAnimations.begin (), this->m_puppetAnimations.end (),
+	    [animationId] (const PuppetAnimation& cur) { return cur.id == animationId; }
+	);
+	if (match == this->m_puppetAnimations.end ()) {
+	    continue;
+	}
+
+	layers.push_back ({
+	    .animation = &*match,
+	    .rate = layer->rate->value->getFloat (),
+	    .weight = std::clamp (layer->blend->value->getFloat (), 0.0f, 1.0f),
+	    .additive = layer->additive->value->getBool (),
+	});
+    }
+
+    // scenes without animation layers play the first animation
+    if (this->getImage ().animationLayers.empty () && !this->m_puppetAnimations.empty ()) {
+	layers.push_back ({ .animation = &this->m_puppetAnimations.front (), .rate = 1.0f, .weight = 1.0f, .additive = false });
+    }
+
+    return layers;
+}
+
+void CImage::updatePuppetAnimation () {
+    if (this->m_puppetAnimations.empty () || this->m_puppetBones.empty () || this->m_puppetVertexBones.empty ()) {
+	return;
+    }
+
+    // g_Time: the scene clock, which --record steps exactly, so renders stay reproducible
+    this->posePuppet (this->activePuppetLayers (), this->getScene ().getTime (), this->m_puppetSkinnedPositions);
+    this->updatePuppetPositionBuffer (this->m_puppetSize, this->m_puppetSkinnedPositions);
+}
+
+void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float time, std::vector<GLfloat>& positions) const {
+    const auto poseMatrix = [] (const PuppetAnimationFrame& pose) {
+	return glm::scale (glm::translate (glm::mat4 (1.0f), pose.position) * glm::mat4_cast (pose.rotation), pose.scale);
+    };
+    const auto mixFrames = [] (const PuppetAnimationFrame& from, const PuppetAnimationFrame& to, const float blend) {
+	return PuppetAnimationFrame {
+	    .position = glm::mix (from.position, to.position, blend),
+	    .rotation = glm::slerp (from.rotation, to.rotation, blend),
+	    .scale = glm::mix (from.scale, to.scale, blend),
+	};
+    };
+    const auto framePosition = [] (const PuppetLayer& layer, const float time) {
+	const auto& animation = *layer.animation;
+	const auto length = static_cast<float> (animation.frameCount);
+	float frame = time * animation.fps * layer.rate;
+
+	if (length <= 0.0f) {
+	    return 0.0f;
+	}
+	if (animation.mode == "single") {
+	    return std::clamp (frame, 0.0f, length);
+	}
+	if (animation.mode == "mirror") {
+	    frame = std::fmod (frame, length * 2.0f);
+	    if (frame < 0.0f) {
+		frame += length * 2.0f;
+	    }
+	    return frame > length ? length * 2.0f - frame : frame;
+	}
+	frame = std::fmod (frame, length);
+	return frame < 0.0f ? frame + length : frame;
+    };
+
+    const size_t boneCount = this->m_puppetBones.size ();
+    std::vector<float> frames (layers.size ());
+    for (size_t index = 0; index < layers.size (); index++) {
+	frames[index] = framePosition (layers[index], time);
+    }
+
+    std::vector<glm::mat4> world (boneCount);
+    std::vector<glm::mat4> skin (boneCount);
+    for (size_t bone = 0; bone < boneCount; bone++) {
+	// the bind pose, unless a normal layer sets it
+	const int parent = this->m_puppetBones[bone].parent;
+	glm::mat4 local = this->m_puppetBones[bone].bindLocal;
+
+	for (size_t index = 0; index < layers.size (); index++) {
+	    const auto& layer = layers[index];
+	    const auto& track = layer.animation->tracks[bone];
+	    const auto frame = std::min (static_cast<size_t> (frames[index]), track.size () - 1);
+	    const auto next = std::min (frame + 1, track.size () - 1);
+	    const glm::mat4 sampled
+		= poseMatrix (mixFrames (track[frame], track[next], frames[index] - static_cast<float> (frame)));
+
+	    if (layer.additive) {
+		// an additive track holds absolute poses too; it adds its change from its own
+		// first frame (bones it leaves alone may sit away from the bind pose)
+		const glm::mat4 delta = glm::inverse (poseMatrix (track.front ())) * sampled;
+		local = local * (layer.weight >= 1.0f ? delta : glm::mat4 (1.0f) + layer.weight * (delta - glm::mat4 (1.0f)));
+	    } else {
+		local = layer.weight >= 1.0f ? sampled : local + layer.weight * (sampled - local);
+	    }
+	}
+
+	world[bone] = parent >= 0 ? world[parent] * local : local;
+	skin[bone] = world[bone] * this->m_puppetBones[bone].inverseBindWorld;
+    }
+
+    const size_t vertexCount = this->m_puppetRawPositions.size () / 3;
+    positions.resize (this->m_puppetRawPositions.size ());
+    for (size_t index = 0; index < vertexCount; index++) {
+	const glm::vec4 base (
+	    this->m_puppetRawPositions[index * 3], this->m_puppetRawPositions[index * 3 + 1],
+	    this->m_puppetRawPositions[index * 3 + 2], 1.0f
+	);
+	glm::vec3 result (0.0f);
+	float totalWeight = 0.0f;
+	for (int component = 0; component < 4; component++) {
+	    const float weight = this->m_puppetVertexWeights[index][component];
+	    const uint32_t bone = this->m_puppetVertexBones[index][component];
+	    if (weight <= 0.0f || bone >= boneCount) {
+		continue;
+	    }
+
+	    result += weight * glm::vec3 (skin[bone] * base);
+	    totalWeight += weight;
+	}
+
+	result = totalWeight <= 0.0f ? glm::vec3 (base) : result / totalWeight;
+
+	positions[index * 3] = result.x;
+	positions[index * 3 + 1] = result.y;
+	// flatten depth: z orders the parts, which the index buffer already does, and
+	// rotated bones would otherwise push vertices out of the FBO's [-1, 1] clip range
+	positions[index * 3 + 2] = 0.0f;
+    }
+}
+
+glm::vec2 CImage::computePuppetCanvasSize (const glm::vec2& size) const {
+    // autosize: grow the canvas symmetrically so the animated puppet never clips at the FBO
+    // edges. The layers loop at unrelated periods, so sample the blend over 30 s at 30 Hz
+    float maxAbsX = size.x / 2.0f;
+    float maxAbsY = size.y / 2.0f;
+
+    const auto layers = this->activePuppetLayers ();
+    if (layers.empty () || this->m_puppetBones.empty ()) {
+	return size;
+    }
+
+    std::vector<GLfloat> positions;
+    for (int sample = 0; sample < 900; sample++) {
+	this->posePuppet (layers, static_cast<float> (sample) / 30.0f, positions);
+	for (size_t index = 0; index + 2 < positions.size (); index += 3) {
+	    maxAbsX = std::max (maxAbsX, std::abs (positions[index]));
+	    maxAbsY = std::max (maxAbsY, std::abs (positions[index + 1]));
+	}
+    }
+
+    return { std::ceil (maxAbsX) * 2.0f, std::ceil (maxAbsY) * 2.0f };
+}
+
+void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions) {
+    if (rawPositions.empty ()) {
 	return;
     }
 
     std::vector<GLfloat> positions;
-    positions.reserve (this->m_puppetRawPositions.size ());
-    for (size_t index = 0; index + 2 < this->m_puppetRawPositions.size (); index += 3) {
-	positions.push_back (size.x / 2.0f + this->m_puppetRawPositions[index]);
-	positions.push_back (size.y / 2.0f - this->m_puppetRawPositions[index + 1]);
-	positions.push_back (this->m_puppetRawPositions[index + 2]);
+    positions.reserve (rawPositions.size ());
+    for (size_t index = 0; index + 2 < rawPositions.size (); index += 3) {
+	positions.push_back (size.x / 2.0f + rawPositions[index]);
+	positions.push_back (size.y / 2.0f - rawPositions[index + 1]);
+	positions.push_back (rawPositions[index + 2]);
     }
 
     if (this->m_puppetSpacePosition == GL_NONE) {
@@ -921,6 +1280,10 @@ void CImage::render () {
     // Always update screen transform (handles rotation + parallax dynamically)
     this->updateScreenSpacePosition ();
 
+    if (this->m_hasPuppetMesh) {
+	this->updatePuppetAnimation ();
+    }
+
 #if !NDEBUG
     std::string str = "Image ";
 
@@ -962,6 +1325,11 @@ const glm::vec4& CImage::getColor4 () const { return this->m_image.color->value-
 const glm::vec3& CImage::getCompositeColor () const { return this->m_image.color->value->getVec3 (); }
 
 glm::vec2 CImage::resolveGeometrySize (float sceneWidth, float sceneHeight, glm::vec3& origin) const {
+    // puppet canvases are expanded to fit the animated mesh (see loadPuppetMesh)
+    if (this->m_hasPuppetMesh && this->m_puppetSize.x > 0.0f && this->m_puppetSize.y > 0.0f) {
+	return this->m_puppetSize;
+    }
+
     glm::vec2 size = this->getSize ();
 
     if ((size.x == 0.0f || size.y == 0.0f) && this->m_texture != nullptr) {
@@ -984,8 +1352,13 @@ glm::vec2 CImage::resolveGeometrySize (float sceneWidth, float sceneHeight, glm:
 }
 
 void CImage::updateScenePosition (
-    const glm::vec3& origin, const glm::vec2& size, const glm::vec3& scale, float sceneWidth, float sceneHeight
+    const glm::vec3& origin_in, const glm::vec2& size, const glm::vec3& scale, float sceneWidth, float sceneHeight
 ) {
+    glm::vec3 origin = origin_in;
+
+    // note: model cropoffset is deliberately NOT applied anywhere — it's editor metadata;
+    // object origins already refer to the cropped canvas center (verified against WE)
+
     const glm::vec2 scaledSize = size * glm::vec2 (scale);
     this->m_pos.x = origin.x - (scaledSize.x / 2.0f);
     this->m_pos.w = origin.y + (scaledSize.y / 2.0f);
@@ -1083,7 +1456,8 @@ CImage::ResolvedTransform CImage::updateGeometryBuffers () {
     const glm::vec2 previousSize = this->m_size;
     this->m_size = size;
     if (this->m_hasPuppetMesh && size != previousSize) {
-	this->updatePuppetPositionBuffer (size);
+	this->m_puppetSize = size;
+	this->updatePuppetPositionBuffer (size, this->m_puppetRawPositions);
     }
 
     this->updateScenePosition (origin, size, scale, sceneWidth, sceneHeight);

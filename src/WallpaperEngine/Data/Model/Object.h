@@ -93,6 +93,8 @@ struct ImageAnimationLayer {
     UserSettingUniquePtr visible;
     UserSettingUniquePtr blend;
     UserSettingUniquePtr animation;
+    /** Adds its change from its first frame on top of the layers before it */
+    UserSettingUniquePtr additive;
 };
 
 struct ImageData {

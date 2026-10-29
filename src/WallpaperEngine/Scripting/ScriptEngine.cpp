@@ -181,6 +181,8 @@ static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source)
     }
 }
 
+static void logJSException (JSContext* ctx, const char* context);
+
 ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& mediaSource) :
     m_scene (scene), m_mediaSource (mediaSource) {
     this->m_unregisterMediaUpdateCallback
@@ -251,6 +253,68 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
     JS_DefinePropertyValueStr (
 	this->m_context, this->m_globalThis, "shared", JS_NewObject (this->m_context), JS_PROP_ENUMERABLE
     );
+
+    // engine.registerAudioBuffers (resolution): WE's live audio arrays (left, right, average), filled
+    // in place every tick so a script can keep the object. 3326873240's clock, date and weekday scale
+    // with the music through it; missing, every such scale script threw "not a function" at load
+    static const char* audioApi = R"JS(
+globalThis.__audioBuffers = [];
+engine.registerAudioBuffers = function (resolution) {
+    var n = resolution === 32 || resolution === 64 ? resolution : 16;
+    var zeros = function () { var a = new Array(n); for (var i = 0; i < n; i++) a[i] = 0; return a; };
+    var buffer = { resolution: n, left: zeros(), right: zeros(), average: zeros() };
+    globalThis.__audioBuffers.push(buffer);
+    return buffer;
+};
+globalThis.__feedAudio = function (a16, a32, a64) {
+    var list = globalThis.__audioBuffers;
+    for (var b = 0; b < list.length; b++) {
+        var buffer = list[b], src = buffer.resolution === 64 ? a64 : buffer.resolution === 32 ? a32 : a16;
+        for (var i = 0; i < buffer.resolution; i++) {
+            buffer.left[i] = buffer.right[i] = buffer.average[i] = src[i];
+        }
+    }
+};
+)JS";
+    JSValue result = JS_Eval (this->m_context, audioApi, strlen (audioApi), "<audio-buffers>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException (result)) {
+	logJSException (this->m_context, "audio-buffers");
+    }
+    JS_FreeValue (this->m_context, result);
+}
+
+void ScriptEngine::feedAudio () {
+    JSValue buffers = JS_GetPropertyStr (this->m_context, this->m_globalThis, "__audioBuffers");
+    JSValue length = JS_GetPropertyStr (this->m_context, buffers, "length");
+    int32_t count = 0;
+    JS_ToInt32 (this->m_context, &count, length);
+    JS_FreeValue (this->m_context, length);
+    JS_FreeValue (this->m_context, buffers);
+
+    if (count == 0) {
+	return;
+    }
+
+    // the recorder is mono: left, right and average are the same spectrum, as for the shaders (CPass)
+    const auto& recorder = this->m_scene.getAudioContext ().getRecorder ();
+    const auto toArray = [this] (const float* values, int n) {
+	JSValue array = JS_NewArray (this->m_context);
+	for (int i = 0; i < n; i++) {
+	    JS_SetPropertyUint32 (this->m_context, array, i, JS_NewFloat64 (this->m_context, values[i]));
+	}
+	return array;
+    };
+    JSValue args[] = { toArray (recorder.audio16, 16), toArray (recorder.audio32, 32), toArray (recorder.audio64, 64) };
+    JSValue feed = JS_GetPropertyStr (this->m_context, this->m_globalThis, "__feedAudio");
+    JSValue result = JS_Call (this->m_context, feed, JS_UNDEFINED, 3, args);
+    if (JS_IsException (result)) {
+	logJSException (this->m_context, "audio-buffers");
+    }
+    JS_FreeValue (this->m_context, result);
+    JS_FreeValue (this->m_context, feed);
+    for (auto& arg : args) {
+	JS_FreeValue (this->m_context, arg);
+    }
 }
 
 ScriptEngine::~ScriptEngine () {
@@ -644,7 +708,18 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 
     inserted.first->second.module = module;
 
+    // WE calls init (value) with the property's own value before the first update; the audio scale
+    // scripts keep it as the size to scale (initialValue), which stayed undefined and made the scale NaN
+    JSValue initArgs[] = { this->dynamicToJs (currentValue) };
+    JSValue initResult = this->call (module, 1, initArgs, "init");
+    if (JS_IsException (initResult)) {
+	logJSException (this->m_context, key.c_str ());
+    }
+    JS_FreeValue (this->m_context, initResult);
+    JS_FreeValue (this->m_context, initArgs[0]);
+
     // check if there's an update method and run it
+    this->feedAudio ();
     JSValue args[] = { this->dynamicToJs (currentValue) };
     JSValue result = this->call (module, 1, args, "update");
 
@@ -670,6 +745,8 @@ void ScriptEngine::tick () {
     this->m_engineObject->tick ();
 
     // run any pending notifications
+
+    this->feedAudio ();
 
     // run all update methods
     for (auto& module : this->m_scriptModules | std::views::values) {

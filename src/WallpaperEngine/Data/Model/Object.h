@@ -615,6 +615,8 @@ struct TextData {
     /** Padding inside the bounding box (x, y). WE writes this either as a "x y" string or as a
      *  bare scalar meaning both axes; JsonExtensions::get<vec> accepts both forms. */
     glm::vec2 padding;
+    /** The effects on the text (CText draws the blur and pulse ones, see there) */
+    std::vector<ImageEffectUniquePtr> effects;
     // TODO: PARSE LIMITS TOO!
 };
 

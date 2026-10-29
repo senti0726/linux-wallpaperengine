@@ -1,5 +1,7 @@
 #include "CText.h"
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <vector>
@@ -10,7 +12,11 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include "WallpaperEngine/Audio/AudioContext.h"
+#include "WallpaperEngine/Audio/Drivers/Recorders/PlaybackRecorder.h"
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
+#include "WallpaperEngine/Data/Model/Effect.h"
+#include "WallpaperEngine/Data/Model/Material.h"
 #include "WallpaperEngine/Data/Model/Object.h"
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -131,6 +137,15 @@ void CText::setup () {
 	return;
     }
 
+    // the scene file's own scale, not what a script made of it already: an audio scale script
+    // starts at its minimum (0.8x when silent), and the music then scales from there
+    const glm::vec3 initialScale = this->resolveTransform (m_text).scale;
+    const glm::vec3 driven = m_text.groupScale->value->getVec3 ();
+    const glm::vec3 own = m_text.scale->value->getVec3 ();
+    const glm::vec2 ratio = { driven.x != 0.0f ? own.x / driven.x : 1.0f, driven.y != 0.0f ? own.y / driven.y : 1.0f };
+    m_rasterScale = (initialScale.x * ratio.x + initialScale.y * ratio.y) * 0.5f;
+    loadEffects ();
+
     m_lastPixelSize = computeEffectivePixelSize ();
     FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
 
@@ -210,8 +225,7 @@ unsigned int CText::computeEffectivePixelSize () const {
     // pointsize, would rasterize glyphs to ~2px on screen (invisible). Rasterize
     // at higher resolution so that after the model scale is applied in render()
     // the on-screen size matches the intended pointsize.
-    const glm::vec3 initialScale = this->resolveTransform (m_text).scale;
-    const float avgScale = (initialScale.x + initialScale.y) * 0.5f;
+    const float avgScale = m_rasterScale;
     const float compensate = (avgScale > 0.0f && avgScale < 1.0f) ? std::min (1.0f / avgScale, 32.0f) : 1.0f;
     return std::max<unsigned int> (1u, static_cast<unsigned int> (m_text.pointSize->value->getFloat () * compensate));
 }
@@ -358,19 +372,19 @@ void CText::rebuildTextureFrom (const std::string& text) {
     for (const auto& box : boxes) {
 	maxWidth = std::max (maxWidth, box.width);
     }
-    const int width = maxWidth;
-    const int height = std::max (
+    const int glyphWidth = maxWidth;
+    int height = std::max (
 	1, lines.size () == 1 ? boxes[0].ascent + boxes[0].descent
 			      : boxes.front ().ascent + lineHeight * static_cast<int> (lines.size () - 1)
 		+ boxes.back ().descent
     );
-    std::vector<uint8_t> pixels (static_cast<size_t> (width) * height, 0);
+    std::vector<uint8_t> pixels (static_cast<size_t> (glyphWidth) * height, 0);
 
     int baseline = boxes.front ().ascent;
     for (size_t l = 0; l < lines.size (); l++, baseline += lineHeight) {
 	int penX = m_text.alignment == "left" ? 0
-	    : m_text.alignment == "right"     ? width - boxes[l].width
-					      : (width - boxes[l].width) / 2;
+	    : m_text.alignment == "right"     ? glyphWidth - boxes[l].width
+					      : (glyphWidth - boxes[l].width) / 2;
 
 	for (const char32_t cp : lines[l]) {
 	    FT_Face face = this->faceFor (cp);
@@ -386,10 +400,10 @@ void CText::rebuildTextureFrom (const std::string& text) {
 		for (unsigned int col = 0; col < bmp.width; ++col) {
 		    const int dstX = originX + static_cast<int> (col);
 		    const int dstY = originY + static_cast<int> (row);
-		    if (dstX < 0 || dstX >= width || dstY < 0 || dstY >= height) {
+		    if (dstX < 0 || dstX >= glyphWidth || dstY < 0 || dstY >= height) {
 			continue;
 		    }
-		    auto& dst = pixels[static_cast<size_t> (dstY) * width + dstX];
+		    auto& dst = pixels[static_cast<size_t> (dstY) * glyphWidth + dstX];
 		    dst = std::max (dst, bmp.buffer[row * bmp.pitch + col]);
 		}
 	    }
@@ -398,6 +412,9 @@ void CText::rebuildTextureFrom (const std::string& text) {
 	}
     }
 
+    int width = glyphWidth;
+    blurCoverage (pixels, width, height);
+
     const bool firstUpload = (m_texture == 0);
     if (firstUpload) {
 	glGenTextures (1, &m_texture);
@@ -405,8 +422,11 @@ void CText::rebuildTextureFrom (const std::string& text) {
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D (GL_TEXTURE_2D, 0, GL_RED, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, pixels.data ());
+    // the raster is several times the size it is drawn at (computeEffectivePixelSize), and an audio
+    // scale script now changes that size every frame: without mipmaps the minified glyphs shimmer
+    glGenerateMipmap (GL_TEXTURE_2D);
     if (firstUpload) {
-	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -493,7 +513,8 @@ void CText::render () {
     if (!m_valid) {
 	return;
     }
-    if (!m_text.visible->value->getBool ()) {
+    // groupVisible is the copy a visibility script drives (see CObject::localTransform)
+    if (!m_text.visible->value->getBool () || !m_text.groupVisible->value->getBool ()) {
 	return;
     }
 
@@ -521,7 +542,7 @@ void CText::render () {
 	rebuildTextureFrom (renderedText);
     }
 
-    const glm::vec4 color = m_text.color->value->getVec4 ();
+    const glm::vec4 color = pulsed (m_text.color->value->getVec4 ());
     const float alpha = m_text.alpha->value->getFloat ();
     // text inside a group (clock widgets) takes the group's origin and scale
     const auto transform = this->resolveTransform (m_text);
@@ -567,4 +588,242 @@ void CText::render () {
 #if !NDEBUG
     glPopDebugGroup ();
 #endif /* DEBUG */
+}
+
+namespace {
+// a material pass's combo, the effect's override winning
+int comboOf (const MaterialPass& pass, const ImageEffectPassOverride* override, const char* name, int fallback) {
+    if (override != nullptr) {
+	if (const auto it = override->combos.find (name); it != override->combos.end ()) {
+	    return it->second;
+	}
+    }
+    const auto it = pass.combos.find (name);
+    return it != pass.combos.end () ? it->second : fallback;
+}
+
+const DynamicValue* constantOf (const ImageEffectPassOverride* override, const char* name) {
+    if (override == nullptr) {
+	return nullptr;
+    }
+    const auto it = override->constants.find (name);
+    return it != override->constants.end () && it->second ? it->second->value.get () : nullptr;
+}
+
+float floatOf (const ImageEffectPassOverride* override, const char* name, float fallback) {
+    const auto* value = constantOf (override, name);
+    return value != nullptr ? value->getFloat () : fallback;
+}
+
+glm::vec2 vec2Of (const ImageEffectPassOverride* override, const char* name, glm::vec2 fallback) {
+    const auto* value = constantOf (override, name);
+    return value != nullptr ? value->getVec2 () : fallback;
+}
+
+glm::vec3 vec3Of (const ImageEffectPassOverride* override, const char* name, glm::vec3 fallback) {
+    const auto* value = constantOf (override, name);
+    return value != nullptr ? value->getVec3 () : fallback;
+}
+
+float smoothstep (float edge0, float edge1, float x) {
+    const float t = std::clamp ((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+} // namespace
+
+void CText::loadEffects () {
+    for (const auto& effect : m_text.effects) {
+	if (!effect->visible->value->getBool () || !effect->effect) {
+	    continue;
+	}
+
+	// the material passes of the effect, each with the scene's override for it (in order)
+	std::vector<std::pair<const MaterialPass*, const ImageEffectPassOverride*>> passes;
+	size_t index = 0;
+	for (const auto& pass : effect->effect->passes) {
+	    if (!pass->material.has_value ()) {
+		continue;
+	    }
+	    for (const auto& materialPass : (*pass->material)->passes) {
+		const auto* override = index < effect->passOverrides.size () ? effect->passOverrides[index].get () : nullptr;
+		passes.emplace_back (materialPass.get (), override);
+		index++;
+	    }
+	}
+
+	if (passes.empty ()) {
+	    continue;
+	}
+
+	const std::string& shader = passes.front ().first->shader;
+
+	if (shader.find ("blur_precise_gaussian") != std::string::npos && passes.size () == 2) {
+	    // blur_precise: horizontal into a buffer, then vertical; g_Scale is in texels of the text's buffer
+	    const auto& [x, xOverride] = passes[0];
+	    const auto& [y, yOverride] = passes[1];
+	    m_blurs.push_back (Blur {
+		.kernel = comboOf (*x, xOverride, "KERNEL", 0),
+		.scale = { vec2Of (xOverride, "scale", glm::vec2 (1.0f)).x, vec2Of (yOverride, "scale", glm::vec2 (1.0f)).y },
+		.alpha = comboOf (*y, yOverride, "BLURALPHA", 1) != 0,
+	    });
+	} else if (shader == "effects/pulse") {
+	    const auto& [pass, o] = passes.front ();
+	    m_pulses.push_back (Pulse {
+		.audio = comboOf (*pass, o, "AUDIOPROCESSING", 0),
+		.blendMode = comboOf (*pass, o, "BLENDMODE", 9),
+		.color = comboOf (*pass, o, "PULSECOLOR", 1) != 0,
+		.alpha = comboOf (*pass, o, "PULSEALPHA", 0) != 0,
+		.speed = floatOf (o, "speed", 3.0f),
+		.phase = floatOf (o, "phase", 0.0f),
+		.amount = floatOf (o, "amount", 1.0f),
+		.power = floatOf (o, "power", 1.0f),
+		.bounds = vec2Of (o, "bounds", { 0.0f, 1.0f }),
+		.frequencyMin = floatOf (o, "frequencymin", 0.0f),
+		.frequencyMax = floatOf (o, "frequencymax", 1.0f),
+		.audioPower = floatOf (o, "audioexponent", 1.0f),
+		.audioAmount = floatOf (o, "audioamount", 1.0f),
+		.audioBounds = vec2Of (o, "audiobounds", { 0.5f, 1.0f }),
+		.tintLow = vec3Of (o, "tintlow", glm::vec3 (1.0f)),
+		.tintHigh = vec3Of (o, "tinthigh", glm::vec3 (1.0f)),
+	    });
+	    if (m_pulses.back ().blendMode != 9 && m_pulses.back ().blendMode != 0) {
+		sLog.out ("CText '", m_text.name, "': pulse blend mode ", m_pulses.back ().blendMode, " drawn as normal");
+	    }
+	} else {
+	    sLog.out ("CText '", m_text.name, "': effect ", shader, " is not drawn on text");
+	}
+    }
+}
+
+void CText::blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const {
+    if (m_blurs.empty ()) {
+	return;
+    }
+
+    // offsets (in texels, before the scale) and weights of common_blur.h's blur13a / blur7a / blur3a.
+    // The shader samples with linear filtering at these fractional offsets, so do the same
+    struct Tap {
+	float offset;
+	float weight;
+    };
+    static const std::vector<Tap> kernels[3] = {
+	{ { 0.0f, 0.1976406528809576f },
+	  { 1.4091998770852122f, 0.2959855056006557f },
+	  { -1.4091998770852122f, 0.2959855056006557f },
+	  { 3.2979348079914822f, 0.0935333619980593f },
+	  { -3.2979348079914822f, 0.0935333619980593f },
+	  { 5.2062900776825969f, 0.0116608059608062f },
+	  { -5.2062900776825969f, 0.0116608059608062f } },
+	{ { 2.3515644035337887f, 0.2028175528299753f },
+	  { 0.469433779698372f, 0.4044856614512112f },
+	  { -1.4091998770852121f, 0.3213933537319605f },
+	  { -3.0f, 0.0713034319868530f } },
+	{ { 1.0f, 0.25f }, { 0.0f, 0.5f }, { -1.0f, 0.25f } },
+    };
+
+    // grow the buffer so the blur has room to spread (WE's text buffer has 32 units of padding); the
+    // quad grows with it around the same centre, so the text stays where it was
+    int padX = 0, padY = 0;
+    for (const auto& blur : m_blurs) {
+	if (!blur.alpha) {
+	    continue; // BLURALPHA 0 keeps the alpha, and the colour is one colour: nothing to see
+	}
+	padX += static_cast<int> (std::ceil (5.21f * std::abs (blur.scale.x))) + 1;
+	padY += static_cast<int> (std::ceil (5.21f * std::abs (blur.scale.y))) + 1;
+    }
+    if (padX == 0 && padY == 0) {
+	return;
+    }
+
+    const int w = width + 2 * padX, h = height + 2 * padY;
+    std::vector<float> a (static_cast<size_t> (w) * h, 0.0f), b (a.size (), 0.0f);
+    for (int y = 0; y < height; y++) {
+	for (int x = 0; x < width; x++) {
+	    a[static_cast<size_t> (y + padY) * w + x + padX] = pixels[static_cast<size_t> (y) * width + x] / 255.0f;
+	}
+    }
+
+    // one direction: out[p] = sum weight * linear sample at p + offset * scale (zero outside)
+    const auto pass = [w, h] (const std::vector<float>& in, std::vector<float>& out, const std::vector<Tap>& taps,
+			      float scale, bool horizontal) {
+	const int n = horizontal ? w : h, lines = horizontal ? h : w;
+	for (int line = 0; line < lines; line++) {
+	    const auto at = [&] (int i) -> float {
+		if (i < 0 || i >= n) {
+		    return 0.0f;
+		}
+		return horizontal ? in[static_cast<size_t> (line) * w + i] : in[static_cast<size_t> (i) * w + line];
+	    };
+	    for (int i = 0; i < n; i++) {
+		float sum = 0.0f;
+		for (const auto& tap : taps) {
+		    const float position = static_cast<float> (i) + tap.offset * scale;
+		    const float floor = std::floor (position);
+		    const float fraction = position - floor;
+		    const int base = static_cast<int> (floor);
+		    sum += tap.weight * (at (base) * (1.0f - fraction) + at (base + 1) * fraction);
+		}
+		(horizontal ? out[static_cast<size_t> (line) * w + i] : out[static_cast<size_t> (i) * w + line]) = sum;
+	    }
+	}
+    };
+
+    for (const auto& blur : m_blurs) {
+	if (!blur.alpha) {
+	    continue;
+	}
+	const auto& taps = kernels[std::clamp (blur.kernel, 0, 2)];
+	pass (a, b, taps, blur.scale.x, true);
+	pass (b, a, taps, blur.scale.y, false);
+    }
+
+    pixels.assign (a.size (), 0);
+    for (size_t i = 0; i < a.size (); i++) {
+	pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (a[i], 0.0f, 1.0f) * 255.0f));
+    }
+    width = w;
+    height = h;
+}
+
+glm::vec4 CText::pulsed (glm::vec4 color) const {
+    if (m_pulses.empty ()) {
+	return color;
+    }
+
+    const auto& spectrum = this->getScene ().getAudioContext ().getRecorder ().audio16;
+    const float time = static_cast<float> (this->getScene ().getTime ());
+
+    for (const auto& pulse : m_pulses) {
+	float value;
+	if (pulse.audio != 0) {
+	    // pulse.vert CreateAudioResponse; the recorder is mono, so left, right and both are the same
+	    const int lo = std::clamp (static_cast<int> (pulse.frequencyMin), 0, 15);
+	    const int hi = std::clamp (static_cast<int> (pulse.frequencyMax), lo, 15);
+	    float response = 0.0f;
+	    for (int i = lo; i <= hi; i++) {
+		response += spectrum[i];
+	    }
+	    response /= static_cast<float> (hi - lo + 1);
+	    response = smoothstep (pulse.audioBounds.x, pulse.audioBounds.y, response);
+	    value = std::clamp (std::pow (response, pulse.audioPower), 0.0f, 1.0f) * pulse.audioAmount;
+	} else {
+	    // pulse.frag with AUDIOPROCESSING 0 (its noise amount defaults to 0)
+	    const float wave = std::sin (time * pulse.speed + (pulse.phase - 1.57079632679f)) * 0.5f + 0.5f;
+	    value = std::pow (smoothstep (pulse.bounds.x, pulse.bounds.y, wave) * pulse.amount, pulse.power);
+	}
+
+	if (pulse.color) {
+	    const glm::vec3 low = glm::vec3 (color) * pulse.tintLow;
+	    const glm::vec3 high = glm::vec3 (color) * pulse.tintHigh;
+	    // BLENDMODE 9 = add (min (low + high, 1)); anything else as normal
+	    const glm::vec3 target = pulse.blendMode == 9 ? glm::min (low + high, glm::vec3 (1.0f)) : high;
+	    const glm::vec3 mixed = glm::mix (low, target, value);
+	    color = glm::vec4 (glm::max (mixed, glm::vec3 (0.0f)), color.a);
+	}
+	if (pulse.alpha) {
+	    color.a *= value;
+	}
+    }
+
+    return color;
 }

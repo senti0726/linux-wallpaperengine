@@ -60,6 +60,35 @@ private:
     unsigned int computeEffectivePixelSize () const;
     void initScriptLayer ();
 
+    // The effects WE runs on the text's buffer that CText draws: a gaussian blur (blur_precise:
+    // 3326873240's date and weekday) and pulse (brightness with the music). Both act on a single
+    // colour times the glyph coverage, so the blur is done on the coverage when the text changes and
+    // the pulse is a colour per frame, with no extra passes. Other effects are logged, not drawn.
+    struct Blur {
+	int kernel = 0; // 0 = 13 taps, 1 = 7, 2 = 3 (the KERNEL combo)
+	glm::vec2 scale = { 1.0f, 1.0f };
+	bool alpha = true;
+    };
+    struct Pulse {
+	int audio = 0; // AUDIOPROCESSING: 0 = a sine over time, 1/2/3 = the spectrum
+	int blendMode = 9;
+	bool color = true;
+	bool alpha = false;
+	float speed = 3.0f, phase = 0.0f, amount = 1.0f, power = 1.0f;
+	glm::vec2 bounds = { 0.0f, 1.0f };
+	float frequencyMin = 0.0f, frequencyMax = 1.0f, audioPower = 1.0f, audioAmount = 1.0f;
+	glm::vec2 audioBounds = { 0.5f, 1.0f };
+	glm::vec3 tintLow = glm::vec3 (1.0f), tintHigh = glm::vec3 (1.0f);
+    };
+    void loadEffects ();
+    void blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const;
+    [[nodiscard]] glm::vec4 pulsed (glm::vec4 color) const;
+    std::vector<Blur> m_blurs;
+    std::vector<Pulse> m_pulses;
+    /** the object's scale when it was set up: the raster size follows it, not the per-frame scale
+     *  (audio scale scripts change that every frame, and re-rasterizing then would cost a lot) */
+    float m_rasterScale = 1.0f;
+
     const Text& m_text;
     std::string m_lastRenderedText;
     unsigned int m_lastPixelSize = 0;

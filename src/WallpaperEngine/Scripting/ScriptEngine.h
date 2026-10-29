@@ -143,6 +143,9 @@ private:
 
     void installBuiltins ();
 
+    /** copies the live audio spectrum into every engine.registerAudioBuffers () object */
+    void feedAudio ();
+
     void notifyMediaUpdate (const Media::MediaSource::MediaInfo& media);
 
     // Installs globalThis.__layers and related helpers. Called lazily.

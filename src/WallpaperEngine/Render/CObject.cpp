@@ -31,8 +31,10 @@ CObject::ResolvedTransform CObject::localTransform (const Object& object) {
 	scale = image->scale->value->getVec3 ();
 	angle = image->angles->value->getVec3 ().z;
     } else if (object.is<Text> ()) {
-	const auto* text = object.as<Text> ();
-	scale = text->scale->value->getVec3 ();
+	// the same "scale" as TextData::scale, but this is the copy a script drives: ScriptableObject
+	// registers "scale" to it first, and CText's own registration of TextData::scale is then a no-op.
+	// 3326873240's clock, date and weekday scale with the music this way
+	scale = object.groupScale->value->getVec3 ();
     } else {
 	scale = object.groupScale->value->getVec3 ();
 	angle = object.groupAngles->value->getVec3 ().z;

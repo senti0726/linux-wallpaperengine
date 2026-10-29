@@ -160,6 +160,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("alpha", *image.alpha->value);
     this->registerProperty ("color", *image.color->value);
     this->registerProperty ("parallaxDepth", *image.parallaxDepth->value);
+    this->updateColor4 ();
 
     // get scene width and height to calculate positions
     auto scene_width = static_cast<float> (scene.getWidth ());
@@ -1326,6 +1327,9 @@ void CImage::render () {
 
     glColorMask (true, true, true, true);
 
+    // colour and alpha are user properties and script targets: refresh what the passes point at
+    this->updateColor4 ();
+
     // Always update screen transform (handles rotation + parallax dynamically)
     this->updateScreenSpacePosition ();
 
@@ -1369,7 +1373,14 @@ const float& CImage::getAlpha () const { return this->m_image.alpha->value->getF
 
 const glm::vec3& CImage::getColor () const { return this->m_image.color->value->getVec3 (); }
 
-const glm::vec4& CImage::getColor4 () const { return this->m_image.color->value->getVec4 (); }
+const glm::vec4& CImage::getColor4 () const { return this->m_color4; }
+
+// WE's g_Color4 is the object colour with the object's alpha in w: 3413921910's full-screen "black"
+// layer (alpha bound to a 0 slider) came out opaque and blacked out the whole scene
+void CImage::updateColor4 () {
+    this->m_color4 = glm::vec4 (this->m_image.color->value->getVec3 (), this->m_image.alpha->value->getFloat ());
+    this->m_neutralColor4.w = this->m_color4.w;
+}
 
 const glm::vec3& CImage::getCompositeColor () const { return this->m_image.color->value->getVec3 (); }
 

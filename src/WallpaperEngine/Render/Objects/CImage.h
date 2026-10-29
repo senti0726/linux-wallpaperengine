@@ -47,6 +47,7 @@ public:
     [[nodiscard]] const float& getAlpha () const override;
     [[nodiscard]] const glm::vec3& getColor () const override;
     [[nodiscard]] const glm::vec4& getColor4 () const override;
+    void updateColor4 ();
     [[nodiscard]] const glm::vec3& getCompositeColor () const override;
 
     /**
@@ -161,6 +162,7 @@ private:
     glm::vec3 m_sceneCenter = {};
     glm::vec3 m_rotationPivot = {};
     glm::vec4 m_neutralColor4 = { 1.0f, 1.0f, 1.0f, 1.0f };
+    glm::vec4 m_color4 = { 1.0f, 1.0f, 1.0f, 1.0f };
     glm::vec2 m_size = {};
 
     bool m_initialized = false;

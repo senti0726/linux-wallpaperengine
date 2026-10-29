@@ -240,6 +240,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     }
 
     // wallpaper engine
+    this->m_rotationPivot = { origin.x - scene_width / 2, scene_height / 2 - origin.y, 0.0f };
     this->m_pos.x -= scene_width / 2;
     this->m_pos.y = scene_height / 2 - this->m_pos.y;
     this->m_pos.z -= scene_width / 2;
@@ -357,8 +358,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     glBufferData (GL_ARRAY_BUFFER, sizeof (texcoordPass), texcoordPass, GL_STATIC_DRAW);
 
     // compute the center of the image in scene space for rotation
-    this->m_sceneCenter
-	= glm::vec3 ((this->m_pos.x + this->m_pos.z) / 2.0f, (this->m_pos.y + this->m_pos.w) / 2.0f, 0.0f);
+    this->m_sceneCenter = this->m_rotationPivot;
 
     this->m_modelViewProjectionScreen
 	= this->getScene ().getCamera ().getProjection () * this->getScene ().getCamera ().getLookAt ();
@@ -1162,6 +1162,11 @@ void CImage::setup () {
 	    *this, std::make_shared<FBOProvider> (this), **this->m_materials.colorBlending.material->passes.begin (),
 	    *this->m_materials.colorBlending.override, std::nullopt, std::nullopt
 	));
+	// this pass only blends the finished layer onto the scene: the object's colour was already used (a
+	// solid layer's fill, an image's tint). Multiplying by it again turned 3326873240's white component
+	// bars (2089: additive, colour scripted to black, bars drawn white over it) into the static colour
+	this->m_neutralColor4 = { 1.0f, 1.0f, 1.0f, this->getColor4 ().w };
+	this->m_passes.back ()->addUniform ("g_Color4", &this->m_neutralColor4);
     }
 
     // if there's more than one pass the blendmode has to be moved from the beginning to the end
@@ -1425,6 +1430,11 @@ void CImage::updateScenePosition (
 	this->m_pos.z -= scaledSize.x / 2.0f;
     }
 
+    // WE rotates an image about its origin, the point its alignment anchors: a left-aligned layer turns
+    // about its left edge. 3326873240's component bars (2089: left, 90 degrees) sat 79 px too low and
+    // too far right when this turned about the quad's centre. Centred images: the same point as before
+    this->m_rotationPivot = { origin.x - sceneWidth / 2.0f, sceneHeight / 2.0f - origin.y, 0.0f };
+
     this->m_pos.x -= sceneWidth / 2.0f;
     this->m_pos.y = sceneHeight / 2.0f - this->m_pos.y;
     this->m_pos.z -= sceneWidth / 2.0f;
@@ -1481,8 +1491,7 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     glBindBuffer (GL_ARRAY_BUFFER, this->m_texcoordCopy);
     glBufferData (GL_ARRAY_BUFFER, sizeof (texcoordCopy), texcoordCopy, GL_DYNAMIC_DRAW);
 
-    this->m_sceneCenter
-	= glm::vec3 ((this->m_pos.x + this->m_pos.z) / 2.0f, (this->m_pos.y + this->m_pos.w) / 2.0f, 0.0f);
+    this->m_sceneCenter = this->m_rotationPivot;
     this->m_modelViewProjectionCopy = this->getImage ().model->passthrough
 	? this->m_modelViewProjectionScreen
 	: glm::ortho<float> (0.0, size.x, 0.0, size.y);

@@ -159,6 +159,8 @@ private:
 
     glm::vec4 m_pos = {};
     glm::vec3 m_sceneCenter = {};
+    glm::vec3 m_rotationPivot = {};
+    glm::vec4 m_neutralColor4 = { 1.0f, 1.0f, 1.0f, 1.0f };
     glm::vec2 m_size = {};
 
     bool m_initialized = false;

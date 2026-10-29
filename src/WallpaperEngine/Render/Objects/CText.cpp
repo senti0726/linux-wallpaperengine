@@ -137,13 +137,6 @@ void CText::setup () {
 	return;
     }
 
-    // the scene file's own scale, not what a script made of it already: an audio scale script
-    // starts at its minimum (0.8x when silent), and the music then scales from there
-    const glm::vec3 initialScale = this->resolveTransform (m_text).scale;
-    const glm::vec3 driven = m_text.groupScale->value->getVec3 ();
-    const glm::vec3 own = m_text.scale->value->getVec3 ();
-    const glm::vec2 ratio = { driven.x != 0.0f ? own.x / driven.x : 1.0f, driven.y != 0.0f ? own.y / driven.y : 1.0f };
-    m_rasterScale = (initialScale.x * ratio.x + initialScale.y * ratio.y) * 0.5f;
     loadEffects ();
 
     m_lastPixelSize = computeEffectivePixelSize ();
@@ -221,13 +214,13 @@ bool CText::loadSystemFont () {
 }
 
 unsigned int CText::computeEffectivePixelSize () const {
-    // WE text objects often come with scale ~0.09 that, combined with a modest
-    // pointsize, would rasterize glyphs to ~2px on screen (invisible). Rasterize
-    // at higher resolution so that after the model scale is applied in render()
-    // the on-screen size matches the intended pointsize.
-    const float avgScale = m_rasterScale;
-    const float compensate = (avgScale > 0.0f && avgScale < 1.0f) ? std::min (1.0f / avgScale, 32.0f) : 1.0f;
-    return std::max<unsigned int> (1u, static_cast<unsigned int> (m_text.pointSize->value->getFloat () * compensate));
+    // WE rasterizes text at 300 dpi: its text buffer is pointsize * 300/72 texels per em, and the
+    // object's scale chain sizes that buffer on screen. Measured against WE on 3326873240 (2026-10-29):
+    // six texts with scale chains 0.11-0.52 all land at pointsize * 4.13 * chain. This used to cancel
+    // the scale instead (raster at pointsize / scale), so every text came out pointsize pixels tall:
+    // the date 2.2x too big, the weekday half size. Blur offsets are in these texels too
+    constexpr float kTextDpi = 300.0f / 72.0f;
+    return std::max<unsigned int> (1u, static_cast<unsigned int> (std::lround (m_text.pointSize->value->getFloat () * kTextDpi)));
 }
 
 void CText::initScriptLayer () {

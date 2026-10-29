@@ -87,7 +87,6 @@ private:
     std::vector<Pulse> m_pulses;
     /** the object's scale when it was set up: the raster size follows it, not the per-frame scale
      *  (audio scale scripts change that every frame, and re-rasterizing then would cost a lot) */
-    float m_rasterScale = 1.0f;
 
     const Text& m_text;
     std::string m_lastRenderedText;

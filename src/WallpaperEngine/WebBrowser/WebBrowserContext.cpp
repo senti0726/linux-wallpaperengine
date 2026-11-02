@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include "WebBrowserContext.h"
 #include "CEF/BrowserApp.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -95,6 +96,12 @@ WebBrowserContext::WebBrowserContext (WallpaperEngine::Application::WallpaperApp
 }
 
 WebBrowserContext::~WebBrowserContext () {
-    sLog.out ("Shutting down CEF");
-    CefShutdown ();
+    // CefShutdown waits for every browser to close, and ours never finishes closing: a web
+    // wallpaper's `quit` hung here for good, and a recording aborted with "pure virtual method
+    // called" on its way out. This only runs as the process exits, after a recording has been
+    // flushed (show() stops it first), so leave now and let CEF's children follow their parent.
+    sLog.out ("Shutting down CEF (exiting without waiting for it)");
+    fflush (stdout);
+    fflush (stderr);
+    _exit (0);
 }

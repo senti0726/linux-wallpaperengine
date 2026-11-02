@@ -28,11 +28,25 @@ public:
 	int height
     ) override;
 
+    //! \brief CefRenderHandler interface (CefWindowInfo::shared_texture_enabled)
+    //! The page's frame as a dmabuf: imported through EGL and copied on the GPU, instead of
+    //! read back to the CPU and uploaded again (33 MB a frame at 4K)
+    void OnAcceleratedPaint (
+	CefRefPtr<CefBrowser> browser, PaintElementType type, const RectList& dirtyRects,
+	const CefAcceleratedPaintInfo& info
+    ) override;
+
+    /** false once a dmabuf import failed: the page is then drawn by OnPaint (needs a new browser) */
+    bool m_acceleratedOk = true;
+
     //! \brief CefBase interface
     IMPLEMENT_REFCOUNTING (RenderHandler);
 
 private:
     WallpaperEngine::Render::Wallpapers::CWeb* m_webdata = nullptr;
+    GLuint m_importTexture = 0;
+    GLuint m_readFBO = 0;
+    GLuint m_drawFBO = 0;
 
     [[nodiscard]] int getWidth () const;
     [[nodiscard]] int getHeight () const;

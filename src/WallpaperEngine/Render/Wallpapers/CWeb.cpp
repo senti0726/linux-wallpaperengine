@@ -1,6 +1,7 @@
 // This code is a modification of the original projects that can be found at
 // https://github.com/if1live/cef-gl-example
 // https://github.com/andmcgregor/cefgui
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -25,6 +26,10 @@ CWeb::CWeb (
 
     CefWindowInfo window_info;
     window_info.SetAsWindowless (0);
+    // the page's frames stay on the GPU (dmabuf, RenderHandler::OnAcceleratedPaint); the CPU
+    // copy (OnPaint) cost a 33 MB read back and upload per 4K frame. LWPE_WEB_SOFTWARE=1: the old way
+    const char* software = std::getenv ("LWPE_WEB_SOFTWARE");
+    window_info.shared_texture_enabled = !(software && *software && std::string (software) != "0");
 
     this->m_renderHandler = new WebBrowser::CEF::RenderHandler (this);
 

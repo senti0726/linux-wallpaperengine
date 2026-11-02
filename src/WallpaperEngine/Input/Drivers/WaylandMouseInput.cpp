@@ -42,17 +42,29 @@ void WaylandMouseInput::update () {
     }
 
     for (const auto* viewport : this->m_waylandDriver.m_screens) {
-	if (!viewport || viewport->size.x <= 0 || viewport->size.y <= 0) {
+	// only screens this process draws on (--screen-root): the cursor over another one is not ours
+	if (!viewport || !viewport->layerSurface || viewport->size.x <= 0 || viewport->size.y <= 0) {
 	    continue;
 	}
 
-	const double localX = globalCursor->x - viewport->position.x;
-	const double localY = globalCursor->y - viewport->position.y;
-	if (localX < 0.0 || localY < 0.0 || localX > viewport->size.x || localY > viewport->size.y) {
+	// Hyprland's cursor is in the layout's logical coordinates: the output's place and size
+	// there come from xdg-output (`position` stayed 0,0, so only a screen at the origin ever
+	// matched and the page got the screen centre)
+	const glm::dvec2 origin = viewport->hasXdgLogicalPosition ? glm::dvec2 (viewport->globalPosition)
+								    : glm::dvec2 (viewport->position);
+	const glm::dvec2 logical = viewport->logicalSize.x > 0 && viewport->logicalSize.y > 0
+	    ? glm::dvec2 (viewport->logicalSize)
+	    : glm::dvec2 (viewport->size);
+	const double localX = globalCursor->x - origin.x;
+	const double localY = globalCursor->y - origin.y;
+	if (localX < 0.0 || localY < 0.0 || localX > logical.x || localY > logical.y) {
 	    continue;
 	}
 
-	this->m_pos = { localX * viewport->scale, (viewport->size.y - localY) * viewport->scale };
+	// to the buffer's pixels, y up
+	const double pixelsX = viewport->size.x * viewport->scale;
+	const double pixelsY = viewport->size.y * viewport->scale;
+	this->m_pos = { localX / logical.x * pixelsX, (1.0 - localY / logical.y) * pixelsY };
 	this->m_global = true;
 	return;
     }
@@ -68,7 +80,7 @@ glm::dvec2 WaylandMouseInput::position () const {
     const auto* viewport = this->getActiveOutputViewport ();
 
     if (!viewport) {
-	return { 0, 0 };
+	return this->m_global ? this->m_pos : glm::dvec2 { 0, 0 };
     }
 
     if (viewport == m_waylandDriver.viewportInFocus) {

@@ -1,6 +1,9 @@
 #include "WPSchemeHandler.h"
 #include "WallpaperEngine/Assets/AssetLoadException.h"
+#include <algorithm>
 #include <iostream>
+#include <iterator>
+#include <sstream>
 
 #include "MimeTypes.h"
 #include "include/cef_parser.h"
@@ -42,6 +45,33 @@ bool WPSchemeHandler::Open (CefRefPtr<CefRequest> request, bool& handle_request,
 	}
 
 	this->m_contents = this->m_assetLoader.read (file);
+
+	// Wallpaper Engine's page API has to exist before the page's own scripts run (they test
+	// for window.wallpaperRegisterAudioListener while parsing), so html gets a stub in front.
+	// The browser side feeds window.__weAudio and calls the property listener (CWeb).
+	if (this->m_contents && this->m_mimeType == "text/html") {
+	    std::string html ((std::istreambuf_iterator<char> (*this->m_contents)), std::istreambuf_iterator<char> ());
+	    static const std::string stub = "<script>(function(){var w=window;"
+		"w.wallpaperRegisterAudioListener=function(cb){w.__weAudio=cb;};"
+		"w.wallpaperRegisterMediaStatusListener=w.wallpaperRegisterMediaStatusListener||function(){};"
+		"w.wallpaperRegisterMediaPropertiesListener=w.wallpaperRegisterMediaPropertiesListener||function(){};"
+		"w.wallpaperRegisterMediaThumbnailListener=w.wallpaperRegisterMediaThumbnailListener||function(){};"
+		"w.wallpaperRegisterMediaPlaybackListener=w.wallpaperRegisterMediaPlaybackListener||function(){};"
+		"w.wallpaperRegisterMediaTimelineListener=w.wallpaperRegisterMediaTimelineListener||function(){};"
+		"})();</script>";
+	    std::string lower = html.substr (0, std::min<size_t> (html.size (), 4096));
+	    std::ranges::transform (lower, lower.begin (), ::tolower);
+	    size_t at = 0;
+	    if (const size_t head = lower.find ("<head"); head != std::string::npos) {
+		at = lower.find ('>', head);
+		at = at == std::string::npos ? 0 : at + 1;
+	    } else if (const size_t doctype = lower.find ("<!doctype"); doctype != std::string::npos) {
+		at = lower.find ('>', doctype);
+		at = at == std::string::npos ? 0 : at + 1;
+	    }
+	    html.insert (at, stub);
+	    this->m_contents = std::make_shared<std::istringstream> (html);
+	}
 	callback->Continue ();
     } catch (AssetLoadException&) {
 #if !NDEBUG

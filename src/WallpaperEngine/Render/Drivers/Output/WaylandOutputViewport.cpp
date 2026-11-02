@@ -192,7 +192,10 @@ void WaylandOutputViewport::setupLS () {
     }
 
     wl_region* region = wl_compositor_create_region (m_driver->getWaylandContext ()->compositor);
-    if (m_driver->getApp ().getContext ().settings.mouse.enabled) {
+    // A transparent overlay never takes input, so clicks and scrolls reach the wallpaper shell
+    // under it; its pointer comes from Hyprland's global cursor instead (WaylandMouseInput)
+    if (m_driver->getApp ().getContext ().settings.mouse.enabled
+	&& !m_driver->getApp ().getContext ().settings.render.transparent) {
 	wl_region_add (region, 0, 0, INT32_MAX, INT32_MAX);
     }
 

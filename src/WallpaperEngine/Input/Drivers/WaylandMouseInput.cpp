@@ -24,6 +24,7 @@ void WaylandMouseInput::update () {
 
     if (m_waylandDriver.viewportInFocus && m_waylandDriver.viewportInFocus->rendering) {
 	this->m_pos = m_waylandDriver.viewportInFocus->mousePos;
+	this->m_global = false;
 	return;
     }
 
@@ -34,6 +35,7 @@ void WaylandMouseInput::update () {
     this->m_lastHyprlandQuery = now;
 
     const auto globalCursor = this->queryHyprlandCursorPosition ();
+    this->m_global = false;
     if (!globalCursor.has_value ()) {
 	this->m_pos = { 0, 0 };
 	return;
@@ -51,6 +53,7 @@ void WaylandMouseInput::update () {
 	}
 
 	this->m_pos = { localX * viewport->scale, (viewport->size.y - localY) * viewport->scale };
+	this->m_global = true;
 	return;
     }
 
@@ -70,6 +73,10 @@ glm::dvec2 WaylandMouseInput::position () const {
 
     if (viewport == m_waylandDriver.viewportInFocus) {
 	return viewport->mousePos;
+    }
+
+    if (this->m_global) {
+	return this->m_pos;
     }
 
     if (viewport->mousePos.x != 0 || viewport->mousePos.y != 0) {

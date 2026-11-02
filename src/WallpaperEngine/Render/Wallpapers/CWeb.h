@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+
 // Matrices manipulation for OpenGL
 #include <glm/ext.hpp>
 #include <glm/glm.hpp>
@@ -39,6 +41,7 @@ public:
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
     void updateMouse (const glm::ivec4& viewport);
+    void updateAudio ();
     const Web& getWeb () const { return *this->getWallpaperData ().as<Web> (); }
 
     friend class CWallpaper;
@@ -55,6 +58,8 @@ private:
     WallpaperEngine::Input::MouseClickStatus m_leftClick = Input::Released;
     WallpaperEngine::Input::MouseClickStatus m_rightClick = Input::Released;
 
+    std::chrono::steady_clock::time_point m_lastAudio = {};
+    bool m_audioSilent = false;
     glm::vec2 m_mousePosition = {};
     glm::vec2 m_mousePositionLast = {};
 };

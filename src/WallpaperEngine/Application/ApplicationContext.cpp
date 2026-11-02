@@ -642,6 +642,10 @@ void ApplicationContext::loadSettingsFromArgv () {
 	.flag ()
 	.store_into (this->settings.render.controlStdin);
 
+    overlayGroup.add_argument ("--web-properties")
+	.help ("Web wallpapers: JSON ({key: {value: ...}}) for wallpaperPropertyListener.applyUserProperties")
+	.store_into (this->settings.render.webProperties);
+
     auto& debuggingGroup = program.add_group ("Debugging options");
 
     debuggingGroup.add_argument ("-z", "--dump-structure")

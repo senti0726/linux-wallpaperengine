@@ -53,6 +53,8 @@ private:
     const WallpaperEngine::Render::Drivers::WaylandOpenGLDriver& m_waylandDriver;
 
     glm::dvec2 m_pos = {};
+    /** m_pos came from Hyprland's global cursor (no viewport has the pointer) */
+    bool m_global = false;
     std::chrono::steady_clock::time_point m_lastHyprlandQuery = {};
 };
 } // namespace WallpaperEngine::Input::Drivers

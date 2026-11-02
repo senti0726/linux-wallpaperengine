@@ -147,6 +147,8 @@ public:
 	    float backdropLuma;
 	    /** Read play/pause/opacity/grade/dim/fps commands from stdin, one per line */
 	    bool controlStdin;
+	    /** Web wallpapers: a JSON file handed to wallpaperPropertyListener.applyUserProperties on load */
+	    std::string webProperties;
 
 	    struct {
 		/** The window size used in explicit window */
@@ -242,6 +244,7 @@ public:
             .transparent = false,
             .backdropLuma = 0.15f,
             .controlStdin = false,
+            .webProperties = "",
             .window = {
                 .geometry = {},
                 .clamp = TextureFlags_ClampUVs,

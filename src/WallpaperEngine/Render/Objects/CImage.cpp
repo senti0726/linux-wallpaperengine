@@ -1579,6 +1579,12 @@ void CImage::updateScreenSpacePosition () {
 const Image& CImage::getImage () const { return this->m_image; }
 
 glm::vec2 CImage::getSize () const {
+    // A passthrough (compose) layer's texture is the scene framebuffer it samples
+    // (_rt_FullFrameBuffer), so its real size is the projection's. The layer itself is the
+    // size the scene declares: 3022080536's audio bars came out 6208/3840 too wide and tall.
+    if (this->getImage ().model->passthrough && this->getImage ().size.x > 0.0f && this->getImage ().size.y > 0.0f) {
+	return this->getImage ().size;
+    }
     if (this->m_texture == nullptr) {
 	return this->getImage ().size;
     }

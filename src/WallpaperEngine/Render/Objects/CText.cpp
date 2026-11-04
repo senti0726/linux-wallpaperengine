@@ -406,6 +406,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
     }
 
     int width = glyphWidth;
+    m_inkWidth = static_cast<float> (glyphWidth);
     blurCoverage (pixels, width, height);
 
     const bool firstUpload = (m_texture == 0);
@@ -556,6 +557,13 @@ void CText::render () {
 
     glm::mat4 model = glm::translate (glm::mat4 (1.0f), gl_origin);
     model = glm::scale (model, scale);
+    // horizontalalign also anchors the text at its origin: left = the text starts there, right = it
+    // ends there (centre = centred, as before). 3804906814's clock/date/day sit at x=60 left-aligned and
+    // came out centred on x=60, half off the screen. Shifted by the ink width, not the blur padding.
+    if (m_text.alignment == "left" || m_text.alignment == "right") {
+	const float shift = m_inkWidth * 0.5f * (m_text.alignment == "left" ? 1.0f : -1.0f);
+	model = glm::translate (model, glm::vec3 (shift, 0.0f, 0.0f));
+    }
 
     const glm::mat4 mvp = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt () * model;
 

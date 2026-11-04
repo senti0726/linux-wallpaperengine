@@ -112,6 +112,7 @@ private:
 
     glm::ivec2 m_textureSize = { 0, 0 };
     glm::vec2 m_quadSize = { 0.0f, 0.0f };
+    float m_inkWidth = 0.0f;
 
     bool m_valid = false;
 };

@@ -31,9 +31,8 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
     const auto& properties = project.properties;
     // An "hdr" scene: WE renders it in float and blooms with the bloomhdr* values (threshold 1.0
     // and strength ~0.4 typically), not bloomstrength/bloomthreshold, which stay in the file from
-    // the editor's LDR mode (3444010160: strength 10 over 0.59 blew every highlight out). This
-    // fork renders 8-bit, so with the HDR values only what reaches 1.0 blooms: WE's full float
-    // pipeline (hdr_downsample chain + combine_hdr) is not done.
+    // the editor's LDR mode (3444010160: strength 10 over 0.59 blew every highlight out). The
+    // scene then renders into half-float framebuffers and blooms through CScene::renderHdrBloom.
     const bool hdr = general.optional ("hdr", false);
 
     // TODO: FIND IF THESE DEFAULTS ARE SENSIBLE OR NOT AND PERFORM PROPER VALIDATION WHEN CAMERA PREVIEW AND CAMERA
@@ -56,6 +55,10 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                     .enabled = general.user ("bloom", properties, false),
                     .strength = general.user (hdr ? "bloomhdrstrength" : "bloomstrength", properties, hdr ? 2.0f : 0.0f),
                     .threshold = general.user (hdr ? "bloomhdrthreshold" : "bloomthreshold", properties, hdr ? 1.0f : 0.0f),
+                    .hdrScatter = general.optional ("bloomhdrscatter", 1.0f),
+                    .hdrFeather = general.optional ("bloomhdrfeather", 0.1f),
+                    .hdrIterations = general.optional ("bloomhdriterations", 8),
+                    .tint = general.optional ("bloomtint", glm::vec3 (1.0f)),
                 },
                 .parallax = {
                     .enabled = general.user ("cameraparallax", properties, false),
@@ -84,6 +87,7 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                 }
             },
             .objects = parseObjects (objects, project),
+            .hdr = hdr,
         }
     );
 }

@@ -69,6 +69,9 @@ private:
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);
+    /** "hdr" scenes: WE's float bloom (hdr_downsample/hdr_upsample chain, combine_hdr) over the scene FBO */
+    void setupHdrBloom ();
+    void renderHdrBloom ();
 
     std::unique_ptr<Scripting::ScriptEngine> m_scriptEngine;
     std::unique_ptr<Camera> m_camera;
@@ -85,5 +88,12 @@ private:
     std::shared_ptr<const CFBO> _rt_8FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_Bloom = nullptr;
     std::shared_ptr<const CFBO> _rt_shadowAtlas = nullptr;
+    /** HDR bloom: half-float chain, level 0 at half the scene size, each next level half again */
+    std::vector<std::shared_ptr<const CFBO>> m_hdrLevels = {};
+    std::shared_ptr<const CFBO> m_hdrResolve = nullptr;
+    GLuint m_hdrBloomProgram = GL_NONE;
+    GLuint m_hdrDownProgram = GL_NONE;
+    GLuint m_hdrUpProgram = GL_NONE;
+    GLuint m_hdrCombineProgram = GL_NONE;
 };
 } // namespace WallpaperEngine::Render::Wallpaper

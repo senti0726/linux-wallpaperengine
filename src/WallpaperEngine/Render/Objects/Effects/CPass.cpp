@@ -615,6 +615,12 @@ void CPass::setupShaders () {
     // copy the combos from the pass
     this->m_combos.insert (this->m_pass.combos.begin (), this->m_pass.combos.end ());
 
+    // an "hdr" scene: WE compiles every shader with HDR (genericimage4/generic4 add the emissive
+    // overbright and g_Brightness only then; common_blending.h tests it with #ifdef, so never define 0)
+    if (this->m_renderable.getScene ().getScene ().hdr) {
+	this->m_combos.insert ({ "HDR", 1 });
+    }
+
     // TODO: THE VALUES ARE THE SAME AS THE ENUMERATION, SO MAYBE IT HAS TO BE SPECIFIED FOR THE TEXTURE 0 OF ALL
     // ELEMENTS?
     if (texture0 != nullptr) {

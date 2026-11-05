@@ -74,6 +74,9 @@ CScene::CScene (
     // TODO: CONVERSION
     this->m_camera->setOrthogonalProjection (width, height);
 
+    // an "hdr" scene renders in half float, so what goes over 1.0 (emissive overbright, lights,
+    // additive particles) survives to the bloom, as in WE
+    this->m_floatFramebuffers = scene->hdr;
     // setup framebuffers here as they're required for the scene setup
     this->setupFramebuffers ();
 
@@ -166,7 +169,10 @@ CScene::CScene (
     // create image for bloom passes
     // not in a transparent overlay: bloom composites the whole scene back opaque, and the video under the
     // overlay has its own bloom already
-    if (scene->camera.bloom.enabled->value->getBool ()
+    if (scene->camera.bloom.enabled->value->getBool () && scene->hdr
+	&& !this->getContext ().getApp ().getContext ().settings.render.transparent) {
+	this->setupHdrBloom ();
+    } else if (scene->camera.bloom.enabled->value->getBool ()
 	&& !this->getContext ().getApp ().getContext ().settings.render.transparent) {
 	this->m_bloomObjectData = ObjectParser::parse (bloom, scene->project);
 	this->m_bloomObject = this->createObject (*this->m_bloomObjectData);
@@ -178,6 +184,13 @@ CScene::CScene (
 CScene::~CScene () {
     // bloom object is in the objects list, so no need to explicitly delete it
     this->m_bloomObject = nullptr;
+
+    for (const GLuint program :
+	 { this->m_hdrBloomProgram, this->m_hdrDownProgram, this->m_hdrUpProgram, this->m_hdrCombineProgram }) {
+	if (program != GL_NONE) {
+	    glDeleteProgram (program);
+	}
+    }
 
     for (const auto& val : this->m_objects | std::views::values) {
 	delete val;
@@ -386,6 +399,252 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
 	cur->render ();
     }
+
+    if (!this->m_hdrLevels.empty ()) {
+	this->renderHdrBloom ();
+    }
+}
+
+//
+// WE's float bloom for "hdr" scenes, from its assets (shaders/hdr_downsample.frag, combine_hdr.frag;
+// materials/util/hdr_downsample_bloom, hdr_downsample, hdr_upsample, combine_hdr_upsample). The scene
+// renders into a half-float _rt_FullFrameBuffer, so emissive overbright, lights and additive particles
+// keep what goes over 1.0; that is what blooms (threshold ~1.0). The chain: a thresholded downsample to
+// half size, `iterations` levels each half the last, then back up, each level adding `scatter` times
+// the one below it (additive blending), and the top level is added to the scene. WE's exe drives the
+// passes; the per-pass offsets (g_RenderVar0) and the threshold knee are not in the assets, so the
+// ones here are the usual ones for this kind of chain, checked against WE's own recording of 3444010160
+// (job D, frieren-hdr-ultraonly.mkv, PROGRESS 2026-11-06).
+//
+namespace {
+const char* HDR_VERTEX = "#version 330\n"
+			 "out vec2 v_TexCoord;\n"
+			 "void main () {\n"
+			 "    vec2 p = vec2 ((gl_VertexID << 1) & 2, gl_VertexID & 2);\n"
+			 "    v_TexCoord = p;\n"
+			 "    gl_Position = vec4 (p * 2.0 - 1.0, 0.0, 1.0);\n"
+			 "}\n";
+
+// hdr_downsample.frag, non-bicubic, with its BLOOM and UPSAMPLE combos
+const char* HDR_DOWNSAMPLE = "in vec2 v_TexCoord;\n"
+			     "out vec4 out_FragColor;\n"
+			     "uniform sampler2D g_Texture0;\n"
+			     "uniform vec4 g_RenderVar0;\n"
+			     "uniform float g_BloomStrength;\n"
+			     "uniform vec4 g_BloomBlendParams;\n"
+			     "uniform vec3 g_BloomTint;\n"
+			     "uniform float g_BloomScatter;\n"
+			     "void main () {\n"
+			     "    vec3 albedo = texture (g_Texture0, v_TexCoord + g_RenderVar0.xy).rgb +\n"
+			     "                  texture (g_Texture0, v_TexCoord + g_RenderVar0.zy).rgb +\n"
+			     "                  texture (g_Texture0, v_TexCoord + g_RenderVar0.xw).rgb +\n"
+			     "                  texture (g_Texture0, v_TexCoord + g_RenderVar0.zw).rgb;\n"
+			     "#if UPSAMPLE\n"
+			     "    albedo *= 0.25 * g_BloomScatter;\n"
+			     "#else\n"
+			     "    albedo *= 0.25;\n"
+			     "#endif\n"
+			     "#if BLOOM\n"
+			     "    albedo = max (vec3 (0.0), albedo);\n"
+			     "    float brightness = max (albedo.r, max (albedo.g, albedo.b));\n"
+			     "    float soft = brightness - g_BloomBlendParams.y;\n"
+			     "    soft = clamp (soft, 0.0, g_BloomBlendParams.z);\n"
+			     "    soft = soft * soft * g_BloomBlendParams.w;\n"
+			     "    float contribution = max (soft, brightness - g_BloomBlendParams.x);\n"
+			     "    contribution /= max (brightness, 0.00001);\n"
+			     "    albedo *= contribution * g_BloomStrength * g_BloomTint;\n"
+			     "#endif\n"
+			     "    out_FragColor = vec4 (albedo, 1.0);\n"
+			     "}\n";
+
+// combine_hdr.frag, SDR output (no DISPLAYHDR, no LINEAR): WE writes saturate(lin(albedo)) to an sRGB
+// backbuffer, which encodes it back, so the visible result is saturate(albedo + bloom)
+const char* HDR_COMBINE = "#version 330\n"
+			  "in vec2 v_TexCoord;\n"
+			  "out vec4 out_FragColor;\n"
+			  "uniform sampler2D g_Texture0;\n"
+			  "uniform sampler2D g_Texture1;\n"
+			  "uniform vec2 g_TexelSize;\n"
+			  "void main () {\n"
+			  "    vec3 albedo = texture (g_Texture0, v_TexCoord).rgb;\n"
+			  "    vec3 bloom1 = texture (g_Texture1, v_TexCoord + g_TexelSize).rgb +\n"
+			  "                  texture (g_Texture1, v_TexCoord - g_TexelSize).rgb +\n"
+			  "                  texture (g_Texture1, v_TexCoord + vec2 (g_TexelSize.x, -g_TexelSize.y)).rgb +\n"
+			  "                  texture (g_Texture1, v_TexCoord + vec2 (-g_TexelSize.x, g_TexelSize.y)).rgb;\n"
+			  "    bloom1 *= 0.25;\n"
+			  "    out_FragColor = vec4 (clamp (albedo + bloom1, 0.0, 1.0), 1.0);\n"
+			  "}\n";
+
+GLuint compileHdrStage (GLenum type, const std::string& source) {
+    const GLuint id = glCreateShader (type);
+    const char* src = source.c_str ();
+    glShaderSource (id, 1, &src, nullptr);
+    glCompileShader (id);
+    GLint ok = GL_FALSE;
+    glGetShaderiv (id, GL_COMPILE_STATUS, &ok);
+    if (ok != GL_TRUE) {
+	char log[2048] = {};
+	glGetShaderInfoLog (id, sizeof (log) - 1, nullptr, log);
+	sLog.exception ("HDR bloom shader failed to compile: ", log);
+    }
+    return id;
+}
+
+GLuint linkHdrProgram (const std::string& fragment) {
+    const GLuint vs = compileHdrStage (GL_VERTEX_SHADER, HDR_VERTEX);
+    const GLuint fs = compileHdrStage (GL_FRAGMENT_SHADER, fragment);
+    const GLuint program = glCreateProgram ();
+    glAttachShader (program, vs);
+    glAttachShader (program, fs);
+    glLinkProgram (program);
+    GLint ok = GL_FALSE;
+    glGetProgramiv (program, GL_LINK_STATUS, &ok);
+    if (ok != GL_TRUE) {
+	sLog.exception ("HDR bloom program failed to link");
+    }
+    glDetachShader (program, vs);
+    glDetachShader (program, fs);
+    glDeleteShader (vs);
+    glDeleteShader (fs);
+    return program;
+}
+
+std::string hdrDownsample (const bool bloom, const bool upsample) {
+    return std::string ("#version 330\n#define BLOOM ") + (bloom ? "1" : "0") + "\n#define UPSAMPLE "
+	+ (upsample ? "1" : "0") + "\n" + HDR_DOWNSAMPLE;
+}
+
+void hdrDraw (const GLuint program, const CFBO& target, const GLuint source, const glm::vec4& renderVar) {
+    glBindFramebuffer (GL_FRAMEBUFFER, target.getFramebuffer ());
+    glViewport (0, 0, target.getRealWidth (), target.getRealHeight ());
+    glUseProgram (program);
+    glActiveTexture (GL_TEXTURE0);
+    glBindTexture (GL_TEXTURE_2D, source);
+    glUniform1i (glGetUniformLocation (program, "g_Texture0"), 0);
+    glUniform4f (glGetUniformLocation (program, "g_RenderVar0"), renderVar.x, renderVar.y, renderVar.z, renderVar.w);
+    glDrawArrays (GL_TRIANGLES, 0, 3);
+}
+} // namespace
+
+void CScene::setupHdrBloom () {
+    const uint32_t width = this->m_sceneFBO->getRealWidth ();
+    const uint32_t height = this->m_sceneFBO->getRealHeight ();
+    const int iterations = glm::clamp (this->getScene ().camera.bloom.hdrIterations, 1, 12);
+
+    for (int i = 0; i < iterations; i++) {
+	const uint32_t w = std::max (1u, width >> (i + 1));
+	const uint32_t h = std::max (1u, height >> (i + 1));
+
+	this->m_hdrLevels.push_back (this->create (
+	    "_rt_hdrBloom" + std::to_string (i), TextureFormat_RGBA16161616f, TextureFlags_ClampUVs, 1.0, { w, h },
+	    { w, h }
+	));
+    }
+
+    this->m_hdrResolve = this->create (
+	"_rt_hdrBloomResolve", TextureFormat_RGBA16161616f, TextureFlags_ClampUVs, 1.0, { width, height },
+	{ width, height }
+    );
+
+    this->m_hdrBloomProgram = linkHdrProgram (hdrDownsample (true, false));
+    this->m_hdrDownProgram = linkHdrProgram (hdrDownsample (false, false));
+    this->m_hdrUpProgram = linkHdrProgram (hdrDownsample (false, true));
+    this->m_hdrCombineProgram = linkHdrProgram (HDR_COMBINE);
+}
+
+void CScene::renderHdrBloom () {
+    const auto& bloom = this->getScene ().camera.bloom;
+    const float threshold = bloom.threshold->value->getFloat ();
+    // the soft knee under the threshold: "threshold smoothing" (bloomhdrfeather) as a fraction of it
+    const float knee = std::max (threshold * bloom.hdrFeather, 0.00001f);
+
+    glDisable (GL_BLEND);
+    glDisable (GL_DEPTH_TEST);
+    glDisable (GL_CULL_FACE);
+
+    // the scene (full size) into level 0 (half size), thresholded and scaled by strength and tint
+    const auto& first = *this->m_hdrLevels.front ();
+    // Taken literally, the chain sums every level: scatter^k for k = 0..levels-1, 255x at scatter 2 over 8
+    // levels, which turns 3444010160 white. Normalised by that sum, scatter picks how much of the glow goes
+    // to the wide levels; the gain of 4 on top is fitted to WE's own HDR recording of 3444010160 (the halo
+    // 0-400 px around the flowers within ~1 level of 255, PROGRESS 2026-11-06). WE's exact scale is in its
+    // exe, not in the assets.
+    float weights = 0.0f;
+    float weight = 1.0f;
+
+    for (size_t i = 0; i < this->m_hdrLevels.size (); i++) {
+	weights += weight;
+	weight *= bloom.hdrScatter;
+    }
+
+    constexpr float HDR_BLOOM_GAIN = 4.0f;
+    glUseProgram (this->m_hdrBloomProgram);
+    glUniform1f (
+	glGetUniformLocation (this->m_hdrBloomProgram, "g_BloomStrength"),
+	HDR_BLOOM_GAIN * bloom.strength->value->getFloat () / weights
+    );
+    glUniform4f (
+	glGetUniformLocation (this->m_hdrBloomProgram, "g_BloomBlendParams"), threshold, threshold - knee, 2.0f * knee,
+	0.25f / knee
+    );
+    glUniform3f (glGetUniformLocation (this->m_hdrBloomProgram, "g_BloomTint"), bloom.tint.r, bloom.tint.g, bloom.tint.b);
+    {
+	const float tx = 1.0f / this->m_sceneFBO->getRealWidth ();
+	const float ty = 1.0f / this->m_sceneFBO->getRealHeight ();
+	hdrDraw (this->m_hdrBloomProgram, first, this->m_sceneFBO->getTextureID (0), { -tx, -ty, tx, ty });
+    }
+
+    // down the chain: each level a 4-tap box of the one above it
+    for (size_t i = 1; i < this->m_hdrLevels.size (); i++) {
+	const auto& source = *this->m_hdrLevels[i - 1];
+	const float tx = 1.0f / source.getRealWidth ();
+	const float ty = 1.0f / source.getRealHeight ();
+	hdrDraw (this->m_hdrDownProgram, *this->m_hdrLevels[i], source.getTextureID (0), { -tx, -ty, tx, ty });
+    }
+
+    // back up: each level adds scatter x the (already accumulated) level below it
+    glEnable (GL_BLEND);
+    glBlendEquation (GL_FUNC_ADD);
+    glBlendFunc (GL_ONE, GL_ONE);
+    glUseProgram (this->m_hdrUpProgram);
+    glUniform1f (glGetUniformLocation (this->m_hdrUpProgram, "g_BloomScatter"), bloom.hdrScatter);
+
+    for (size_t i = this->m_hdrLevels.size () - 1; i > 0; i--) {
+	const auto& source = *this->m_hdrLevels[i];
+	const auto& target = *this->m_hdrLevels[i - 1];
+	const float tx = 0.5f / source.getRealWidth ();
+	const float ty = 0.5f / source.getRealHeight ();
+	hdrDraw (this->m_hdrUpProgram, target, source.getTextureID (0), { -tx, -ty, tx, ty });
+    }
+
+    glDisable (GL_BLEND);
+
+    // scene + bloom into the resolve buffer, then copied back over the scene
+    glBindFramebuffer (GL_FRAMEBUFFER, this->m_hdrResolve->getFramebuffer ());
+    glViewport (0, 0, this->m_hdrResolve->getRealWidth (), this->m_hdrResolve->getRealHeight ());
+    glUseProgram (this->m_hdrCombineProgram);
+    glActiveTexture (GL_TEXTURE0);
+    glBindTexture (GL_TEXTURE_2D, this->m_sceneFBO->getTextureID (0));
+    glActiveTexture (GL_TEXTURE1);
+    glBindTexture (GL_TEXTURE_2D, first.getTextureID (0));
+    glUniform1i (glGetUniformLocation (this->m_hdrCombineProgram, "g_Texture0"), 0);
+    glUniform1i (glGetUniformLocation (this->m_hdrCombineProgram, "g_Texture1"), 1);
+    glUniform2f (
+	glGetUniformLocation (this->m_hdrCombineProgram, "g_TexelSize"), 1.0f / first.getRealWidth (),
+	1.0f / first.getRealHeight ()
+    );
+    glDrawArrays (GL_TRIANGLES, 0, 3);
+    glActiveTexture (GL_TEXTURE0);
+
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, this->m_hdrResolve->getFramebuffer ());
+    glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_sceneFBO->getFramebuffer ());
+    const GLint w = this->m_sceneFBO->getRealWidth ();
+    const GLint h = this->m_sceneFBO->getRealHeight ();
+    glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+    glBindFramebuffer (GL_FRAMEBUFFER, this->m_sceneFBO->getFramebuffer ());
+    glViewport (0, 0, w, h);
+    glUseProgram (GL_NONE);
 }
 
 bool CScene::isHiddenByParent (const CObject& object) const {

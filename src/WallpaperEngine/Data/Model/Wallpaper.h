@@ -62,6 +62,11 @@ struct SceneData {
 	    UserSettingUniquePtr strength;
 	    /** Bloom's threshold to pass onto the shader */
 	    UserSettingUniquePtr threshold;
+	    /** "hdr" scenes only: WE's float bloom chain (hdr_downsample/hdr_upsample, combine_hdr) */
+	    float hdrScatter = 1.0f;
+	    float hdrFeather = 0.1f;
+	    int hdrIterations = 8;
+	    glm::vec3 tint = glm::vec3 (1.0f);
 	} bloom;
 	/**
 	 * Parallax effect configuration
@@ -106,6 +111,8 @@ struct SceneData {
     } camera;
 
     ObjectList objects;
+    /** the scene's "hdr" flag: float framebuffers, the HDR shader combo and WE's float bloom */
+    bool hdr = false;
 };
 
 class Scene final : public Wallpaper, public SceneData {

@@ -616,6 +616,23 @@ void ShaderUnit::parseParameterConfiguration (
 		// textures linked to combos need to be tracked too
 		this->m_usedCombos.emplace (*combo, true);
 	    }
+
+	    // a packed mask (genericimage4's PBRMASKS: metallic, roughness, reflection, emissive in r/g/b/a)
+	    // turns on each component's combo when it is bound; without EMISSIVE_MAP nothing in 3444010160
+	    // goes over 1.0 and its flowers can't glow. Only for "hdr" scenes for now: non-hdr renders stay
+	    // bit-exact (approved renders may have the same gap, PROGRESS 2026-11-06)
+	    const auto components = data.find ("components");
+
+	    if (textureSlotUsed && components != data.end () && components->is_array ()
+		&& this->m_combos.contains ("HDR")) {
+		for (const auto& component : *components) {
+		    if (component.contains ("combo")) {
+			const std::string componentCombo = component["combo"].get<std::string> ();
+			this->m_discoveredCombos.emplace (componentCombo, 1);
+			this->m_usedCombos.emplace (componentCombo, true);
+		    }
+		}
+	    }
 	}
 
 	if (textureName != data.end ()) {

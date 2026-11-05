@@ -165,6 +165,8 @@ protected:
 
     /** The FBO used for scene output */
     std::shared_ptr<const CFBO> m_sceneFBO = nullptr;
+    /** an "hdr" scene: _rt_FullFrameBuffer is half float (set before setupFramebuffers) */
+    bool m_floatFramebuffers = false;
 
     GLuint m_vaoBuffer = GL_NONE;
 

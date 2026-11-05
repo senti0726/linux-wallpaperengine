@@ -254,11 +254,15 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     nameA << "_rt_imageLayerComposite_" << this->getImage ().id << "_a";
     nameB << "_rt_imageLayerComposite_" << this->getImage ().id << "_b";
 
+    // an "hdr" scene's layers keep their over-1.0 values through the layer's effects, as in WE
+    const TextureFormat layerFormat
+	= this->getScene ().getScene ().hdr ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888;
+
     this->m_currentMainFBO = this->m_mainFBO = scene.create (
-	nameA.str (), TextureFormat_ARGB8888, this->m_texture->getFlags (), 1, { size.x, size.y }, { size.x, size.y }
+	nameA.str (), layerFormat, this->m_texture->getFlags (), 1, { size.x, size.y }, { size.x, size.y }
     );
     this->m_currentSubFBO = this->m_subFBO = scene.create (
-	nameB.str (), TextureFormat_ARGB8888, this->m_texture->getFlags (), 1, { size.x, size.y }, { size.x, size.y }
+	nameB.str (), layerFormat, this->m_texture->getFlags (), 1, { size.x, size.y }, { size.x, size.y }
     );
 
     // build a list of vertices, these might need some change later (or maybe invert the camera)

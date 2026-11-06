@@ -79,6 +79,15 @@ SDLAudioDriver::SDLAudioDriver (
 ) : AudioDriver (applicationContext, detector, recorder), m_audioSpec () {
     this->m_streamListMutex = SDL_CreateMutex ();
 
+    // --silent: do not open an output device at all. Without this the callback
+    // still streams silence into PipeWire forever, and that idle 4096-sample
+    // stream pins the graph quantum (it moved 2048<->1024 around cava and made
+    // EasyEffects buzz). Nothing re-enables audio at runtime, and the
+    // not-initialized path below is the same one taken when SDL audio fails.
+    if (!applicationContext.settings.audio.enabled) {
+	return;
+    }
+
     if (SDL_InitSubSystem (SDL_INIT_AUDIO) < 0) {
 	sLog.error ("Cannot initialize SDL audio system, SDL_GetError: ", SDL_GetError ());
 	sLog.error ("Continuing without audio support");

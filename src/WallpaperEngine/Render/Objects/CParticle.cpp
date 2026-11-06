@@ -42,9 +42,16 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
 	    m_ropeUVSmoothing = renderer.uvSmoothing;
 
 	    if (renderer.name == "ropetrail") {
-		m_useTrailRenderer = true;
+		// Each particle drags its own rope through its past positions. This used to set
+		// m_useTrailRenderer and so drew ONE rope through all particles in spawn order, like
+		// "rope": 3413921910's shooting stars became a web of lines across the sky. WE's
+		// TRAILRENDERER branch of genericropeparticle needs a history clock in g_RenderVar0 we
+		// don't reproduce, so the trail goes through the plain rope path, chain by chain.
+		m_ropeTrail = true;
 		m_trailLength = renderer.length;
-		m_ropeSegments = std::max (2, static_cast<int> (renderer.segments));
+		m_ropeSegments = std::clamp (static_cast<int> (renderer.segments), 1, ParticleInstance::MAX_TRAIL - 1);
+		m_ropeFadeAlpha = renderer.fadeAlpha;
+		m_ropeFadeSize = renderer.fadeSize;
 	    }
 	} else if (renderer.name == "spritetrail") {
 	    // spritetrail uses genericparticle with TRAILRENDERER combo
@@ -67,8 +74,11 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     // Calculate buffer sizes based on renderer type
     if (m_useRopeRenderer) {
 	// Rope: connects N particles with (N-1) segments, each subdivided into sub-segments
+	// ropetrail: every particle has its own chain of up to segments+1 history points + its head
 	const int subdivision = std::max (1, m_ropeSubdivision);
-	const int maxSubSegments = std::max (1, static_cast<int> (m_maxParticles - 1)) * subdivision;
+	const int maxSubSegments = (m_ropeTrail ? static_cast<int> (m_maxParticles) * (m_ropeSegments + 1)
+						: std::max (1, static_cast<int> (m_maxParticles - 1)))
+	    * subdivision;
 	m_vertices.resize (maxSubSegments * 4 * ROPE_FLOATS_PER_VERTEX);
 	m_indices.resize (maxSubSegments * 6);
     } else {
@@ -302,6 +312,10 @@ void CParticle::update (float dt) {
 	}
     }
 
+    if (m_ropeTrail) {
+	updateRopeTrails (dt);
+    }
+
     // Remove dead particles with order-preserving compaction.
     // Particles only die from natural lifetime expiry (age >= lifetime).
     // We never kill based on size — particles may fade in/out with oscillating size.
@@ -496,6 +510,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 		p.age = 0.0f;
 		p.alive = true;
 		p.frame = -1.0f;
+		p.trailCount = 0;
 
 		p.initial.color = p.color;
 		p.initial.alpha = p.alpha;
@@ -645,6 +660,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    p.age = 0.0f;
 	    p.alive = true;
 	    p.frame = -1.0f;
+	    p.trailCount = 0;
 
 	    p.initial.color = p.color;
 	    p.initial.alpha = p.alpha;
@@ -2093,19 +2109,44 @@ void CParticle::renderSprites () {
 #endif
 }
 
+void CParticle::updateRopeTrails (float dt) {
+    // One clock for the whole system, as WE's shader expects (g_RenderVar0.z is a single
+    // "segment time offset"): every interval, each particle's position is pushed to its history.
+    // "length" is the trail's duration in seconds, split into "segments" snapshots; one extra point
+    // is kept so the tail can be trimmed smoothly (renderRope) instead of jumping a segment at a time.
+    const float interval = std::max (m_trailLength, 0.001f) / static_cast<float> (m_ropeSegments);
+    const int capacity = m_ropeSegments + 1;
+
+    // a new particle starts its history where it spawned
+    for (uint32_t i = 0; i < m_particleCount; i++) {
+	auto& p = m_particles[i];
+	if (p.trailCount == 0) {
+	    p.trail[0] = p.position;
+	    p.trailCount = 1;
+	}
+    }
+
+    m_ropeTrailTimer += dt;
+    while (m_ropeTrailTimer >= interval) {
+	m_ropeTrailTimer -= interval;
+
+	for (uint32_t i = 0; i < m_particleCount; i++) {
+	    auto& p = m_particles[i];
+	    const int keep = std::min (p.trailCount, capacity - 1);
+	    for (int k = keep; k > 0; k--) {
+		p.trail[k] = p.trail[k - 1];
+	    }
+	    p.trail[0] = p.position;
+	    p.trailCount = keep + 1;
+	}
+    }
+}
+
 void CParticle::renderRope () {
-    if (m_particleCount < 2 || m_pass == nullptr) {
+    if (m_pass == nullptr || m_particleCount < (m_ropeTrail ? 1u : 2u)) {
 	return;
     }
 
-    // Array is already in spawn order (oldest at index 0) thanks to order-preserving
-    // compaction in update(). All particles in [0, m_particleCount) are alive.
-    const uint32_t aliveCount = m_particleCount;
-
-    // Build vertex data with Catmull-Rom spline subdivision.
-    // Each segment between consecutive particles is subdivided into m_ropeSubdivision
-    // sub-segments for smooth curves instead of harsh corners at particle positions.
-    //
     // Rope vertex layout (26 floats per vertex, THICKFORMAT):
     // [0-3]   a_PositionVec4:   startPos.xyz, sizeStart
     // [4-7]   a_TexCoordVec4:   endPos.xyz, trailLength
@@ -2114,9 +2155,15 @@ void CParticle::renderRope () {
     // [16-19] a_TexCoordVec4C3: colorEnd.rgba
     // [20-21] a_TexCoordC4:     uvs.xy
     // [22-25] a_Color:          colorStart.rgba
+    struct RopePoint {
+	glm::vec3 position;
+	float size;
+	glm::vec4 color;
+    };
 
-    const uint32_t numSegments = aliveCount - 1;
     const int subdivision = std::max (1, m_ropeSubdivision);
+    uint32_t vertexIndex = 0;
+    uint32_t indexOffset = 0;
 
     // Catmull-Rom spline evaluation
     auto catmullRom = [] (const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2, const glm::vec3& p3,
@@ -2127,18 +2174,25 @@ void CParticle::renderRope () {
 	       + (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
     };
 
+    // one rope through `chain`, subdivided with Catmull-Rom so it curves instead of kinking
+    auto appendChain = [&] (const std::vector<RopePoint>& chain) {
+    const uint32_t aliveCount = static_cast<uint32_t> (chain.size ());
+    if (aliveCount < 2) {
+	return;
+    }
+    const uint32_t numSegments = aliveCount - 1;
+
     // First pass: evaluate spline to get all interpolated points
     const uint32_t totalPoints = numSegments * subdivision + 1;
-    // Store position, size, color (rgba) per point = 3 + 1 + 4 = 8 floats
     std::vector<glm::vec3> splinePositions (totalPoints);
     std::vector<float> splineSizes (totalPoints);
     std::vector<glm::vec4> splineColors (totalPoints); // rgba
 
     for (uint32_t i = 0; i < numSegments; i++) {
-	const auto& p1 = m_particles[i];
-	const auto& p2 = m_particles[i + 1];
-	const auto& p0 = (i > 0) ? m_particles[i - 1] : p1;
-	const auto& p3 = (i + 2 < aliveCount) ? m_particles[i + 2] : p2;
+	const auto& p1 = chain[i];
+	const auto& p2 = chain[i + 1];
+	const auto& p0 = (i > 0) ? chain[i - 1] : p1;
+	const auto& p3 = (i + 2 < aliveCount) ? chain[i + 2] : p2;
 
 	for (int k = 0; k < subdivision; k++) {
 	    float t = static_cast<float> (k) / static_cast<float> (subdivision);
@@ -2146,24 +2200,18 @@ void CParticle::renderRope () {
 
 	    splinePositions[idx] = catmullRom (p0.position, p1.position, p2.position, p3.position, t);
 	    splineSizes[idx] = glm::mix (p1.size, p2.size, t);
-	    splineColors[idx] = glm::mix (glm::vec4 (p1.color, p1.alpha), glm::vec4 (p2.color, p2.alpha), t);
+	    splineColors[idx] = glm::mix (p1.color, p2.color, t);
 	}
     }
-    // Last point is the final particle
-    {
-	const auto& pLast = m_particles[aliveCount - 1];
-	splinePositions[totalPoints - 1] = pLast.position;
-	splineSizes[totalPoints - 1] = pLast.size;
-	splineColors[totalPoints - 1] = glm::vec4 (pLast.color, pLast.alpha);
-    }
+    splinePositions[totalPoints - 1] = chain[aliveCount - 1].position;
+    splineSizes[totalPoints - 1] = chain[aliveCount - 1].size;
+    splineColors[totalPoints - 1] = chain[aliveCount - 1].color;
 
     // Second pass: build quads from consecutive spline points.
     // The shader computes UV.v from trailPosition / (trailLength - 1), consuming
     // 1/(trailLength-1) of UV space per quad. Express trailLength and trailPosition
     // in sub-segment units so each sub-segment quad gets the correct UV slice.
     // UV scale divides the effective length, making UVs exceed [0,1] → texture repeats.
-    uint32_t vertexIndex = 0;
-    uint32_t indexOffset = 0;
     const uint32_t totalSubSegments = totalPoints - 1;
     const float uvScale = (m_ropeUVScale > 0.0f) ? m_ropeUVScale : 1.0f;
     const float trailLength = static_cast<float> (totalSubSegments) / uvScale + 1.0f;
@@ -2271,6 +2319,56 @@ void CParticle::renderRope () {
 	m_indices[indexOffset++] = baseVertex + 2;
 	m_indices[indexOffset++] = baseVertex + 3;
 	m_indices[indexOffset++] = baseVertex + 0;
+    }
+
+    };
+
+    std::vector<RopePoint> chain;
+
+    if (!m_ropeTrail) {
+	// Array is already in spawn order (oldest at index 0) thanks to order-preserving
+	// compaction in update(). All particles in [0, m_particleCount) are alive.
+	chain.reserve (m_particleCount);
+	for (uint32_t i = 0; i < m_particleCount; i++) {
+	    const auto& p = m_particles[i];
+	    chain.push_back ({ p.position, p.size, glm::vec4 (p.color, p.alpha) });
+	}
+	appendChain (chain);
+    } else {
+	// head = where the particle is now, then its history newest to oldest. Once the history is
+	// full, the oldest segment is cut by how far the clock is into the current interval, so the
+	// trail keeps a constant duration instead of losing a whole segment at each snapshot.
+	const float interval = std::max (m_trailLength, 0.001f) / static_cast<float> (m_ropeSegments);
+	const float frac = glm::clamp (m_ropeTrailTimer / interval, 0.0f, 1.0f);
+
+	for (uint32_t i = 0; i < m_particleCount; i++) {
+	    const auto& p = m_particles[i];
+	    chain.clear ();
+	    chain.push_back ({ p.position, p.size, glm::vec4 (p.color, p.alpha) });
+
+	    for (int k = 0; k < p.trailCount; k++) {
+		glm::vec3 pos = p.trail[k];
+		if (k == m_ropeSegments && k > 0) {
+		    pos = glm::mix (pos, p.trail[k - 1], frac);
+		}
+		// the newest snapshot can sit on the head right after it was taken
+		if (glm::distance (pos, chain.back ().position) < 0.01f) {
+		    continue;
+		}
+		chain.push_back ({ pos, p.size, glm::vec4 (p.color, p.alpha) });
+	    }
+
+	    if (m_ropeFadeAlpha || m_ropeFadeSize) {
+		const float n = static_cast<float> (std::max<size_t> (1, chain.size () - 1));
+		for (size_t k = 0; k < chain.size (); k++) {
+		    const float keep = 1.0f - static_cast<float> (k) / n;
+		    if (m_ropeFadeAlpha) chain[k].color.a *= keep;
+		    if (m_ropeFadeSize) chain[k].size *= keep;
+		}
+	    }
+
+	    appendChain (chain);
+	}
     }
 
     m_activeIndexCount = static_cast<GLsizei> (indexOffset);

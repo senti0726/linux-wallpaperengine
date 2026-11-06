@@ -415,8 +415,8 @@ void CWallpaper::render (
 void CWallpaper::setPause (bool newState) { }
 
 void CWallpaper::setupFramebuffers () {
-    const uint32_t width = this->getWidth ();
-    const uint32_t height = this->getHeight ();
+    const uint32_t width = this->getPixelWidth ();
+    const uint32_t height = this->getPixelHeight ();
     const uint32_t clamp = this->m_state.getClampingMode ();
 
     // create framebuffer for the scene

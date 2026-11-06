@@ -7,6 +7,134 @@
 
 using namespace WallpaperEngine::Data::Model;
 
+#include <algorithm>
+#include <cmath>
+
+namespace {
+// every value with a timeline animation; values live as long as the scene data that owns them
+std::vector<DynamicValue*>& animatedValues () {
+    static std::vector<DynamicValue*> values;
+    return values;
+}
+
+float bezierAt (const TimelineKey& a, const TimelineKey& b, float frame) {
+    const float span = b.frame - a.frame;
+    if (span <= 0.0f) {
+	return b.value;
+    }
+    if (!a.frontEnabled && !b.backEnabled) {
+	return a.value + (b.value - a.value) * ((frame - a.frame) / span);
+    }
+    // cubic bezier through the handles (frame, value offsets), solved for x = frame by bisection
+    const glm::vec2 p0 { a.frame, a.value };
+    const glm::vec2 p3 { b.frame, b.value };
+    // handle x is a fraction of the gap to the neighbouring key (authors' handles sit in [-1, 1]:
+    // 3233141951's fades), y a value offset; clamped so the curve stays a function of the frame
+    const glm::vec2 p1 = a.frontEnabled ? glm::vec2 { p0.x + glm::clamp (a.front.x, 0.0f, 1.0f) * span, p0.y + a.front.y }
+					: p0 + (p3 - p0) / 3.0f;
+    const glm::vec2 p2 = b.backEnabled ? glm::vec2 { p3.x + glm::clamp (b.back.x, -1.0f, 0.0f) * span, p3.y + b.back.y }
+				       : p3 - (p3 - p0) / 3.0f;
+    auto at = [&] (float t) {
+	const float u = 1.0f - t;
+	return u * u * u * p0 + 3.0f * u * u * t * p1 + 3.0f * u * t * t * p2 + t * t * t * p3;
+    };
+    float lo = 0.0f, hi = 1.0f;
+    for (int i = 0; i < 30; i++) {
+	const float mid = 0.5f * (lo + hi);
+	if (at (mid).x < frame) lo = mid; else hi = mid;
+    }
+    return at (0.5f * (lo + hi)).y;
+}
+} // namespace
+
+float TimelineAnimation::sample (size_t c, float frame) const {
+    const auto& keys = this->channels[c];
+    if (keys.empty ()) {
+	return 0.0f;
+    }
+    if (keys.size () == 1) {
+	return keys.front ().value;
+    }
+    if (frame < keys.front ().frame) {
+	if (!this->wrapLoop || this->length <= 0.0f) {
+	    return keys.front ().value;
+	}
+	TimelineKey last = keys.back ();
+	last.frame -= this->length;
+	return bezierAt (last, keys.front (), frame);
+    }
+    if (frame >= keys.back ().frame) {
+	if (!this->wrapLoop || this->length <= 0.0f) {
+	    return keys.back ().value;
+	}
+	TimelineKey first = keys.front ();
+	first.frame += this->length;
+	return bezierAt (keys.back (), first, frame);
+    }
+    const auto next = std::upper_bound (
+	keys.begin (), keys.end (), frame, [] (float f, const TimelineKey& k) { return f < k.frame; }
+    );
+    return bezierAt (*(next - 1), *next, frame);
+}
+
+void DynamicValue::setAnimation (const TimelineAnimation& animation) {
+    if (!this->m_animation.has_value ()) {
+	animatedValues ().push_back (this);
+    }
+    this->m_animation = animation;
+    switch (this->getType ()) {
+	case Vec2: this->m_animation->base = glm::vec4 (this->getVec2 (), 0.0f, 0.0f); break;
+	case Vec3: this->m_animation->base = glm::vec4 (this->getVec3 (), 0.0f); break;
+	case Vec4: this->m_animation->base = this->getVec4 (); break;
+	case Float: this->m_animation->base = glm::vec4 (this->getFloat (), 0.0f, 0.0f, 0.0f); break;
+	default: break;
+    }
+}
+
+const std::optional<TimelineAnimation>& DynamicValue::getAnimation () const { return this->m_animation; }
+
+void DynamicValue::tickAnimations (double time) {
+    for (DynamicValue* value : animatedValues ()) {
+	const auto& anim = *value->m_animation;
+	if (anim.channels.empty ()) {
+	    continue;
+	}
+	float frame = static_cast<float> (time * anim.fps);
+	if (anim.length > 0.0f) {
+	    switch (anim.mode) {
+		case TimelineAnimation::Loop: frame = std::fmod (frame, anim.length); break;
+		case TimelineAnimation::Mirror: {
+		    const float m = std::fmod (frame, 2.0f * anim.length);
+		    frame = m > anim.length ? 2.0f * anim.length - m : m;
+		    break;
+		}
+		case TimelineAnimation::Single: frame = std::min (frame, anim.length); break;
+	    }
+	}
+
+	auto vec = [&] (int n) {
+	    glm::vec4 v = anim.base;
+	    for (size_t ch = 0; ch < std::min<size_t> (n, anim.channels.size ()); ch++)
+		if (!anim.channels[ch].empty ())
+		    v[ch] = (anim.relative ? anim.base[ch] : 0.0f) + anim.sample (ch, frame);
+	    return v;
+	};
+
+	switch (value->getType ()) {
+	    case Float:
+	    case Int:
+	    case Boolean:
+	    case Null:
+		value->update ((anim.relative ? anim.base.x : 0.0f) + anim.sample (0, frame), UpdateSource::Script);
+		break;
+	    case Vec2: value->update (glm::vec2 (vec (2)), UpdateSource::Script); break;
+	    case Vec3: value->update (glm::vec3 (vec (3)), UpdateSource::Script); break;
+	    case Vec4: value->update (vec (4), UpdateSource::Script); break;
+	    case String: break;
+	}
+    }
+}
+
 DynamicValue::DynamicValue (const DynamicValue& other) {
     this->DynamicValue::update (other, UpdateSource::Initialization);
 }
@@ -38,6 +166,10 @@ DynamicValue::DynamicValue (const Model::Color& value) {
 }
 
 DynamicValue::~DynamicValue () {
+    if (this->m_animation.has_value ()) {
+	auto& values = animatedValues ();
+	values.erase (std::remove (values.begin (), values.end (), this), values.end ());
+    }
     // TODO: PROPERLY FIX THESE
     if (this->m_aliveFlag) {
 	*this->m_aliveFlag = false;
@@ -210,8 +342,26 @@ void DynamicValue::update (const DynamicValue& other, UpdateSource source) {
     this->m_string = other.getString ();
     this->m_type = other.getType ();
 
-    if (this->m_condition.has_value () && other.getType () == UnderlyingType::String) {
-	const bool boolValue = this->m_condition.value ().condition == other.getString ();
+    // A combo's value can arrive as a number: 3460798524's "blink" is 0 in project.json, so the
+    // blink effect's {"condition": "0"} never matched and the eye never blinked. Compare its text.
+    std::optional<std::string> conditionText = std::nullopt;
+    if (this->m_condition.has_value ()) {
+	switch (other.getType ()) {
+	    case UnderlyingType::String: conditionText = other.getString (); break;
+	    case UnderlyingType::Int: conditionText = std::to_string (other.getInt ()); break;
+	    case UnderlyingType::Float: {
+		const float f = other.getFloat ();
+		if (f == std::floor (f)) {
+		    conditionText = std::to_string (static_cast<long long> (f));
+		}
+		break;
+	    }
+	    default: break;
+	}
+    }
+
+    if (conditionText.has_value ()) {
+	const bool boolValue = this->m_condition.value ().condition == *conditionText;
 	this->m_vec2 = glm::vec2 (boolValue ? 1.0f : 0.0f);
 	this->m_vec3 = glm::vec3 (boolValue ? 1.0f : 0.0f);
 	this->m_vec4 = glm::vec4 (boolValue ? 1.0f : 0.0f);

@@ -128,6 +128,13 @@ public:
     [[nodiscard]] virtual int getHeight () const = 0;
 
     /**
+     * @return The size in pixels of the wallpaper's framebuffer. Same as getWidth/getHeight
+     * unless the wallpaper renders its coordinate space at a higher resolution (CScene)
+     */
+    [[nodiscard]] virtual int getPixelWidth () const { return this->getWidth (); }
+    [[nodiscard]] virtual int getPixelHeight () const { return this->getHeight (); }
+
+    /**
      * Creates a new instance of CWallpaper based on the information provided by the read backgrounds
      *
      * @param wallpaper

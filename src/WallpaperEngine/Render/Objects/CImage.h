@@ -126,6 +126,15 @@ private:
     GLuint m_puppetIndices = GL_NONE;
     GLsizei m_puppetIndexCount = 0;
     bool m_hasPuppetMesh = false;
+    /**
+     * A puppet with effects runs them on its texture (the sprite atlas the effects' masks are painted
+     * on) and draws the result through the deformed mesh last, as WE does. Before 2026-11-06 the mesh
+     * was drawn first and the effects ran on the assembled picture with atlas-space masks:
+     * 3460798524's eye colour, blink shake and waterwaves all landed on the wrong parts.
+     */
+    bool m_atlasEffects = false;
+    /** slot 0 = the previous pass, for the final mesh draw (its material names the raw texture) */
+    TextureMap m_atlasBinds = { { 0, "previous" } };
     std::vector<GLfloat> m_puppetRawPositions = {};
     std::vector<glm::uvec4> m_puppetVertexBones = {};
     std::vector<glm::vec4> m_puppetVertexWeights = {};

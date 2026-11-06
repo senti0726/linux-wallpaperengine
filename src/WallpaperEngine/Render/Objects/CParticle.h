@@ -6,6 +6,7 @@
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
 
+#include <array>
 #include <functional>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -77,6 +78,12 @@ struct ParticleInstance {
     float getLifetimePos () const { return lifetime > 0.0f ? (age / lifetime) : 1.0f; }
 
     bool isAlive () const { return alive && age < lifetime; }
+
+    // ropetrail: this particle's own past positions, newest first (snapshots on the system's
+    // shared history clock, see CParticle::updateRopeTrails)
+    static constexpr int MAX_TRAIL = 33;
+    std::array<glm::vec3, MAX_TRAIL> trail {};
+    int trailCount { 0 };
 };
 
 /**
@@ -163,6 +170,7 @@ protected:
     // Rendering
     void renderSprites ();
     void renderRope ();
+    void updateRopeTrails (float dt);
     void setupPass ();
     void setupGeometryCallbacks ();
     void setupParticleUniforms ();
@@ -240,6 +248,10 @@ private:
     bool m_useRopeRenderer { false };
     int m_ropeSubdivision { 4 }; // Catmull-Rom subdivisions between points (smoothing)
     int m_ropeSegments { 4 }; // ropetrail: historical position snapshots per particle
+    bool m_ropeTrail { false }; // ropetrail: one rope per particle through its history
+    bool m_ropeFadeAlpha { false };
+    bool m_ropeFadeSize { false };
+    float m_ropeTrailTimer { 0.0f }; // time since the last history snapshot
     float m_ropeUVScale { 1.0f };
     bool m_ropeUVScrolling { false };
     bool m_ropeUVSmoothing { true }; // rope only

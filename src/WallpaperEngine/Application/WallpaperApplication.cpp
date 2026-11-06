@@ -584,8 +584,8 @@ void WallpaperApplication::takeScreenshot (const std::filesystem::path& filename
 	glFinish ();
 
 	// make room for storing the pixel of this viewport
-	const int readWidth = wallpaper->getWidth ();
-	const int readHeight = wallpaper->getHeight ();
+	const int readWidth = wallpaper->getPixelWidth ();
+	const int readHeight = wallpaper->getPixelHeight ();
 	const auto bufferSize = readWidth * readHeight * 3;
 	auto* buffer = new uint8_t[bufferSize];
 
@@ -676,8 +676,8 @@ void WallpaperApplication::startRecording (const std::filesystem::path& filename
     const auto& wallpaper = wallpapers.begin ()->second;
 
     // the framebuffer is sampled as-is, so the video keeps the wallpaper's native resolution
-    this->m_recordingWidth = wallpaper->getWidth ();
-    this->m_recordingHeight = wallpaper->getHeight ();
+    this->m_recordingWidth = wallpaper->getPixelWidth ();
+    this->m_recordingHeight = wallpaper->getPixelHeight ();
     this->m_recordingBuffer.resize (
 	static_cast<std::size_t> (this->m_recordingWidth) * this->m_recordingHeight * 3
     );

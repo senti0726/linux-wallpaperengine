@@ -74,6 +74,22 @@ CScene::CScene (
     // TODO: CONVERSION
     this->m_camera->setOrthogonalProjection (width, height);
 
+    // The projection is the scene's coordinate space, not its resolution: WE draws a 1200x680
+    // scene (3263183365) at the screen's size. Rendering the framebuffer at the projection size
+    // and scaling it up afterwards made such scenes 3x blurry (4800x2720 layer textures shown at
+    // 1200x680). Cover the output; never go below the projection (a 7104x4032 scene stays as is).
+    {
+	const float outW = static_cast<float> (this->getContext ().getOutput ().getFullWidth ());
+	const float outH = static_cast<float> (this->getContext ().getOutput ().getFullHeight ());
+
+	if (width > 0.0f && height > 0.0f && outW > 0.0f && outH > 0.0f)
+	    this->m_renderScale = std::max (1.0f, std::max (outW / width, outH / height));
+
+	if (this->m_renderScale > 1.0f)
+	    sLog.out ("Scene projection ", width, "x", height, " renders at ", this->getPixelWidth (), "x",
+		      this->getPixelHeight (), " (x", this->m_renderScale, ")");
+    }
+
     // an "hdr" scene renders in half float, so what goes over 1.0 (emissive overbright, lights,
     // additive particles) survives to the bloom, as in WE
     this->m_floatFramebuffers = scene->hdr;
@@ -82,10 +98,13 @@ CScene::CScene (
 
     const uint32_t sceneWidth = this->m_camera->getWidth ();
     const uint32_t sceneHeight = this->m_camera->getHeight ();
+    // framebuffers are in pixels, quads in projection units
+    const uint32_t pixelWidth = this->getPixelWidth ();
+    const uint32_t pixelHeight = this->getPixelHeight ();
 
     this->_rt_shadowAtlas = this->create (
-	"_rt_shadowAtlas", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { sceneWidth, sceneHeight },
-	{ sceneWidth, sceneHeight }
+	"_rt_shadowAtlas", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { pixelWidth, pixelHeight },
+	{ pixelWidth, pixelHeight }
     );
     this->alias ("_alias_lightCookie", "_rt_shadowAtlas");
 
@@ -111,16 +130,16 @@ CScene::CScene (
 
     // create extra framebuffers for the bloom effect
     this->_rt_4FrameBuffer = this->create (
-	"_rt_4FrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { sceneWidth / 4, sceneHeight / 4 },
-	{ sceneWidth / 4, sceneHeight / 4 }
+	"_rt_4FrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { pixelWidth / 4, pixelHeight / 4 },
+	{ pixelWidth / 4, pixelHeight / 4 }
     );
     this->_rt_8FrameBuffer = this->create (
-	"_rt_8FrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { sceneWidth / 8, sceneHeight / 8 },
-	{ sceneWidth / 8, sceneHeight / 8 }
+	"_rt_8FrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { pixelWidth / 8, pixelHeight / 8 },
+	{ pixelWidth / 8, pixelHeight / 8 }
     );
     this->_rt_Bloom = this->create (
-	"_rt_Bloom", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { sceneWidth / 8, sceneHeight / 8 },
-	{ sceneWidth / 8, sceneHeight / 8 }
+	"_rt_Bloom", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { pixelWidth / 8, pixelHeight / 8 },
+	{ pixelWidth / 8, pixelHeight / 8 }
     );
 
     //
@@ -131,13 +150,17 @@ CScene::CScene (
     //
 
     const auto bloomOrigin = glm::vec3 { sceneWidth / 2, sceneHeight / 2, 0.0f };
-    const auto bloomSize = glm::vec2 { sceneWidth, sceneHeight };
+    // the bloom layer's FBOs are its size: give it the pixel size and scale it back down to the
+    // projection, or a scene drawn above its projection size would go through a projection-sized FBO
+    const auto bloomSize = glm::vec2 { pixelWidth, pixelHeight };
+    const float bloomScale = 1.0f / this->m_renderScale;
 
     const JSON bloom
 	= { { "image", "models/wpenginelinux.json" },
 	    { "name", "bloomimagewpenginelinux" },
 	    { "visible", true },
-	    { "scale", "1.0 1.0 1.0" },
+	    { "scale",
+	      std::to_string (bloomScale) + " " + std::to_string (bloomScale) + " 1.0" },
 	    { "angles", "0.0 0.0 0.0" },
 	    { "origin",
 	      std::to_string (bloomOrigin.x) + " " + std::to_string (bloomOrigin.y) + " "
@@ -344,6 +367,9 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	this->m_parallaxDisplacement
 	    = glm::mix (this->m_parallaxDisplacement, (centeredMouse * amount) * influence, delay);
     }
+
+    // timeline animations (keyframed properties) first, so scripts read this frame's values
+    WallpaperEngine::Data::Model::DynamicValue::tickAnimations (g_Time);
 
     // run a tick in the javascript logic
     this->getScriptEngine ().tick ();
@@ -741,6 +767,12 @@ const Properties& CScene::getProperties () const { return this->getWallpaperData
 int CScene::getWidth () const { return this->m_camera->getWidth (); }
 
 int CScene::getHeight () const { return this->m_camera->getHeight (); }
+
+int CScene::getPixelWidth () const { return static_cast<int> (std::lround (this->m_camera->getWidth () * this->m_renderScale)); }
+
+int CScene::getPixelHeight () const {
+    return static_cast<int> (std::lround (this->m_camera->getHeight () * this->m_renderScale));
+}
 
 float CScene::getTime () const { return g_Time; }
 

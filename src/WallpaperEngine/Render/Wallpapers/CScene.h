@@ -34,6 +34,8 @@ public:
 
     [[nodiscard]] int getWidth () const override;
     [[nodiscard]] int getHeight () const override;
+    [[nodiscard]] int getPixelWidth () const override;
+    [[nodiscard]] int getPixelHeight () const override;
 
     // Time accessors used by dynamic text layers (CText + ScriptEngine).
     // Read from the application-wide g_Time/g_TimeLast globals that other
@@ -95,5 +97,7 @@ private:
     GLuint m_hdrDownProgram = GL_NONE;
     GLuint m_hdrUpProgram = GL_NONE;
     GLuint m_hdrCombineProgram = GL_NONE;
+    /** framebuffer pixels per projection unit: >1 when the projection is smaller than the output */
+    float m_renderScale = 1.0f;
 };
 } // namespace WallpaperEngine::Render::Wallpaper

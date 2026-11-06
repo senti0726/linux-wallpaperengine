@@ -10,11 +10,16 @@ DynamicValueUniquePtr DynamicValueParser::parse (const json& data, const Propert
     auto valueIt = data;
     std::optional<std::string> scriptSource = std::nullopt;
     std::optional<json> scriptPropsJson = std::nullopt;
+    std::optional<json> animationJson = std::nullopt;
 
     if (data.is_object ()) {
 	const auto user = data.optional ("user");
 	const auto script = data.optional ("script");
 	valueIt = data.require ("value", "User setting must have a value");
+
+	if (const auto anim = data.optional ("animation"); anim.has_value () && anim->is_object ()) {
+	    animationJson = *anim;
+	}
 
 	if (script.has_value () && !script->is_null ()) {
 	    scriptSource = script->get<std::string> ();
@@ -74,6 +79,64 @@ DynamicValueUniquePtr DynamicValueParser::parse (const json& data, const Propert
 
 	value->setProperties (std::move (scriptProps));
 	value->setScriptSource (scriptSource.value ());
+    }
+
+    // WE timeline animation: keys per component (c0, c1, ...), driven by DynamicValue::tickAnimations.
+    // Unsupported before 2026-11-06: 3517697436's closed-eye layer has alpha 1.0 with a blink
+    // animation (0 except frames 142-155 of 300), so the eyes stayed shut ("eyes missing").
+    if (animationJson.has_value ()) {
+	// authors' files carry nulls ("wraploop": null): take a field only when it has the right type
+	auto num = [] (const auto& o, const char* k, float def) {
+	    const auto it = o.find (k);
+	    return it != o.end () && it->is_number () ? it->template get<float> () : def;
+	};
+	auto flag = [] (const auto& o, const char* k, bool def) {
+	    const auto it = o.find (k);
+	    return it != o.end () && it->is_boolean () ? it->template get<bool> () : def;
+	};
+	TimelineAnimation anim;
+	const auto& a = *animationJson;
+	anim.relative = flag (a, "relative", false);
+	if (const auto opts = a.find ("options"); opts != a.end () && opts->is_object ()) {
+	    anim.fps = num (*opts, "fps", 30.0f);
+	    anim.length = num (*opts, "length", 0.0f);
+	    anim.wrapLoop = flag (*opts, "wraploop", false);
+	    const auto modeIt = opts->find ("mode");
+	    const std::string mode = modeIt != opts->end () && modeIt->is_string () ? modeIt->get<std::string> () : "loop";
+	    anim.mode = mode == "mirror" ? TimelineAnimation::Mirror
+		: mode == "single"	     ? TimelineAnimation::Single
+					     : TimelineAnimation::Loop;
+	}
+	for (int c = 0; c < 4; c++) {
+	    const auto ch = a.find ("c" + std::to_string (c));
+	    if (ch == a.end ()) {
+		break;
+	    }
+	    std::vector<TimelineKey> keys;
+	    if (ch->is_array ()) {
+		for (const auto& k : *ch) {
+		    TimelineKey key;
+		    key.frame = num (k, "frame", 0.0f);
+		    key.value = num (k, "value", 0.0f);
+		    if (const auto b = k.find ("back"); b != k.end () && b->is_object ()) {
+			key.backEnabled = flag (*b, "enabled", false);
+			key.back = { num (*b, "x", -1.0f), num (*b, "y", 0.0f) };
+		    }
+		    if (const auto f = k.find ("front"); f != k.end () && f->is_object ()) {
+			key.frontEnabled = flag (*f, "enabled", false);
+			key.front = { num (*f, "x", 1.0f), num (*f, "y", 0.0f) };
+		    }
+		    keys.push_back (key);
+		}
+	    }
+	    std::sort (keys.begin (), keys.end (), [] (const TimelineKey& x, const TimelineKey& y) {
+		return x.frame < y.frame;
+	    });
+	    anim.channels.push_back (std::move (keys));
+	}
+	if (!anim.channels.empty ()) {
+	    value->setAnimation (anim);
+	}
     }
 
     return value;

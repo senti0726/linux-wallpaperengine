@@ -213,8 +213,17 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->m_hasPuppetMesh = this->loadPuppetMesh (size);
     if (this->m_hasPuppetMesh) {
 	size = this->m_puppetSize;
+
+	const auto& debug = this->getScene ().getContext ().getApp ().getContext ().settings.render.debug;
+	for (const auto& effect : this->m_image.effects) {
+	    if (!debug.baseOnly && effect->visible->value->getBool ()) {
+		this->m_atlasEffects = true;
+	    }
+	}
     }
     this->m_size = size;
+    // the layer's own FBOs hold the texture (atlas) while its effects run
+    const glm::vec2 layerSize = this->m_atlasEffects ? this->getSize () : size;
 
     glm::vec2 scaledSize = size * glm::vec2 (scale);
 
@@ -259,10 +268,12 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	= this->getScene ().getScene ().hdr ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888;
 
     this->m_currentMainFBO = this->m_mainFBO = scene.create (
-	nameA.str (), layerFormat, this->m_texture->getFlags (), 1, { size.x, size.y }, { size.x, size.y }
+	nameA.str (), layerFormat, this->m_texture->getFlags (), 1, { layerSize.x, layerSize.y },
+	{ layerSize.x, layerSize.y }
     );
     this->m_currentSubFBO = this->m_subFBO = scene.create (
-	nameB.str (), layerFormat, this->m_texture->getFlags (), 1, { size.x, size.y }, { size.x, size.y }
+	nameB.str (), layerFormat, this->m_texture->getFlags (), 1, { layerSize.x, layerSize.y },
+	{ layerSize.x, layerSize.y }
     );
 
     // build a list of vertices, these might need some change later (or maybe invert the camera)
@@ -305,8 +316,8 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	height = 1.0f;
     }
 
-    GLfloat realWidth = size.x;
-    GLfloat realHeight = size.y;
+    GLfloat realWidth = layerSize.x;
+    GLfloat realHeight = layerSize.y;
     GLfloat realX = 0.0;
     GLfloat realY = 0.0;
 
@@ -1150,6 +1161,16 @@ void CImage::setup () {
 	}
     }
 
+    // a puppet whose effects ran on its atlas: draw the result through the mesh
+    if (this->m_atlasEffects && this->m_passes.size () > 1) {
+	this->m_passes.push_back (new CPass (
+	    *this, std::make_shared<FBOProvider> (this), **this->getImage ().model->material->passes.begin (),
+	    std::nullopt, this->m_atlasBinds, std::nullopt
+	));
+    } else {
+	this->m_atlasEffects = false;
+    }
+
     // extra render pass if there's any blending to be done
     if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () > 0) {
 	this->m_materials.colorBlending.material
@@ -1209,8 +1230,11 @@ void CImage::setupPasses () {
 	std::shared_ptr<const CFBO> prevDrawTo = drawTo;
 	bool writesToTarget = false;
 	const bool isFirstPass = first;
+	// the pass that draws the deformed mesh: the copy, or with atlas effects the final pass
+	const bool meshPass = this->m_hasPuppetMesh
+	    && (this->m_atlasEffects ? *cur == this->m_passes.back () : isFirstPass);
 	GLuint spacePosition = (isFirstPass)
-	    ? (this->m_hasPuppetMesh ? this->m_puppetSpacePosition : this->getCopySpacePosition ())
+	    ? (meshPass ? this->m_puppetSpacePosition : this->getCopySpacePosition ())
 	    : this->getPassSpacePosition ();
 	const glm::mat4* projection
 	    = (isFirstPass) ? &this->m_modelViewProjectionCopy : &this->m_modelViewProjectionPass;
@@ -1218,7 +1242,7 @@ void CImage::setupPasses () {
 	    = (isFirstPass) ? &this->m_modelViewProjectionCopyInverse : &this->m_modelViewProjectionPassInverse;
 	first = false;
 
-	if (isFirstPass && this->m_hasPuppetMesh) {
+	if (meshPass) {
 	    pass->setBlendingMode (BlendingMode_Translucent);
 	    this->setupPuppetGeometryCallback (pass);
 	}
@@ -1236,7 +1260,7 @@ void CImage::setupPasses () {
 	    projection = &this->m_modelViewProjectionScreen;
 	    inverseProjection = &this->m_modelViewProjectionScreenInverse;
 	    // the puppet's geometry callback still feeds FBO-local positions
-	    if (isFirstPass && this->m_hasPuppetMesh) {
+	    if (meshPass) {
 		projection = &this->m_puppetModelViewProjectionScreen;
 		inverseProjection = &this->m_puppetModelViewProjectionScreenInverse;
 	    }
@@ -1474,8 +1498,9 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 
     float x = 0.0f;
     float y = 0.0f;
-    GLfloat realWidth = size.x;
-    GLfloat realHeight = size.y;
+    const glm::vec2 copySize = this->m_atlasEffects ? this->getSize () : size;
+    GLfloat realWidth = copySize.x;
+    GLfloat realHeight = copySize.y;
     GLfloat realX = 0.0f;
     GLfloat realY = 0.0f;
 
@@ -1509,9 +1534,9 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
     this->m_sceneCenter = this->m_rotationPivot;
     this->m_modelViewProjectionCopy = this->getImage ().model->passthrough
 	? this->m_modelViewProjectionScreen
-	: glm::ortho<float> (0.0, size.x, 0.0, size.y);
+	: glm::ortho<float> (0.0, copySize.x, 0.0, copySize.y);
     this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
-    this->m_modelMatrix = glm::ortho<float> (0.0, size.x, 0.0, size.y);
+    this->m_modelMatrix = glm::ortho<float> (0.0, copySize.x, 0.0, copySize.y);
 }
 
 CImage::ResolvedTransform CImage::updateGeometryBuffers () {

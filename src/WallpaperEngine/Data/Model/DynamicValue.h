@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace WallpaperEngine::Data::Model {
 class DynamicValue;
@@ -24,6 +25,35 @@ struct ScriptContext {
 	int id;
 	std::string name;
     } object;
+};
+
+/**
+ * A WE timeline animation on a property ("animation": {"c0": [...keys], "c1": ..., "options": {...}}):
+ * one key list per component, frames at options.fps, looped over options.length frames
+ */
+struct TimelineKey {
+    float frame = 0.0f;
+    float value = 0.0f;
+    bool backEnabled = false;
+    bool frontEnabled = false;
+    glm::vec2 back = { -1.0f, 0.0f };
+    glm::vec2 front = { 1.0f, 0.0f };
+};
+
+struct TimelineAnimation {
+    std::vector<std::vector<TimelineKey>> channels; // c0, c1, ... (sorted by frame)
+    float fps = 30.0f;
+    float length = 0.0f; // frames
+    enum Mode { Loop, Mirror, Single } mode = Loop;
+    bool wrapLoop = false;
+    /** "relative": true tracks are offsets from the value the scene set (3233141951's head:
+     * origin keys 0 -> -25, scale keys from 0); the rest are absolute (every alpha seen so far).
+     * base = the value when the animation was attached */
+    bool relative = false;
+    glm::vec4 base = {};
+
+    /** value of channel `c` at `frame` (already folded into [0, length] by the caller) */
+    [[nodiscard]] float sample (size_t c, float frame) const;
 };
 
 /**
@@ -136,6 +166,15 @@ public:
      * Updates the script properties associated with this dynamic value
      */
     void setProperties (std::map<std::string, UserSettingUniquePtr> properties);
+    /**
+     * Drives this value from a timeline animation: tickAnimations() sets it every frame
+     */
+    void setAnimation (const TimelineAnimation& animation);
+    [[nodiscard]] const std::optional<TimelineAnimation>& getAnimation () const;
+    /**
+     * Evaluates every animated value at the given scene time (seconds)
+     */
+    static void tickAnimations (double time);
 
 private:
     /**
@@ -147,6 +186,7 @@ private:
     std::list<std::function<void (const DynamicValue&, UpdateSource)>> m_listeners = {};
     std::vector<std::function<void ()>> m_connections = {};
     std::optional<std::string> m_scriptSource = std::nullopt;
+    std::optional<TimelineAnimation> m_animation = std::nullopt;
 
     glm::vec4 m_vec4 = {};
     glm::vec3 m_vec3 = {};

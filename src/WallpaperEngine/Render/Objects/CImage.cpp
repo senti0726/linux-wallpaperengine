@@ -175,7 +175,10 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 
     // detect texture (if any)
     if (this->m_texture == nullptr) {
-	if (this->m_image.model->solidlayer && size.x == 0.0f && size.y == 0.0f) {
+	if (this->m_image.shapeQuad && size.x == 0.0f && size.y == 0.0f) {
+	    // not the projection: that drew 3366554210's radial shafts ~1.7x too wide (and stretched 3:2)
+	    size = this->getContext ().getApp ().getContext ().settings.render.shapeQuadSize;
+	} else if (this->m_image.model->solidlayer && size.x == 0.0f && size.y == 0.0f) {
 	    size.x = scene_width;
 	    size.y = scene_height;
 	}
@@ -1202,6 +1205,14 @@ void CImage::setup () {
 
 	(*last)->setBlendingMode ((*first)->getBlendingMode ());
 	(*first)->setBlendingMode (BlendingMode_Normal);
+
+	// a shape quad's light adds onto the scene. lightshafts with DIRECTDRAW writes rgb = colour * fx,
+	// a = fx; the solid layer's translucent composite darkened the scene under the rays. Measured on
+	// 3366554210 against WE over a 20 s cycle: WE's additive (src alpha, one) matches the level and
+	// falloff, pure one/one is 2x too bright, premultiplied over darkens
+	if (this->m_image.shapeQuad) {
+	    (*last)->setBlendingMode (BlendingMode_Additive);
+	}
     }
 
     CRenderable::setup ();

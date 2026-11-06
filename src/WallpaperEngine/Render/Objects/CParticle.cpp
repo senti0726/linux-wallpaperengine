@@ -188,6 +188,19 @@ void CParticle::render () {
     // Initialize time on first render to avoid huge dt spike
     if (m_time == 0.0) {
 	m_time = g_Time;
+	// "starttime": WE starts the system already this many seconds old, so slow falling snow
+	// (3366554210, starttime 15) fills the screen from the first frame instead of entering from
+	// one edge. Stepped at 30 Hz like a live run; the time the operators see runs up to now
+	if (m_particle.startTime > 0.0f) {
+	    const int steps = static_cast<int> (std::ceil (std::min (m_particle.startTime, 120.0f) * 30.0f));
+	    const float step = std::min (m_particle.startTime, 120.0f) / static_cast<float> (steps);
+	    m_time = g_Time - step * static_cast<float> (steps);
+	    for (int i = 0; i < steps; i++) {
+		m_time += step;
+		update (step);
+	    }
+	    m_time = g_Time;
+	}
 	// Skip update on first frame to avoid weird initial burst
 	// This ensures all particles start from a clean state
 	if (m_useRopeRenderer) {
@@ -1904,12 +1917,20 @@ void CParticle::updateParticleViewProjection () {
 	float nearz = getScene ().getCamera ().getNearZ ();
 	float farz = getScene ().getCamera ().getFarZ ();
 
+	// the eye sits where the z = 0 plane fills the view exactly as the orthographic layers do, so a
+	// particle at depth 0 lands where a 2D object at the same origin would. At the old fixed 1000 a
+	// 3072-high scene showed only +-466 units: 3103969893's stock snowperspective (WE: a clump of
+	// small flakes mid-frame) drew big flakes over the whole screen, and 3366554210's off-centre
+	// snow was pushed off screen
+	const float distance = (height / 2.0f) / std::tan (fov / 2.0f);
+
 	glm::mat4 perspectiveProj = glm::perspective (fov, aspect, nearz, farz);
-	glm::mat4 perspectiveView
-	    = glm::lookAt (glm::vec3 (0.0f, 0.0f, 1000.0f), glm::vec3 (0.0f, 0.0f, 0.0f), glm::vec3 (0.0f, 1.0f, 0.0f));
+	glm::mat4 perspectiveView = glm::lookAt (
+	    glm::vec3 (0.0f, 0.0f, distance), glm::vec3 (0.0f, 0.0f, 0.0f), glm::vec3 (0.0f, 1.0f, 0.0f)
+	);
 
 	m_viewProjectionMatrix = perspectiveProj * perspectiveView;
-	m_eyePosition = glm::vec3 (0.0f, 0.0f, 1000.0f);
+	m_eyePosition = glm::vec3 (0.0f, 0.0f, distance);
     } else {
 	// Orthographic projection from scene camera
 	m_viewProjectionMatrix = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();

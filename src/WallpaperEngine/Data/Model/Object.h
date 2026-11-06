@@ -127,6 +127,8 @@ struct ImageData {
     std::vector<ImageEffectUniquePtr> effects;
     /** The animation layers used in the puppet warp */
     std::vector<ImageAnimationLayerUniquePtr> animationLayers;
+    /** a "shape": "quad" object (no image), drawn as a solid layer running its effects */
+    bool shapeQuad = false;
 };
 
 class Image : public Object, public ImageData {
@@ -563,7 +565,8 @@ struct ParticleData {
     std::string animationMode;
     float sequenceMultiplier;
     uint32_t maxCount;
-    uint32_t startTime;
+    /** seconds the system is simulated before its first frame (WE "starttime": pre-warm) */
+    float startTime;
     uint32_t flags;
 
     /** Material for rendering */

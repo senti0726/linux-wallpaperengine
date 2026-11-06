@@ -149,6 +149,9 @@ public:
 	    bool controlStdin;
 	    /** Web wallpapers: a JSON file handed to wallpaperPropertyListener.applyUserProperties on load */
 	    std::string webProperties;
+	    /** Size of a "shape": "quad" object that has no "size" (before its scale). WE's default is unknown;
+	     * 3072x3072 is fitted on 3366554210's radial light shafts against an OBS recording of WE */
+	    glm::vec2 shapeQuadSize;
 
 	    struct {
 		/** The window size used in explicit window */
@@ -247,6 +250,7 @@ public:
             .backdropLuma = 0.15f,
             .controlStdin = false,
             .webProperties = "",
+            .shapeQuadSize = {3072.0f, 3072.0f},
             .window = {
                 .geometry = {},
                 .clamp = TextureFlags_ClampUVs,

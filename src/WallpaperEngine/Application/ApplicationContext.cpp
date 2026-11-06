@@ -601,6 +601,17 @@ void ApplicationContext::loadSettingsFromArgv () {
 	.flag ()
 	.action ([this] (const std::string& value) -> void { this->settings.mouse.parallaxRest = true; });
 
+    configurationGroup.add_argument ("--shape-quad-size")
+	.help ("WxH of \"shape\": \"quad\" objects (light shafts) that carry no size; default 3072x3072, fitted "
+	       "against WE on 3366554210")
+	.action ([this] (const std::string& value) -> void {
+	    float w = 0.0f, h = 0.0f;
+	    if (sscanf (value.c_str (), "%fx%f", &w, &h) != 2 || w <= 0.0f || h <= 0.0f) {
+		sLog.exception ("--shape-quad-size expects WxH, got ", value);
+	    }
+	    this->settings.render.shapeQuadSize = { w, h };
+	});
+
     configurationGroup.add_argument ("-l", "--list-properties")
 	.help ("List all the available properties and their configuration")
 	.flag ()

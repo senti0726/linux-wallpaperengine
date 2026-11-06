@@ -595,6 +595,12 @@ void ApplicationContext::loadSettingsFromArgv () {
 	.flag ()
 	.action ([this] (const std::string& value) -> void { this->settings.mouse.disableparallax = true; });
 
+    configurationGroup.add_argument ("--parallax-rest")
+	.help ("Lay the scene out as WE does with camera parallax on: each root object's origin is pushed out "
+	       "from the scene centre by parallaxDepth x cameraparallaxamount (mouse-independent)")
+	.flag ()
+	.action ([this] (const std::string& value) -> void { this->settings.mouse.parallaxRest = true; });
+
     configurationGroup.add_argument ("-l", "--list-properties")
 	.help ("List all the available properties and their configuration")
 	.flag ()

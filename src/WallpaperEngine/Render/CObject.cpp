@@ -3,6 +3,10 @@
 #include <utility>
 
 #include "WallpaperEngine/Data/Model/Object.h"
+#include "WallpaperEngine/Application/ApplicationContext.h"
+#include "WallpaperEngine/Application/WallpaperApplication.h"
+#include "WallpaperEngine/Data/Model/UserSetting.h"
+#include "WallpaperEngine/Data/Model/Wallpaper.h"
 #include "WallpaperEngine/Logging/Log.h"
 
 using namespace WallpaperEngine;
@@ -69,6 +73,19 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
     // Accumulate top-down: the root's local transform is already its resolved
     // transform, then fold each child onto its already-resolved parent.
     ResolvedTransform resolved = localTransform (*chain[count - 1]);
+
+    // WE with camera parallax on places every layer at centre + (origin - centre) * (1 + depth * amount),
+    // independent of the mouse. Measured on 3233141951 against an OBS recording of WE (parallax on):
+    // bow (depth 1.4), mask group (1.4), body (1.6), hair/head (1.3) and the sword (2.8, 3.2) all land
+    // within a few px of it, at unchanged size. Children inherit it through their root.
+    if (this->getContext ().getApp ().getContext ().settings.mouse.parallaxRest
+	&& chain[count - 1]->baseParallaxDepth != nullptr) {
+	const float amount = this->getScene ().getScene ().camera.parallax.amount->value->getFloat ();
+	const glm::vec2 depth = chain[count - 1]->baseParallaxDepth->value->getVec2 ();
+	const glm::vec2 centre { this->getScene ().getWidth () / 2.0f, this->getScene ().getHeight () / 2.0f };
+	resolved.origin.x = centre.x + (resolved.origin.x - centre.x) * (1.0f + depth.x * amount);
+	resolved.origin.y = centre.y + (resolved.origin.y - centre.y) * (1.0f + depth.y * amount);
+    }
     for (int i = count - 2; i >= 0; --i) {
 	ResolvedTransform local = localTransform (*chain[i]);
 	const glm::vec2 offset

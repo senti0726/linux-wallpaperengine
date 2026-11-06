@@ -185,6 +185,8 @@ public:
 	    bool enabled;
 	    /** If the mouse parallax should be disabled */
 	    bool disableparallax;
+	    /** WE's resting parallax layout: root origins pushed out from the centre by depth x amount */
+	    bool parallaxRest;
 	} mouse;
 
 	/**
@@ -263,6 +265,7 @@ public:
         .mouse = {
             .enabled = true,
             .disableparallax = false,
+            .parallaxRest = false,
         },
         .screenshot = {
             .take = false,

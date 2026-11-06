@@ -31,6 +31,8 @@ struct ObjectData {
     UserSettingUniquePtr groupScale;
     UserSettingUniquePtr groupAngles;
     UserSettingUniquePtr groupVisible;
+    /** parallaxDepth as written on any object (groups too): --parallax-rest spreads root origins by it */
+    UserSettingUniquePtr baseParallaxDepth;
 };
 
 /**

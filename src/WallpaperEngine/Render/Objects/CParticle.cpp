@@ -120,7 +120,8 @@ void CParticle::setup () {
     m_lastScreenWidth = getScene ().getCamera ().getWidth ();
     m_lastScreenHeight = getScene ().getCamera ().getHeight ();
 
-    glm::vec3 origin = m_particle.origin->value->getVec3 ();
+    // through the parent chain: 3233141951's eye flames (593, 363) sit at -141,-72 under group 596
+    glm::vec3 origin = this->resolveTransform (m_particle).origin;
     origin.x -= m_lastScreenWidth / 2.0f;
     origin.y = m_lastScreenHeight / 2.0f - origin.y;
     m_transformedOrigin = origin;
@@ -225,7 +226,7 @@ void CParticle::update (float dt) {
 
     if (screenWidth != m_lastScreenWidth || screenHeight != m_lastScreenHeight) {
 	// Resolution changed - recalculate transformed origin
-	glm::vec3 origin = m_particle.origin->value->getVec3 ();
+	glm::vec3 origin = this->resolveTransform (m_particle).origin;
 	origin.x -= screenWidth / 2.0f;
 	origin.y = screenHeight / 2.0f - origin.y;
 	m_transformedOrigin = origin;

@@ -546,7 +546,11 @@ struct ParticleInstanceOverride {
     UserSettingUniquePtr speed;
     UserSettingUniquePtr count;
     UserSettingUniquePtr color; // Replaces particle color
-    UserSettingUniquePtr colorn; // Multiplies particle color
+    /** WE's override colour. With a colour initializer in the preset it hue/saturation/value-shifts that
+     * initializer (see CParticle::createColorRandomInitializer); without one it tints the particles */
+    UserSettingUniquePtr colorn;
+    /** "colorn" is present in the scene's instanceoverride (WE's "override colour" flag) */
+    bool colornSet = false;
 };
 
 struct ParticleData {

@@ -737,14 +737,63 @@ void CParticle::setupInitializers () {
     }
 }
 
+namespace {
+// WE's HSV: h in [0,1), s = (max-min)/max, v = max
+glm::vec3 rgbToHsv (const glm::vec3& c) {
+    const float mx = std::max ({ c.r, c.g, c.b }), mn = std::min ({ c.r, c.g, c.b }), d = mx - mn;
+    if (d < 1e-5f || mx <= 0.0f) {
+	return { 0.0f, 0.0f, mx };
+    }
+    float h;
+    if (c.r >= mx) {
+	h = (c.g - c.b) / d;
+    } else if (c.g >= mx) {
+	h = (c.b - c.r) / d + 2.0f;
+    } else {
+	h = (c.r - c.g) / d + 4.0f;
+    }
+    h /= 6.0f;
+    if (h < 0.0f) {
+	h += 1.0f;
+    }
+    return { h, d / mx, mx };
+}
+
+glm::vec3 hsvToRgb (const glm::vec3& hsv) {
+    const glm::vec3 k = glm::abs (glm::fract (glm::vec3 (hsv.x) + glm::vec3 (1.0f, 2.0f / 3.0f, 1.0f / 3.0f)) * 6.0f
+				  - glm::vec3 (3.0f));
+    return hsv.z * glm::mix (glm::vec3 (1.0f), glm::clamp (k - glm::vec3 (1.0f), 0.0f, 1.0f), hsv.y);
+}
+
+// WE's override colour on a colour initializer: shift the colour by (override - reference) in HSV,
+// hue wrapping, saturation and value clamped
+glm::vec3 shiftColour (const glm::vec3& colour, const glm::vec3& from, const glm::vec3& to) {
+    glm::vec3 hsv = rgbToHsv (colour);
+    hsv.x = glm::fract (hsv.x + (to.x - from.x));
+    hsv.y = glm::clamp (hsv.y + (to.y - from.y), 0.0f, 1.0f);
+    hsv.z = glm::clamp (hsv.z + (to.z - from.z), 0.0f, 1.0f);
+    return hsvToRgb (hsv);
+}
+} // namespace
+
 InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitializer& init) {
     DynamicValue* minValue = init.min->value.get ();
     DynamicValue* maxValue = init.max->value.get ();
     DynamicValue* colorOverride = m_particle.instanceOverride.colorn->value.get ();
+    const bool overridden = m_particle.instanceOverride.colornSet;
 
-    return [this, minValue, maxValue, colorOverride] (ParticleInstance& p) {
-	p.color = WallpaperEngine::Maths::randomVec3 (m_rng, minValue->getVec3 (), maxValue->getVec3 ())
-	    * colorOverride->getVec3 ();
+    // WE does not multiply by "colorn". At load it takes the preset's own colour, the middle of colorrandom's
+    // min..max, as the reference; with an override colour set it shifts min and max by (override - reference)
+    // in HSV, then picks between them. 3233141951's light_shafts_1 (orange 110..170,92..110,20..40, override
+    // 0.58 0.62 0.78) is blue in WE; multiplied it was a dim orange streak
+    return [this, minValue, maxValue, colorOverride, overridden] (ParticleInstance& p) {
+	glm::vec3 lo = minValue->getVec3 (), hi = maxValue->getVec3 ();
+	if (overridden) {
+	    const glm::vec3 from = rgbToHsv ((lo + hi) * 0.5f), to = rgbToHsv (colorOverride->getVec3 ());
+	    lo = shiftColour (lo, from, to);
+	    hi = shiftColour (hi, from, to);
+	}
+	p.color = WallpaperEngine::Maths::randomVec3 (m_rng, lo, hi);
 	p.initial.color = p.color;
     };
 }

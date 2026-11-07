@@ -602,8 +602,8 @@ void ApplicationContext::loadSettingsFromArgv () {
 	.action ([this] (const std::string& value) -> void { this->settings.mouse.parallaxRest = true; });
 
     configurationGroup.add_argument ("--shape-quad-size")
-	.help ("WxH of \"shape\": \"quad\" objects (light shafts) that carry no size; default 3072x3072, fitted "
-	       "against WE on 3366554210")
+	.help ("override WxH of \"shape\": \"quad\" objects (light shafts); default is WE's rule, projection "
+	       "height x projection height")
 	.action ([this] (const std::string& value) -> void {
 	    float w = 0.0f, h = 0.0f;
 	    if (sscanf (value.c_str (), "%fx%f", &w, &h) != 2 || w <= 0.0f || h <= 0.0f) {

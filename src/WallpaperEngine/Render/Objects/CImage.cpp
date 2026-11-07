@@ -175,9 +175,12 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 
     // detect texture (if any)
     if (this->m_texture == nullptr) {
-	if (this->m_image.shapeQuad && size.x == 0.0f && size.y == 0.0f) {
-	    // not the projection: that drew 3366554210's radial shafts ~1.7x too wide (and stretched 3:2)
-	    size = this->getContext ().getApp ().getContext ().settings.render.shapeQuadSize;
+	if (this->m_image.shapeQuad) {
+	    // WE sizes every "shape": "quad" H x H, H = the orthographic projection height (the object's own
+	    // JSON is read only for its effects). Checked on 3366554210 against WE with the clocks aligned:
+	    // same ray angles and falloff. --shape-quad-size overrides it
+	    const auto& override = this->getContext ().getApp ().getContext ().settings.render.shapeQuadSize;
+	    size = override.x > 0.0f ? override : glm::vec2 (scene_height, scene_height);
 	} else if (this->m_image.model->solidlayer && size.x == 0.0f && size.y == 0.0f) {
 	    size.x = scene_width;
 	    size.y = scene_height;

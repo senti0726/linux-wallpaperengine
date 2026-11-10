@@ -322,6 +322,7 @@ ScriptEngine::~ScriptEngine () {
 
     for (const auto& module : this->m_scriptModules | std::views::values) {
 	JS_FreeValue (this->m_context, module.module);
+	JS_FreeValue (this->m_context, module.layer);
     }
 
     JS_FreeValue (this->m_context, this->m_globalThis);
@@ -670,7 +671,12 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	return;
     }
 
-    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", this->m_adapters.object->instantiate (object));
+    // one global `thisLayer`, set per script: set once at load, every script's update () saw the layer
+    // loaded last (3363252053's fireworks called getTextureAnimation on a layer without one)
+    inserted.first->second.layer = this->m_adapters.object->instantiate (object);
+    JS_SetPropertyStr (
+	this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, inserted.first->second.layer)
+    );
 
     // script properties do not need update as they're connected directly to the source data
     this->m_runningModule = &inserted.first->second;
@@ -751,6 +757,7 @@ void ScriptEngine::tick () {
     // run all update methods
     for (auto& module : this->m_scriptModules | std::views::values) {
 	this->m_runningModule = &module;
+	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, module.layer));
 
 	JSValue args[] = { this->dynamicToJs (module.value) };
 	JSValue result = this->call (module.module, 1, args, "update");

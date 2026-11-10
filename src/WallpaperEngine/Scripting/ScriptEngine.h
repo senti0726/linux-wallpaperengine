@@ -47,6 +47,8 @@ public:
     struct LoadedModule {
 	DynamicValue& value;
 	JSValue module;
+	/** this script's `thisLayer`: the global is set to it before each update () */
+	JSValue layer = JS_UNDEFINED;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;

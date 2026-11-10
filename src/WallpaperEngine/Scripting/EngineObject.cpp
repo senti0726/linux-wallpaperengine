@@ -298,6 +298,9 @@ EngineObject::~EngineObject () {
 
 uint32_t EngineObject::reserveNextTimeoutId (JSValue function, uint64_t duration) {
     const auto id = ++this->m_nextTimeoutId;
+    // the callback is borrowed from the caller's arguments: keep a reference, or a callback made inline
+    // (`engine.setTimeout(() => …)`, 3363252053's fireworks) is freed before it fires. tick/clear free it
+    function = JS_DupValue (this->m_engine.getContext (), function);
 
     this->m_timeouts[id] = Timeout { .callback = function,
 				     .duration = duration / 1000.0,
@@ -308,6 +311,7 @@ uint32_t EngineObject::reserveNextTimeoutId (JSValue function, uint64_t duration
 
 uint32_t EngineObject::reserveNextIntervalId (JSValue function, uint64_t duration) {
     const auto id = ++this->m_nextIntervalId;
+    function = JS_DupValue (this->m_engine.getContext (), function);
 
     this->m_intervals[id]
 	= Timeout { .callback = function,

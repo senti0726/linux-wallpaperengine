@@ -268,7 +268,7 @@ CPass::resolveTextureAnimationState (const std::shared_ptr<const TextureProvider
 
     // scene time, not the driver's wall clock: while recording the scene clock advances one frame per
     // recorded frame, and a wall-clock sprite would play at whatever speed the renderer happens to manage
-    double currentRenderTime = fmod (static_cast<double> (g_Time), this->m_renderable.getAnimationTime ());
+    double currentRenderTime = fmod (this->m_renderable.getTextureAnimationClock (), this->m_renderable.getAnimationTime ());
 
     for (const auto& frameCur : texture->getFrames ()) {
 	currentRenderTime -= frameCur->frametime;

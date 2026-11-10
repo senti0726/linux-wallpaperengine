@@ -181,6 +181,7 @@ static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source)
     }
 }
 
+static void logJSValue (JSContext* ctx, const char* context, JSValueConst exc);
 static void logJSException (JSContext* ctx, const char* context);
 
 ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& mediaSource) :
@@ -349,14 +350,23 @@ ScriptEngine::~ScriptEngine () {
 }
 
 /// Helper to check for and log JS exceptions
+static void logJSValue (JSContext* ctx, const char* context, JSValueConst exc) {
+    const char* str = JS_ToCString (ctx, exc);
+    if (str) {
+	// the stack names the line that threw; "not a function" alone doesn't say which call is missing
+	JSValue stack = JS_IsObject (exc) ? JS_GetPropertyStr (ctx, exc, "stack") : JS_UNDEFINED;
+	const char* where = JS_IsString (stack) ? JS_ToCString (ctx, stack) : nullptr;
+	sLog.error ("ScriptEngine [", context, "]: ", str, where ? "\n" : "", where ? where : "");
+	JS_FreeCString (ctx, where);
+	JS_FreeValue (ctx, stack);
+	JS_FreeCString (ctx, str);
+    }
+}
+
 static void logJSException (JSContext* ctx, const char* context) {
     JSValue exc = JS_GetException (ctx);
     if (!JS_IsNull (exc) && !JS_IsUndefined (exc)) {
-	const char* str = JS_ToCString (ctx, exc);
-	if (str) {
-	    sLog.error ("ScriptEngine [", context, "]: ", str);
-	    JS_FreeCString (ctx, str);
-	}
+	logJSValue (ctx, context, exc);
     }
     JS_FreeValue (ctx, exc);
 }
@@ -650,6 +660,11 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	return;
     }
 
+    if (this->m_deferLoads) {
+	this->m_pendingScripts.push_back ({ key, &currentValue, &object });
+	return;
+    }
+
     auto it = this->m_scriptModules.find (key);
 
     if (it != this->m_scriptModules.end ()) {
@@ -701,9 +716,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	} else if (JS_PromiseState (this->m_context, evaluated) == JS_PROMISE_REJECTED) {
 	    // a throw at the module's top level rejects the promise instead of raising
 	    JSValue reason = JS_PromiseResult (this->m_context, evaluated);
-	    const char* text = JS_ToCString (this->m_context, reason);
-	    sLog.error ("ScriptEngine [", key, "]: ", text ? text : "(module failed to load)");
-	    JS_FreeCString (this->m_context, text);
+	    logJSValue (this->m_context, key.c_str (), reason);
 	    JS_FreeValue (this->m_context, reason);
 	} else {
 	    module = JS_GetModuleNamespace (this->m_context, definition);
@@ -746,6 +759,19 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     jsToDynamicValue (this->m_context, result, currentValue);
 }
 
+void ScriptEngine::jsToDynamic (JSValue value, DynamicValue& target) const {
+    jsToDynamicValue (this->m_context, value, target);
+}
+
+void ScriptEngine::loadPendingScripts () {
+    this->m_deferLoads = false;
+    auto pending = std::move (this->m_pendingScripts);
+    this->m_pendingScripts.clear ();
+    for (const auto& script : pending) {
+	this->queueScript (script.key, *script.value, *script.object);
+    }
+}
+
 void ScriptEngine::tick () {
     // run intervals
     this->m_engineObject->tick ();
@@ -755,7 +781,7 @@ void ScriptEngine::tick () {
     this->feedAudio ();
 
     // run all update methods
-    for (auto& module : this->m_scriptModules | std::views::values) {
+    for (auto& [key, module] : this->m_scriptModules) {
 	this->m_runningModule = &module;
 	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, module.layer));
 
@@ -766,7 +792,18 @@ void ScriptEngine::tick () {
 	    JS_FreeValue (this->m_context, args[0]);
 	});
 
-	if (JS_IsException (result) || JS_IsUndefined (result)) {
+	if (JS_IsException (result)) {
+	    // update () throws were dropped without clearing the exception, so no render log showed them
+	    // (3363252053's whale controller failed every frame unseen). Log the first one per script
+	    if (!module.updateFailed) {
+		module.updateFailed = true;
+		logJSException (this->m_context, (key + ".update").c_str ());
+	    } else {
+		JS_FreeValue (this->m_context, JS_GetException (this->m_context));
+	    }
+	    continue;
+	}
+	if (JS_IsUndefined (result)) {
 	    continue;
 	}
 

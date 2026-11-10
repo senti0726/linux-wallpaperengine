@@ -49,6 +49,8 @@ public:
 	JSValue module;
 	/** this script's `thisLayer`: the global is set to it before each update () */
 	JSValue layer = JS_UNDEFINED;
+	/** update () threw once already: later throws stay quiet (one log line per script, not per frame) */
+	bool updateFailed = false;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
@@ -67,6 +69,8 @@ public:
     JSValue getGlobalThis () const { return m_globalThis; }
     LoadedModule* getRunningModule () const { return m_runningModule; }
     JSValue dynamicToJs (DynamicValue& value) const;
+    /** writes a script value into a property (a layer property assignment) */
+    void jsToDynamic (JSValue value, DynamicValue& target) const;
 
     /**
      * Evaluate a WallpaperEngine script's update() function.
@@ -76,6 +80,12 @@ public:
      * @return The modified value from update(), or a copy of currentValue on error
      */
     void queueScript (const std::string& key, DynamicValue& currentValue, ScriptableObject& object);
+    /**
+     * Runs the scripts queued while the scene was being built. Until this is called, queueScript only
+     * records them: a script's first update () looked up layers that weren't constructed yet
+     * (3448877775's cursor follower ran before `cursor` existed) and failed for good.
+     */
+    void loadPendingScripts ();
 
     /**
      * Runs a frame tick in the javascript engine. Dispatches any pending events,
@@ -141,6 +151,14 @@ public:
     const std::map<std::string, std::unique_ptr<Modules::ScriptModule>>& getModules () const { return m_modules; }
 
 private:
+    struct PendingScript {
+	std::string key;
+	DynamicValue* value;
+	ScriptableObject* object;
+    };
+    bool m_deferLoads = true;
+    std::vector<PendingScript> m_pendingScripts;
+
     JSValue call (JSValue module, int argc, JSValueConst argv[], const char* name);
 
     void installBuiltins ();

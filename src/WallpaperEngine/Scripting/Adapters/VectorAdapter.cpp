@@ -1,3 +1,4 @@
+#include <sstream>
 #include "VectorAdapter.h"
 
 #include "../ScriptEngine.h"
@@ -19,7 +20,7 @@ static constexpr int InvalidVectorInstanceId = 0;
 #define VEC_MAGIC_CHECK_EXCEPTION(container, components)                                                               \
     do {                                                                                                               \
 	if (!container || container->magic != (int)(VEC_OPAQUE_MAGIC + components)) {                                  \
-	    return JS_EXCEPTION;                                                                                       \
+	    return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);                                                                                       \
 	}                                                                                                              \
     } while (0)
 #define VEC_MAGIC_CHECK_ERROR(container, components)                                                                   \
@@ -166,7 +167,7 @@ JSValue vector_property_get (JSContext* ctx, JSValueConst obj_val, JSAtom atom, 
     const char* name = JS_AtomToCString (ctx, atom);
 
     if (name == nullptr) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     ScopeGuard guard ([=] { JS_FreeCString (ctx, name); });
@@ -190,7 +191,7 @@ JSValue vector_property_get (JSContext* ctx, JSValueConst obj_val, JSAtom atom, 
 	}
     }
 
-    return JS_EXCEPTION;
+    return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
 }
 
 template JSValue vector_property_get<2> (JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst receiver);
@@ -370,14 +371,10 @@ template JSValue vector_length<4> (JSContext* ctx, JSValueConst this_val, int ar
 
 template <int components>
 JSValue vector_constructor (JSContext* ctx, JSValueConst new_target, int argc, JSValueConst* argv, int magic) {
-    if (argc == 0) {
-	return JS_EXCEPTION;
-    }
-
     auto it = vectorAdapterInstances<components>.find (magic);
 
     if (it == vectorAdapterInstances<components>.end ()) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     JSValue result = it->second.instantiate ();
@@ -386,7 +383,51 @@ JSValue vector_constructor (JSContext* ctx, JSValueConst new_target, int argc, J
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
-    container->value.update (vector_get<components> (ctx, argv[0]), DynamicValue::UpdateSource::Initialization);
+    // WE's forms: Vec3 (), Vec3 (n), Vec3 (x, y[, z]), Vec3 (otherVector), Vec3 ("x y z"). Missing parts are 0.
+    // vector_get only knew the single-argument forms and threw C++ exceptions otherwise
+    float parts[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    auto number = [ctx] (JSValueConst v, float& out) {
+	double d = 0.0;
+	if (JS_IsNumber (v) && JS_ToFloat64 (ctx, &d, v) == 0) {
+	    out = static_cast<float> (d);
+	}
+    };
+
+    if (argc == 1 && JS_IsNumber (argv[0])) {
+	float n = 0.0f;
+	number (argv[0], n);
+	for (auto& part : parts) {
+	    part = n;
+	}
+    } else if (argc == 1 && JS_IsString (argv[0])) {
+	const char* text = JS_ToCString (ctx, argv[0]);
+	if (text) {
+	    std::istringstream in (text);
+	    for (int i = 0; i < components && in >> parts[i]; i++) { }
+	    JS_FreeCString (ctx, text);
+	}
+    } else if (argc == 1 && JS_IsObject (argv[0])) {
+	static const char* names[] = { "x", "y", "z", "w" };
+	for (int i = 0; i < components; i++) {
+	    JSValue v = JS_GetPropertyStr (ctx, argv[0], names[i]);
+	    number (v, parts[i]);
+	    JS_FreeValue (ctx, v);
+	}
+    } else {
+	for (int i = 0; i < components && i < argc; i++) {
+	    number (argv[i], parts[i]);
+	}
+    }
+
+    if constexpr (components == 2) {
+	container->value.update (glm::vec2 (parts[0], parts[1]), DynamicValue::UpdateSource::Initialization);
+    } else if constexpr (components == 3) {
+	container->value.update (glm::vec3 (parts[0], parts[1], parts[2]), DynamicValue::UpdateSource::Initialization);
+    } else {
+	container->value.update (
+	    glm::vec4 (parts[0], parts[1], parts[2], parts[3]), DynamicValue::UpdateSource::Initialization
+	);
+    }
 
     return result;
 }
@@ -404,7 +445,13 @@ template <int components> void vector_finalizer (JSRuntime* rt, JSValueConst val
     }
 
     // free container and the associated DynamicValue if temporal
-    if (container->id != InvalidVectorInstanceId) {
+    // vectors a script keeps (module variables, `new Vec3` globals) are finalized at JS_FreeContext,
+    // after ~ScriptEngine has destroyed the adapters: only free through an adapter that still exists
+    bool adapterAlive = false;
+    for (auto& [id, adapter] : vectorAdapterInstances<components>) {
+	adapterAlive |= &adapter == &container->adapter;
+    }
+    if (container->id != InvalidVectorInstanceId && adapterAlive) {
 	container->adapter.free (container->id);
     }
 
@@ -601,11 +648,11 @@ template JSValue vector_cross<3> (JSContext* ctx, JSValueConst this_val, int arg
 
 template <int components> JSValue vector_mix (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     if (argc != 2) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     if (!JS_IsNumber (argv[1])) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     double amount = 0.0f;
@@ -924,7 +971,11 @@ VectorAdapter<components>::VectorAdapter (ScriptEngine& engine) :
     );
 
     JS_SetClassProto (this->m_engine.getContext (), this->m_classId, m_prototype);
-    JS_FreeValue (this->m_engine.getContext (), ctor);
+    // `new Vec3 (...)` is a global in WE; the constructor was built and freed, so 29 workshop scenes
+    // stopped at "Vec3 is not defined"
+    JSValue global = JS_GetGlobalObject (this->m_engine.getContext ());
+    JS_SetPropertyStr (this->m_engine.getContext (), global, this->m_name.c_str (), ctor);
+    JS_FreeValue (this->m_engine.getContext (), global);
 }
 
 template <int components> VectorAdapter<components>::~VectorAdapter () {

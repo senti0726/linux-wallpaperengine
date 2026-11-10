@@ -135,7 +135,7 @@ JSValue get_cameraparallaxmouseinfluence (JSContext* ctx, JSValueConst this_val,
 
 JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     if (argc != 1) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     auto* container = get_opaque (this_val);
@@ -182,12 +182,21 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
 
 	    return container->getEngine ().getAdapters ().object->instantiate (*object->as<ScriptableObject> ());
 	}
+	// layers that aren't drawn (sound layers: 3804906814's BGM switch) are only in the id map
+	for (auto& [id, object] : container->getScene ().getObjects ()) {
+	    if (object->getObject ().name == result && object->is<ScriptableObject> ()) {
+		return container->getEngine ().getAdapters ().object->instantiate (
+		    const_cast<ScriptableObject&> (*object->as<ScriptableObject> ())
+		);
+	    }
+	}
     }
 
-    return JS_EXCEPTION;
+    // WE returns null for a name it doesn't know; throwing stopped the whole script
+    return JS_NULL;
 }
 
-JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_EXCEPTION; }
+JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__); }
 
 SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scene) :
     m_scene (scene), m_engine (engine), m_classId (0) {

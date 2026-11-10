@@ -58,12 +58,23 @@ ConsoleObject::ConsoleObject (ScriptEngine& engine, Render::Wallpapers::CScene& 
     JS_SetOpaque (this->m_instance, this);
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "log",
-	JS_NewCFunction (this->m_engine.getContext (), console_log, "log", 1), JS_PROP_ENUMERABLE
+	JS_NewCFunction (this->m_engine.getContext (), console_log, "log", 1),
+	// writable: scripts silence logging with `console.log = () => {}` (3363252053)
+	JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "error",
-	JS_NewCFunction (this->m_engine.getContext (), console_error, "error", 1), JS_PROP_ENUMERABLE
+	JS_NewCFunction (this->m_engine.getContext (), console_error, "error", 1),
+	// writable: scripts silence logging with `console.log = () => {}` (3363252053)
+	JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE
     );
+    for (const char* name : { "warn", "info", "debug", "trace" }) {
+	JS_DefinePropertyValueStr (
+	    this->m_engine.getContext (), this->m_instance, name,
+	    JS_NewCFunction (this->m_engine.getContext (), console_log, name, 1),
+	    JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE
+	);
+    }
 }
 
 ConsoleObject::~ConsoleObject () { JS_FreeValue (this->m_engine.getContext (), this->m_instance); }

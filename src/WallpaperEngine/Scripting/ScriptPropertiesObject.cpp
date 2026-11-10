@@ -29,7 +29,7 @@ JSValue scriptproperties_property_get (JSContext* ctx, JSValueConst obj_val, JSA
     const char* name = JS_AtomToCString (ctx, atom);
 
     if (name == nullptr) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     ScopeGuard guard ([=] { JS_FreeCString (ctx, name); });
@@ -44,7 +44,7 @@ JSValue scriptproperties_property_get (JSContext* ctx, JSValueConst obj_val, JSA
 
 	return container->object.getEngine ().dynamicToJs (*it->second->value);
     } catch (const std::exception& e) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 }
 

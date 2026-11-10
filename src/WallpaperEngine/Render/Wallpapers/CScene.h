@@ -50,6 +50,8 @@ public:
     const glm::vec2* getParallaxDisplacement () const;
 
     [[nodiscard]] const std::vector<CObject*>& getObjectsByRenderOrder () const;
+    /** every object by id, drawn or not (sound layers, groups) */
+    [[nodiscard]] const std::map<int, CObject*>& getObjects () const { return this->m_objects; }
     [[nodiscard]] const CObject* getObject (int id) const;
     /**
      * Overlay mode (--only-object): true when neither the object nor any of its ancestors is in the list, so

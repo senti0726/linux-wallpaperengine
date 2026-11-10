@@ -128,6 +128,9 @@ CScene::CScene (
 	this->addObjectToRenderOrder (*object);
     }
 
+    // scripts start once every layer exists, so thisScene.getLayer () finds layers later in the file
+    this->getScriptEngine ().loadPendingScripts ();
+
     // create extra framebuffers for the bloom effect
     this->_rt_4FrameBuffer = this->create (
 	"_rt_4FrameBuffer", TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0, { pixelWidth / 4, pixelHeight / 4 },

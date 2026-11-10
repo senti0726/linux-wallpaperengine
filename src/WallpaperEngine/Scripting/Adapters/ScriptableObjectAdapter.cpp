@@ -91,13 +91,13 @@ JSValue scriptableobject_property_get (JSContext* ctx, JSValueConst obj_val, JSA
     auto* container = static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (obj_val, &classId));
 
     if (!container || container->magic != SCRIPTABLE_OPAQUE_MAGIC) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     const char* name = JS_AtomToCString (ctx, atom);
 
     if (name == nullptr) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
     ScopeGuard guard ([=] { JS_FreeCString (ctx, name); });
@@ -142,6 +142,29 @@ ScriptableObjectAdapter::ScriptableObjectAdapter (ScriptEngine& engine, std::str
     );
 }
 
+// layer property accessors: data[0] = the DynamicValue, data[1] = the adapter. Live, so
+// `layer.origin.x = 5` and `layer.visible = false` reach the layer
+static JSValue layerproperty_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValueConst* data) {
+    int64_t value = 0, adapter = 0;
+    JS_ToInt64 (ctx, &value, data [0]);
+    JS_ToInt64 (ctx, &adapter, data [1]);
+    return reinterpret_cast<ScriptableObjectAdapter*> (adapter)->getEngine ().dynamicToJs (
+	*reinterpret_cast<DynamicValue*> (value)
+    );
+}
+
+static JSValue layerproperty_set (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+    int64_t value = 0, adapter = 0;
+    JS_ToInt64 (ctx, &value, data [0]);
+    JS_ToInt64 (ctx, &adapter, data [1]);
+    if (argc > 0) {
+	reinterpret_cast<ScriptableObjectAdapter*> (adapter)->getEngine ().jsToDynamic (
+	    argv [0], *reinterpret_cast<DynamicValue*> (value)
+	);
+    }
+    return JS_UNDEFINED;
+}
+
 JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
     JSValue result = this->ObjectAdapter::instantiate (object);
     JS_SetOpaque (
@@ -155,6 +178,27 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	JSContext* ctx = this->getEngine ().getContext ();
 	JSValue data[] = { JS_NewInt64 (ctx, reinterpret_cast<int64_t> (&object)) };
 	JS_SetPropertyStr (ctx, result, "getTextureAnimation", JS_NewCFunctionData (ctx, textureanimation_get, 0, 0, 1, data));
+    }
+
+    // the layer's own properties (origin, scale, angles, visible, alpha, color...) as accessors: without them
+    // every `thisLayer.origin` / `thisScene.getLayer (n).scale` read undefined (sweep 2026-11-10: dozens of
+    // scripts). name and id are plain values
+    {
+	JSContext* ctx = this->getEngine ().getContext ();
+	for (const auto& [name, entry] : object.getProperties ()) {
+	    JSValue data[] = {
+		JS_NewInt64 (ctx, reinterpret_cast<int64_t> (&entry.value)),
+		JS_NewInt64 (ctx, reinterpret_cast<int64_t> (this)),
+	    };
+	    JSAtom atom = JS_NewAtom (ctx, name.c_str ());
+	    JS_DefinePropertyGetSet (
+		ctx, result, atom, JS_NewCFunctionData (ctx, layerproperty_get, 0, 0, 2, data),
+		JS_NewCFunctionData (ctx, layerproperty_set, 1, 0, 2, data), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE
+	    );
+	    JS_FreeAtom (ctx, atom);
+	}
+	JS_SetPropertyStr (ctx, result, "name", JS_NewString (ctx, object.getObject ().name.c_str ()));
+	JS_SetPropertyStr (ctx, result, "id", JS_NewInt32 (ctx, object.getObject ().id));
     }
 
     return result;

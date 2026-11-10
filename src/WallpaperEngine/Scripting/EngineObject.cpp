@@ -15,7 +15,7 @@ extern float g_Daytime;
 static uint32_t EngineInstanceId = 0;
 std::map<uint32_t, EngineObject&> engineInstances;
 
-JSValue engine_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_EXCEPTION; }
+JSValue engine_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_ThrowTypeError (ctx, "%s: bad call #1 (fork)", __func__); }
 
 JSValue engine_open_user_shortcut (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     return JS_UNDEFINED;
@@ -99,13 +99,13 @@ JSValue engine_stop_interval (
     JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic, JSValueConst* func_data
 ) {
     if (argc != 1) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #2 (fork)", __func__);
     }
 
     const auto it = engineInstances.find (magic);
 
     if (it == engineInstances.end ()) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #3 (fork)", __func__);
     }
 
     int id = 0;
@@ -121,13 +121,13 @@ JSValue engine_stop_timeout (
     JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic, JSValueConst* func_data
 ) {
     if (argc != 1) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #4 (fork)", __func__);
     }
 
     const auto it = engineInstances.find (magic);
 
     if (it == engineInstances.end ()) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #5 (fork)", __func__);
     }
 
     int id = 0;
@@ -139,9 +139,20 @@ JSValue engine_stop_timeout (
     return JS_UNDEFINED;
 }
 
+// WE's device/context queries. The fork is always a desktop wallpaper outside the editor
+// (3363252053's animation library calls engine.isRunningInEditor () at load and stopped there)
+static const std::pair<const char*, bool> ENGINE_FLAGS[] = {
+    { "isRunningInEditor", false }, { "isWallpaper", true },	   { "isScreensaver", false },
+    { "isDesktopDevice", true },    { "isMobileDevice", false }, { "isTabletDevice", false },
+};
+
+static JSValue engine_flag (JSContext* ctx, JSValueConst, int, JSValueConst*, int magic) {
+    return JS_NewBool (ctx, ENGINE_FLAGS [magic].second);
+}
+
 JSValue engine_set_interval (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
     if (argc < 1) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #6 (fork)", __func__);
     }
 
     int delay = 0;
@@ -153,13 +164,13 @@ JSValue engine_set_interval (JSContext* ctx, JSValueConst this_val, int argc, JS
     JSValue function = argv[0];
 
     if (!JS_IsFunction (ctx, function)) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #7 (fork)", __func__);
     }
 
     const auto it = engineInstances.find (magic);
 
     if (it == engineInstances.end ()) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #8 (fork)", __func__);
     }
 
     int id = it->second.reserveNextIntervalId (function, delay);
@@ -171,7 +182,7 @@ JSValue engine_set_interval (JSContext* ctx, JSValueConst this_val, int argc, JS
 
 JSValue engine_set_timeout (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
     if (argc < 1) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #9 (fork)", __func__);
     }
 
     int delay = 0;
@@ -183,13 +194,13 @@ JSValue engine_set_timeout (JSContext* ctx, JSValueConst this_val, int argc, JSV
     JSValue function = argv[0];
 
     if (!JS_IsFunction (ctx, function)) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #10 (fork)", __func__);
     }
 
     const auto it = engineInstances.find (magic);
 
     if (it == engineInstances.end ()) {
-	return JS_EXCEPTION;
+	return JS_ThrowTypeError (ctx, "%s: bad call #11 (fork)", __func__);
     }
 
     int id = it->second.reserveNextTimeoutId (function, delay);
@@ -261,14 +272,14 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "setInterval",
 	JS_NewCFunctionMagic (
-	    this->m_engine.getContext (), engine_set_interval, "setInterval", 2, JS_CFUNC_generic, this->m_instanceId
+	    this->m_engine.getContext (), engine_set_interval, "setInterval", 2, JS_CFUNC_generic_magic, this->m_instanceId
 	),
 	JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "setTimeout",
 	JS_NewCFunctionMagic (
-	    this->m_engine.getContext (), engine_set_timeout, "setTimeout", 2, JS_CFUNC_generic, this->m_instanceId
+	    this->m_engine.getContext (), engine_set_timeout, "setTimeout", 2, JS_CFUNC_generic_magic, this->m_instanceId
 	),
 	JS_PROP_ENUMERABLE
     );
@@ -277,6 +288,15 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
 	JS_NewCFunction (this->m_engine.getContext (), engine_open_user_shortcut, "openUserShortcut", 0),
 	JS_PROP_ENUMERABLE
     );
+    for (int i = 0; i < static_cast<int> (std::size (ENGINE_FLAGS)); i++) {
+	JS_DefinePropertyValueStr (
+	    this->m_engine.getContext (), this->m_instance, ENGINE_FLAGS [i].first,
+	    JS_NewCFunctionMagic (
+		this->m_engine.getContext (), engine_flag, ENGINE_FLAGS [i].first, 0, JS_CFUNC_generic_magic, i
+	    ),
+	    JS_PROP_ENUMERABLE
+	);
+    }
     // TODO: ADD THE REST OF THE DEFINITION!
 }
 

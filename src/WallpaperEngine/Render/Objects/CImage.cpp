@@ -995,8 +995,14 @@ void CImage::setupPuppetGeometryCallback (Effects::CPass* pass) const {
 		    previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]
 		);
 	    }
+	    // the MDL mesh winds counter-clockwise with y up; updatePuppetPositionBuffer flips y,
+	    // so its front faces arrive clockwise. With "cullmode": "normal" GL would cull the
+	    // whole mesh (3363252053, 3448877775 drew as slivers); WE keeps it and culls only the
+	    // odd clockwise triangle, which GL_CW here reproduces
+	    glFrontFace (GL_CW);
 	    glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, this->m_puppetIndices);
 	    glDrawElements (GL_TRIANGLES, this->m_puppetIndexCount, GL_UNSIGNED_SHORT, nullptr);
+	    glFrontFace (GL_CCW);
 	},
 	[pass] () {
 	    const GLint position = glGetAttribLocation (pass->getProgramID (), "a_Position");

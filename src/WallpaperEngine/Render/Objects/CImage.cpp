@@ -664,6 +664,39 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	    return false;
 	}
 
+	// MDAT0001: attachment points (u32 section end, u16 count, then per point u16 bone, name,
+	// 4x4 matrix in the bone's space). A child object with "attachment": name rides that point:
+	// 3363252053's head (object 4350) hangs off the body puppet's bone 4 this way
+	const size_t mdatOffset = findSection ("MDAT", cursor);
+	if (mdatOffset < mdlaOffset) {
+	    const size_t saved = cursor;
+	    try {
+		cursor = mdatOffset + markerSize + sizeof (uint32_t);
+		const auto readUInt16 = [&] () {
+		    ensure (sizeof (uint16_t));
+		    uint16_t value;
+		    std::memcpy (&value, data.data () + cursor, sizeof (value));
+		    cursor += sizeof (value);
+		    return value;
+		};
+		const uint16_t count = readUInt16 ();
+		for (uint16_t index = 0; index < count; index++) {
+		    PuppetAttachment attachment;
+		    attachment.bone = readUInt16 ();
+		    const auto name = readString ();
+		    ensure (sizeof (float) * 16);
+		    std::memcpy (glm::value_ptr (attachment.local), data.data () + cursor, sizeof (float) * 16);
+		    cursor += sizeof (float) * 16;
+		    if (attachment.bone < boneCount) {
+			this->m_puppetAttachments [name] = attachment;
+		    }
+		}
+	    } catch (const std::exception&) {
+		sLog.error ("Puppet attachment section (MDAT) did not parse; attached objects stay at their origin");
+	    }
+	    cursor = saved;
+	}
+
 	cursor = mdlaOffset + markerSize;
 	const size_t sectionEnd = std::min<size_t> (readUInt32 (), data.size ());
 	const uint32_t animationCount = readUInt32 ();
@@ -824,7 +857,7 @@ void CImage::updatePuppetAnimation () {
     this->updatePuppetPositionBuffer (this->m_puppetSize, this->m_puppetSkinnedPositions);
 }
 
-void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float time, std::vector<GLfloat>& positions) const {
+std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& layers, const float time) const {
     const auto poseMatrix = [] (const PuppetAnimationFrame& pose) {
 	return glm::scale (glm::translate (glm::mat4 (1.0f), pose.position) * glm::mat4_cast (pose.rotation), pose.scale);
     };
@@ -864,7 +897,6 @@ void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float tim
     }
 
     std::vector<glm::mat4> world (boneCount);
-    std::vector<glm::mat4> skin (boneCount);
     for (size_t bone = 0; bone < boneCount; bone++) {
 	// the bind pose, unless a normal layer sets it
 	const int parent = this->m_puppetBones[bone].parent;
@@ -889,7 +921,34 @@ void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float tim
 	}
 
 	world[bone] = parent >= 0 ? world[parent] * local : local;
-	skin[bone] = world[bone] * this->m_puppetBones[bone].inverseBindWorld;
+    }
+
+    return world;
+}
+
+std::optional<std::pair<glm::vec2, float>> CImage::puppetAttachment (const std::string& name) const {
+    const auto it = this->m_puppetAttachments.find (name);
+    if (it == this->m_puppetAttachments.end () || it->second.bone >= this->m_puppetBones.size ()) {
+	return std::nullopt;
+    }
+
+    const auto& bone = this->m_puppetBones[it->second.bone];
+    const glm::mat4 bind = glm::inverse (bone.inverseBindWorld);
+    glm::mat4 world = bind;
+    if (!this->m_puppetAnimations.empty ()) {
+	world = this->posePuppetBones (this->activePuppetLayers (), this->getScene ().getTime ())[it->second.bone];
+    }
+
+    const glm::mat4 point = world * it->second.local;
+    const float angle = std::atan2 (world[0][1], world[0][0]) - std::atan2 (bind[0][1], bind[0][0]);
+    return std::make_pair (glm::vec2 (point[3][0], point[3][1]), angle);
+}
+
+void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float time, std::vector<GLfloat>& positions) const {
+    const size_t boneCount = this->m_puppetBones.size ();
+    std::vector<glm::mat4> skin = this->posePuppetBones (layers, time);
+    for (size_t bone = 0; bone < boneCount; bone++) {
+	skin[bone] = skin[bone] * this->m_puppetBones[bone].inverseBindWorld;
     }
 
     const size_t vertexCount = this->m_puppetRawPositions.size () / 3;

@@ -8,6 +8,7 @@
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Render/Objects/CImage.h"
 
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render;
@@ -88,6 +89,19 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
     }
     for (int i = count - 2; i >= 0; --i) {
 	ResolvedTransform local = localTransform (*chain[i]);
+	// "attachment": the parent puppet's MDAT point acts as one more parent between the puppet and
+	// the object: its origin is an offset from that point, turned with the bone. 3363252053's head
+	// (object 4350, origin +1297, +221 on bone 4) lands on the neck this way, as in WE; without the
+	// point it hung ~900 px to the right of her
+	if (chain[i]->attachment.has_value ()) {
+	    const auto* parent = dynamic_cast<const Objects::CImage*> (this->getScene ().getObject (chain[i]->parent.value ()));
+	    if (const auto point = parent != nullptr ? parent->puppetAttachment (*chain[i]->attachment) : std::nullopt) {
+		const glm::vec2 offset = rotateVec2 ({ local.origin.x, local.origin.y }, point->second);
+		local.origin.x = point->first.x + offset.x;
+		local.origin.y = point->first.y + offset.y;
+		local.angle += point->second;
+	    }
+	}
 	const glm::vec2 offset
 	    = rotateVec2 ({ local.origin.x * resolved.scale.x, local.origin.y * resolved.scale.y }, resolved.angle);
 	local.origin.x = resolved.origin.x + offset.x;

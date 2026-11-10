@@ -1,5 +1,8 @@
 #pragma once
 
+#include <map>
+#include <optional>
+
 #include "CRenderable.h"
 #include "WallpaperEngine/Render/CObject.h"
 #include "WallpaperEngine/Render/Objects/Effects/CPass.h"
@@ -48,6 +51,12 @@ public:
     [[nodiscard]] const glm::vec3& getColor () const override;
     [[nodiscard]] const glm::vec4& getColor4 () const override;
     void updateColor4 ();
+
+    /**
+     * A puppet attachment point (MDAT) at the current scene time, in the puppet's own space
+     * (centred, y up): position, and the bone's rotation away from its bind pose (radians)
+     */
+    [[nodiscard]] std::optional<std::pair<glm::vec2, float>> puppetAttachment (const std::string& name) const;
     [[nodiscard]] const glm::vec3& getCompositeColor () const override;
 
     /**
@@ -68,6 +77,11 @@ private:
 	int parent = -1;
 	glm::mat4 bindLocal = glm::mat4 (1.0f);
 	glm::mat4 inverseBindWorld = glm::mat4 (1.0f);
+    };
+
+    struct PuppetAttachment {
+	uint32_t bone = 0;
+	glm::mat4 local = glm::mat4 (1.0f);
     };
 
     struct PuppetAnimationFrame {
@@ -100,6 +114,7 @@ private:
     [[nodiscard]] std::vector<PuppetLayer> activePuppetLayers () const;
     void updatePuppetAnimation ();
     void posePuppet (const std::vector<PuppetLayer>& layers, float time, std::vector<GLfloat>& positions) const;
+    [[nodiscard]] std::vector<glm::mat4> posePuppetBones (const std::vector<PuppetLayer>& layers, float time) const;
     [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size) const;
     void updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions);
     void setupPuppetGeometryCallback (Effects::CPass* pass) const;
@@ -140,6 +155,7 @@ private:
     std::vector<glm::vec4> m_puppetVertexWeights = {};
     std::vector<GLfloat> m_puppetSkinnedPositions = {};
     std::vector<PuppetBone> m_puppetBones = {};
+    std::map<std::string, PuppetAttachment> m_puppetAttachments = {};
     std::vector<PuppetAnimation> m_puppetAnimations = {};
     glm::vec2 m_puppetSize = {};
 

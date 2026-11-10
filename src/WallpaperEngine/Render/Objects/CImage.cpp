@@ -1696,6 +1696,13 @@ glm::vec2 CImage::getSize () const {
     if (this->m_texture == nullptr) {
 	return this->getImage ().size;
     }
+    // A video texture can be encoded smaller than the layer: 3448877775's left curtain is a 960x1008 MP4
+    // on a 1920x2018 layer, and WE draws it at the layer size. The only such layer in the workshop
+    // folder; every other size/texture mismatch is a sprite sheet, which keeps the texture's size.
+    if ((this->m_texture->getFlags () & TextureFlags_Video) && this->getImage ().size.x > 0.0f
+	&& this->getImage ().size.y > 0.0f) {
+	return this->getImage ().size;
+    }
 
     return { this->m_texture->getRealWidth (), this->m_texture->getRealHeight () };
 }

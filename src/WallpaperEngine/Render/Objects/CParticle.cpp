@@ -2442,6 +2442,10 @@ void CParticle::renderRope () {
 		}
 	    }
 
+	    // the rope's texture runs tail -> head (v = 0 at the oldest point): head-first, the "drop"
+	    // texture's bright blunt end sat on the TAIL, so meteors read as flying backwards
+	    // (Frieren 3444010160 vs real WE, Rella 3448877775's night meteors; 2026-11-12)
+	    std::reverse (chain.begin (), chain.end ());
 	    appendChain (chain);
 	}
     }

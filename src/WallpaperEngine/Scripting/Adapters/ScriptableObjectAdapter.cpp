@@ -1,6 +1,7 @@
 #include "ScriptableObjectAdapter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
@@ -165,7 +166,102 @@ static JSValue layerproperty_set (JSContext* ctx, JSValueConst, int argc, JSValu
     return JS_UNDEFINED;
 }
 
+ScriptableObjectAdapter::~ScriptableObjectAdapter () {
+    for (auto& [object, value] : this->m_instances) {
+	JS_FreeValue (this->getEngine ().getContext (), value);
+    }
+}
+
+WallpaperEngine::Scripting::ScriptableObject* ScriptableObjectAdapter::unwrap (JSValueConst value) {
+    JSClassID classId = 0;
+    auto* container = JS_IsObject (value) ? static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (value, &classId))
+					    : nullptr;
+    return container && container->magic == SCRIPTABLE_OPAQUE_MAGIC ? &container->object : nullptr;
+}
+
+// thisLayer.getParent () / getChildren (): data[0] = the layer, data[1] = the adapter
+static JSValue layer_graph (JSContext* ctx, JSValueConst, int, JSValueConst*, int magic, JSValueConst* data) {
+    int64_t address = 0, adapterAddress = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    JS_ToInt64 (ctx, &adapterAddress, data [1]);
+    auto& object = *reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address);
+    auto& adapter = *reinterpret_cast<ScriptableObjectAdapter*> (adapterAddress);
+    auto& scene = object.getScene ();
+
+    if (magic == 0) {
+	const auto& parent = object.getObject ().parent;
+	const auto* found = parent.has_value () ? scene.getObject (*parent) : nullptr;
+	if (found == nullptr || !found->is<WallpaperEngine::Scripting::ScriptableObject> ()) {
+	    return JS_NULL;
+	}
+	return adapter.instantiate (const_cast<WallpaperEngine::Scripting::ScriptableObject&> (
+	    *found->as<WallpaperEngine::Scripting::ScriptableObject> ()
+	));
+    }
+
+    JSValue result = JS_NewArray (ctx);
+    uint32_t index = 0;
+    for (const auto& [id, child] : scene.getObjects ()) {
+	const auto& parent = child->getObject ().parent;
+	if (parent.has_value () && *parent == object.getId () && child->is<WallpaperEngine::Scripting::ScriptableObject> ()) {
+	    JS_SetPropertyUint32 (
+		ctx, result, index++,
+		adapter.instantiate (const_cast<WallpaperEngine::Scripting::ScriptableObject&> (
+		    *child->as<WallpaperEngine::Scripting::ScriptableObject> ()
+		))
+	    );
+	}
+    }
+    return result;
+}
+
+// thisLayer.getVideoTexture (): a STUB. play/pause/stop/setCurrentTime/rate are accepted and ignored; the video keeps
+// playing as the fork already plays it. Only 3448877775 (rate slider at 1) and 3494800319 (an intro that fades
+// itself out by alpha) call it, so real control (mpv seek under the recorder's frame lock) waited
+static JSValue videotexture_get (JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    static const char source[] =
+	"({ play () {}, pause () {}, stop () {}, setCurrentTime (t) {}, getCurrentTime () { return 0; },"
+	"   isPlaying () { return true; }, rate: 1, duration: 0 })";
+    return JS_Eval (ctx, source, sizeof (source) - 1, "<video-texture>", JS_EVAL_TYPE_GLOBAL);
+}
+
+// thisLayer.getTransformMatrix (): the layer's world transform through its parents, as WE's column-major
+// Mat4 ({ m: [16] }, translation in m[12..14]). Built from resolveTransform, the walk the renderer itself uses,
+// so it lands where the layer draws. 6 scenes' clock widgets (3326873240's family) read m[12]/m[13] in init ()
+// to pick a side; without it init threw before getParent () and the rest of the widget never set up
+static JSValue transformmatrix_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValueConst* data) {
+    int64_t address = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    auto& object = *reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address);
+    const auto t = object.resolveTransform (object.getObject ());
+    const float c = std::cos (t.angle), s = std::sin (t.angle);
+    const double m[16] = { c * t.scale.x, s * t.scale.x, 0, 0, -s * t.scale.y, c * t.scale.y, 0, 0,
+			   0, 0, t.scale.z, 0, t.origin.x, t.origin.y, t.origin.z, 1 };
+    JSValue array = JS_NewArray (ctx);
+    for (uint32_t i = 0; i < 16; i++) {
+	JS_SetPropertyUint32 (ctx, array, i, JS_NewFloat64 (ctx, m [i]));
+    }
+    JSValue result = JS_NewObject (ctx);
+    JS_SetPropertyStr (ctx, result, "m", array);
+    return result;
+}
+
+// thisLayer.getAnimation (): the fork can't change a timeline animation's rate or restart it, so it reports none,
+// which every script seen handles (3448877775: "No animation found on this layer"; its rate slider is 1 anyway)
+static JSValue animation_get (JSContext*, JSValueConst, int, JSValueConst*) { return JS_NULL; }
+
+void ScriptableObjectAdapter::forget (ScriptableObject& object) {
+    if (const auto it = this->m_instances.find (&object); it != this->m_instances.end ()) {
+	JS_FreeValue (this->getEngine ().getContext (), it->second);
+	this->m_instances.erase (it);
+    }
+}
+
 JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
+    if (auto cached = this->m_instances.find (&object); cached != this->m_instances.end ()) {
+	return JS_DupValue (this->getEngine ().getContext (), cached->second);
+    }
+
     JSValue result = this->ObjectAdapter::instantiate (object);
     JS_SetOpaque (
 	result,
@@ -178,6 +274,12 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	JSContext* ctx = this->getEngine ().getContext ();
 	JSValue data[] = { JS_NewInt64 (ctx, reinterpret_cast<int64_t> (&object)) };
 	JS_SetPropertyStr (ctx, result, "getTextureAnimation", JS_NewCFunctionData (ctx, textureanimation_get, 0, 0, 1, data));
+	JSValue graph[] = { data [0], JS_NewInt64 (ctx, reinterpret_cast<int64_t> (this)) };
+	JS_SetPropertyStr (ctx, result, "getParent", JS_NewCFunctionData (ctx, layer_graph, 0, 0, 2, graph));
+	JS_SetPropertyStr (ctx, result, "getChildren", JS_NewCFunctionData (ctx, layer_graph, 0, 1, 2, graph));
+	JS_SetPropertyStr (ctx, result, "getVideoTexture", JS_NewCFunction (ctx, videotexture_get, "getVideoTexture", 0));
+	JS_SetPropertyStr (ctx, result, "getAnimation", JS_NewCFunction (ctx, animation_get, "getAnimation", 0));
+	JS_SetPropertyStr (ctx, result, "getTransformMatrix", JS_NewCFunctionData (ctx, transformmatrix_get, 0, 0, 1, data));
     }
 
     // the layer's own properties (origin, scale, angles, visible, alpha, color...) as accessors: without them
@@ -201,6 +303,7 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	JS_SetPropertyStr (ctx, result, "id", JS_NewInt32 (ctx, object.getObject ().id));
     }
 
+    this->m_instances.emplace (&object, JS_DupValue (this->getEngine ().getContext (), result));
     return result;
 }
 

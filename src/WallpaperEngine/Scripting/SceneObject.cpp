@@ -196,6 +196,42 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
     return JS_NULL;
 }
 
+// thisScene.enumerateLayers (): every layer in draw order. getLayerIndex (layer): its place in that list
+JSValue enumerate_layers (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto* container = get_opaque (this_val);
+    JSValue result = JS_NewArray (ctx);
+    uint32_t index = 0;
+
+    for (auto object : container->getScene ().getObjectsByRenderOrder ()) {
+	if (object->is<ScriptableObject> ()) {
+	    JS_SetPropertyUint32 (
+		ctx, result, index++,
+		container->getEngine ().getAdapters ().object->instantiate (*object->as<ScriptableObject> ())
+	    );
+	}
+    }
+
+    return result;
+}
+
+JSValue get_layer_index (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto* container = get_opaque (this_val);
+    auto* layer = argc > 0 ? WallpaperEngine::Scripting::Adapters::ScriptableObjectAdapter::unwrap (argv [0]) : nullptr;
+    int32_t index = 0;
+
+    for (auto object : container->getScene ().getObjectsByRenderOrder ()) {
+	if (!object->is<ScriptableObject> ()) {
+	    continue;
+	}
+	if (object->as<ScriptableObject> () == layer) {
+	    return JS_NewInt32 (ctx, index);
+	}
+	index++;
+    }
+
+    return JS_NewInt32 (ctx, -1);
+}
+
 JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__); }
 
 SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scene) :
@@ -312,6 +348,14 @@ SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scen
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "getLayer",
 	JS_NewCFunction (this->m_engine.getContext (), get_layer, "getLayer", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "enumerateLayers",
+	JS_NewCFunction (this->m_engine.getContext (), enumerate_layers, "enumerateLayers", 0), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "getLayerIndex",
+	JS_NewCFunction (this->m_engine.getContext (), get_layer_index, "getLayerIndex", 1), JS_PROP_ENUMERABLE
     );
     // TODO: ADD REST OF THE METHODS
 }

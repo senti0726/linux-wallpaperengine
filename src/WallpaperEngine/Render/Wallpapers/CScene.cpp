@@ -308,6 +308,10 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	renderObject->setup ();
     } catch (const std::exception& e) {
 	sLog.error ("Failed to setup object ", object.id, ": ", e.what ());
+	// its scripts were queued in the constructor; left there they load against the deleted object
+	if (auto* scriptable = dynamic_cast<Scripting::ScriptableObject*> (renderObject)) {
+	    this->getScriptEngine ().forgetObject (*scriptable);
+	}
 	delete renderObject;
 	renderObject = nullptr;
     }

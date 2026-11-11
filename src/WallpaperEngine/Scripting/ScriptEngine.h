@@ -86,6 +86,13 @@ public:
      * (3448877775's cursor follower ran before `cursor` existed) and failed for good.
      */
     void loadPendingScripts ();
+    /**
+     * Drops everything that points at a layer about to be deleted before its scripts loaded: its queued
+     * scripts and its cached JS object. A layer whose setup () threw is deleted by CScene, and its queued
+     * scripts kept the dangling pointer: loadPendingScripts () segfaulted in instantiate (4 scenes, Stelle
+     * 3264251271 among them, on every build since deferred loads)
+     */
+    void forgetObject (ScriptableObject& object);
 
     /**
      * Runs a frame tick in the javascript engine. Dispatches any pending events,

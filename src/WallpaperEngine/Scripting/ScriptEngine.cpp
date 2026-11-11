@@ -27,6 +27,7 @@
 #include <optional>
 #include <poll.h>
 #include <ranges>
+#include <regex>
 #include <signal.h>
 #include <spawn.h>
 #include <sstream>
@@ -399,6 +400,22 @@ void ScriptEngine::ensureLayerRegistry () {
     JSValue globalObj = JS_GetGlobalObject (ctx);
     JS_SetPropertyStr (ctx, globalObj, "__textLayers", JS_NewObject (ctx));
     JS_FreeValue (ctx, globalObj);
+
+    // text-layer scripts run inside a function, where `import` is a syntax error (sweep 2026-11-11: every text
+    // script with `import * as WEMath` failed to load). Their imports are rewritten to read this table
+    static const char modules[] = "import * as WEMath from 'WEMath'; import * as WEColor from 'WEColor';\n"
+				  "globalThis.__weModules = { WEMath, WEColor };\n";
+    JSValue compiled = JS_Eval (ctx, modules, strlen (modules), "<we-modules>", JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException (compiled)) {
+	logJSException (ctx, "we-modules");
+    } else {
+	JSValue evaluated = JS_EvalFunction (ctx, compiled);
+	if (JS_IsException (evaluated)) {
+	    logJSException (ctx, "we-modules");
+	}
+	JS_FreeValue (ctx, evaluated);
+    }
+
     this->m_layerRegistryReady = true;
 }
 
@@ -440,6 +457,24 @@ ScriptLayerHandle ScriptEngine::createLayerScript (
     }
     while ((pos = body.find ("export ")) != std::string::npos) {
 	body.erase (pos, 7);
+    }
+    // `import * as M from 'X'` -> `var M = __weModules['X']`, `import { a, b as c } from 'X'` -> destructuring.
+    // One line in, one line out, so error line numbers still match the source
+    {
+	static const std::regex star (R"(import\s*\*\s*as\s+(\w+)\s+from\s*['"]([^'"]+)['"])");
+	static const std::regex named (R"(import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"])");
+	static const std::regex alias (R"((\w+)\s+as\s+(\w+))");
+	body = std::regex_replace (body, star, "var $1 = (globalThis.__weModules || {})['$2']");
+	std::string out;
+	auto it = std::sregex_iterator (body.begin (), body.end (), named);
+	size_t last = 0;
+	for (; it != std::sregex_iterator (); ++it) {
+	    out += body.substr (last, it->position () - last);
+	    out += "var {" + std::regex_replace ((*it) [1].str (), alias, "$1: $2") + "} = (globalThis.__weModules || {})['"
+		   + (*it) [2].str () + "'] || {}";
+	    last = it->position () + it->length ();
+	}
+	body = out + body.substr (last);
     }
 
     // The IIFE gives every layer its own closure for top-level vars and
@@ -692,6 +727,10 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     JS_SetPropertyStr (
 	this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, inserted.first->second.layer)
     );
+    // `thisObject` is WE's older name for the same layer (3219903147, 3494800319)
+    JS_SetPropertyStr (
+	this->m_context, this->m_globalThis, "thisObject", JS_DupValue (this->m_context, inserted.first->second.layer)
+    );
 
     // script properties do not need update as they're connected directly to the source data
     this->m_runningModule = &inserted.first->second;
@@ -763,6 +802,14 @@ void ScriptEngine::jsToDynamic (JSValue value, DynamicValue& target) const {
     jsToDynamicValue (this->m_context, value, target);
 }
 
+void ScriptEngine::forgetObject (ScriptableObject& object) {
+    std::erase_if (this->m_pendingScripts, [&object] (const PendingScript& p) { return p.object == &object; });
+
+    if (this->m_adapters.object) {
+	this->m_adapters.object->forget (object);
+    }
+}
+
 void ScriptEngine::loadPendingScripts () {
     this->m_deferLoads = false;
     auto pending = std::move (this->m_pendingScripts);
@@ -784,6 +831,7 @@ void ScriptEngine::tick () {
     for (auto& [key, module] : this->m_scriptModules) {
 	this->m_runningModule = &module;
 	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, module.layer));
+	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", JS_DupValue (this->m_context, module.layer));
 
 	JSValue args[] = { this->dynamicToJs (module.value) };
 	JSValue result = this->call (module.module, 1, args, "update");

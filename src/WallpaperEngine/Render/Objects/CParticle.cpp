@@ -1735,6 +1735,10 @@ void CParticle::setupPass () {
     if (m_useTrailRenderer) {
 	m_passOverride->combos["TRAILRENDERER"] = 1;
     }
+    // WE sets this combo for the alphatocoverage blend mode; genericparticle's GLSL path then discards alpha < 0.5
+    if (firstPass.blending == BlendingMode_AlphaToCoverage) {
+	m_passOverride->combos["ALPHATOCOVERAGE"] = 1;
+    }
 
     // Force texture 0 to use the input (particle texture) rather than the shader's
     // default "util/white" annotation, which would override it in setupRenderTexture()

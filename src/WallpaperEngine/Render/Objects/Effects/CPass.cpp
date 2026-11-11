@@ -151,6 +151,7 @@ void CPass::setupRenderFramebuffer () const {
 	    }
 	    break;
 	case BlendingMode_Normal:
+	case BlendingMode_AlphaToCoverage:
 	    glEnable (GL_BLEND);
 	    glBlendFuncSeparate (GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
 	    break;

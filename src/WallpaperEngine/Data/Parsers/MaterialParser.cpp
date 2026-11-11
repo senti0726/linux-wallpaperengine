@@ -83,6 +83,11 @@ BlendingMode MaterialParser::parseBlendMode (const std::string& mode) {
 	return BlendingMode_Translucent;
     }
 
+    // was "unknown -> normal" (opaque, no cut-out): 3264251271's feather snow drew as solid rectangles
+    if (mode == "alphatocoverage") {
+	return BlendingMode_AlphaToCoverage;
+    }
+
     sLog.error ("Unknown blending mode: ", mode, " defaulting to normal");
     return BlendingMode_Normal;
 }

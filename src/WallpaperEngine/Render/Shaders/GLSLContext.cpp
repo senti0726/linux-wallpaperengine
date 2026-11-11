@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <fstream>
 #include <algorithm>
 #include <regex>
 #include "GLSLContext.h"
@@ -211,6 +213,18 @@ void copyAssignedVaryings (std::string& vertex, std::string& fragment) {
 }
 } // namespace
 
+namespace {
+// WPE_SHADER_DUMP=<dir>: write the source of a shader glslang rejects, to find the failing line
+void dumpFailedShader (const char* stage, const std::string& source) {
+    const char* dir = std::getenv ("WPE_SHADER_DUMP");
+    if (dir == nullptr)
+	return;
+    static int count = 0;
+    std::ofstream out (std::string (dir) + "/" + stage + "-" + std::to_string (count++) + ".glsl");
+    out << source;
+}
+} // namespace
+
 std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vertexIn, const std::string& fragmentIn) {
     std::string vertex = dropUnmatchedEndifs (vertexIn);
     std::string fragment = dropUnmatchedEndifs (fragmentIn);
@@ -244,6 +258,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
 
     if (!vertexShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
 	sLog.error ("GLSL vertex unit parsing Failed: ", vertexShader.getInfoLog ());
+	dumpFailedShader ("vert", vertex);
 	return { "", "" };
     }
     glslang::TShader fragmentShader (EShLangFragment);
@@ -259,6 +274,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
 
     if (!fragmentShader.parse (&BuiltInResource, 100, false, EShMsgDefault)) {
 	sLog.error ("GLSL fragment unit parsing Failed: ", fragmentShader.getInfoLog ());
+	dumpFailedShader ("frag", fragment);
 	return { "", "" };
     }
     glslang::TProgram program;

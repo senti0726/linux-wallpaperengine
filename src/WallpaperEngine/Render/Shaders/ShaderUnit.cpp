@@ -52,6 +52,7 @@
 	  "#define GLSL 1\n\n";
 #define FRAGMENT_SHADER_DEFINES                                                                                        \
     "out vec4 out_FragColor;\n"                                                                                        \
+    "#define gl_Position gl_FragCoord\n" /* HLSL SV_Position in a pixel shader is the pixel position */              \
     "#define varying in\n"
 #define VERTEX_SHADER_DEFINES                                                                                          \
     "#define attribute in\n"                                                                                           \
@@ -91,6 +92,18 @@ void ShaderUnit::preprocess () {
 	this->m_preprocessed.replace (start_pos, from.length (), to);
 	start_pos += to.length (); // Handles case where 'to' is a substring of 'from'
     }
+
+    // workshop shaders WE accepts but GLSL doesn't:
+    // "varying vec4 v_Size.xy;" (a swizzle in the declaration, workshop 3676150801 frame_builder.frag)
+    static const std::regex swizzledVarying (R"(\bvarying\s+(\w+)\s+(\w+)\.[xyzwrgba]{1,4}\s*;)");
+    this->m_preprocessed = std::regex_replace (this->m_preprocessed, swizzledVarying, "varying $1 $2;");
+    // the shader's own log10 () under "#if GLSL" would be expanded by our log10 macro: drop the macro first
+    static const std::regex ownLog10 (R"((^|\n)([ \t]*(?:float|vec[234])\s+log10\s*\())");
+    this->m_preprocessed = std::regex_replace (this->m_preprocessed, ownLog10, "$1#undef log10\n$2");
+    // WE packs the audio spectrum as vec4s on Windows: "g_AudioSpectrum64Left[id / 4][id % 4]" is element id
+    static const std::regex packedSpectrum (
+	R"((\bg_AudioSpectrum\d+\w*)\[\s*(\w+)\s*/\s*4\s*\]\s*\[\s*\2\s*%\s*4\s*\])");
+    this->m_preprocessed = std::regex_replace (this->m_preprocessed, packedSpectrum, "$1[int ($2)]");
 }
 
 void ShaderUnit::preprocessVariables () {

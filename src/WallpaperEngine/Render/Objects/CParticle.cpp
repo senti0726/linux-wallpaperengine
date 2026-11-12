@@ -501,8 +501,9 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 	    for (uint32_t i = 0; i < toEmit && count < particles.size (); i++) {
 		auto& p = particles[count];
 
-		// Screen-space offset, see createSphereEmitter.
-		glm::vec3 spawnOrigin = glm::mat3 (m_modelMatrixInverse) * transformedEmitterOrigin;
+		// Unlike sphererandom, the box origin DOES turn with the object: Stelle 3264251271
+		// (box at (-256,256), angle 2.4, scale -5) only matches WE's streak band this way.
+		glm::vec3 spawnOrigin = transformedEmitterOrigin;
 		if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())) {
 		    spawnOrigin += m_controlPoints[controlPointIndex].position;
 		}

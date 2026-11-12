@@ -79,7 +79,10 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
     // independent of the mouse. Measured on 3233141951 against an OBS recording of WE (parallax on):
     // bow (depth 1.4), mask group (1.4), body (1.6), hair/head (1.3) and the sword (2.8, 3.2) all land
     // within a few px of it, at unchanged size. Children inherit it through their root.
+    // WE's draw loop only translates when the scene's cameraparallax bit is set (+0xe0 & 0x100), and
+    // scenes tie it to a user property (3448877775's hrbigb3): off means raw origins, flag or not.
     if (this->getContext ().getApp ().getContext ().settings.mouse.parallaxRest
+	&& this->getScene ().getScene ().camera.parallax.enabled->value->getBool ()
 	&& chain[count - 1]->baseParallaxDepth != nullptr) {
 	const float amount = this->getScene ().getScene ().camera.parallax.amount->value->getFloat ();
 	const glm::vec2 depth = chain[count - 1]->baseParallaxDepth->value->getVec2 ();

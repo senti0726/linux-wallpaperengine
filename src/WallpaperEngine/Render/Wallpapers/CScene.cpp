@@ -374,6 +374,12 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	this->m_parallaxDisplacement
 	    = glm::mix (this->m_parallaxDisplacement, (centeredMouse * amount) * influence, delay);
     }
+    // g_ParallaxPosition (depthparallax effect): the shader maps it with *2-1, so 0.5 is the rest
+    // pose. Left at its old default of 0 it pushed 3448877775's railing ~260 px left / 160 px down
+    // against WE at rest. Only the rest value is checked against WE; the off-centre scale is a guess.
+    this->m_parallaxPosition = this->getContext ().getApp ().getContext ().settings.mouse.parallaxRest
+	? glm::vec2 (0.5f, 0.5f)
+	: glm::vec2 (0.5f, 0.5f) + this->m_parallaxDisplacement;
 
     // timeline animations (keyframed properties) first, so scripts read this frame's values
     WallpaperEngine::Data::Model::DynamicValue::tickAnimations (g_Time);
@@ -802,6 +808,7 @@ const glm::vec2* CScene::getMousePositionLast () const { return &this->m_mousePo
 const glm::vec2* CScene::getMousePositionNormalized () const { return &this->m_mousePositionNormalized; }
 
 const glm::vec2* CScene::getParallaxDisplacement () const { return &this->m_parallaxDisplacement; }
+const glm::vec2* CScene::getParallaxPosition () const { return &this->m_parallaxPosition; }
 
 const std::vector<CObject*>& CScene::getObjectsByRenderOrder () const { return this->m_objectsByRenderOrder; }
 

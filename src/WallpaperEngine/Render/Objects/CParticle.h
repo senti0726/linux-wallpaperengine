@@ -207,6 +207,9 @@ private:
     std::vector<uint32_t> m_indices;
 
     double m_time { 0.0 };
+    // Simulation clock: advances by the rate-scaled dt, like WE's per-system time (+0x3f0, FUN_1402308a0).
+    // Operators and noise read this, not wall time
+    double m_simTime { 0.0 };
 
     // CPass-based rendering
     Effects::CPass* m_pass { nullptr };

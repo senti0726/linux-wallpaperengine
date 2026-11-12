@@ -211,9 +211,13 @@ void CParticle::render () {
 	    const int steps = static_cast<int> (std::ceil (std::min (m_particle.startTime, 120.0f) * 30.0f));
 	    const float step = std::min (m_particle.startTime, 120.0f) / static_cast<float> (steps);
 	    m_time = g_Time - step * static_cast<float> (steps);
+	    // The warm-up goes through the same rate timescale as live frames. Not found in the
+	    // decompile; measured: 1444077782's "Light shafts 0" (starttime 10, rate 0.01) is absent
+	    // in WE, and an unscaled warm-up draws it fully grown (wallpaper/PROGRESS.md session 16)
+	    const float warmRate = std::max (0.01f, m_particle.instanceOverride.rate->value->getFloat ());
 	    for (int i = 0; i < steps; i++) {
 		m_time += step;
-		update (step);
+		update (step * warmRate);
 	    }
 	    m_time = g_Time;
 	}
@@ -255,6 +259,7 @@ void CParticle::render () {
 }
 
 void CParticle::update (float dt) {
+    m_simTime += dt;
     // Detect resolution changes and recalculate transformed origin
     float screenWidth = static_cast<float> (getScene ().getWidth ());
     float screenHeight = static_cast<float> (getScene ().getHeight ());
@@ -329,7 +334,7 @@ void CParticle::update (float dt) {
 
     // Apply operators to living particles (including alphafade)
     for (auto& op : m_operators) {
-	op (m_particles, m_particleCount, m_controlPoints, static_cast<float> (m_time), dt);
+	op (m_particles, m_particleCount, m_controlPoints, static_cast<float> (m_simTime), dt);
     }
     // WPE_PT_TRACE=1: per-frame screen position (4K, y from bottom) of every live particle.
     static const bool kTrace = getenv ("WPE_PT_TRACE") != nullptr;
@@ -1069,7 +1074,8 @@ InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const Turbu
 	float speed = WallpaperEngine::Maths::randomFloat (m_rng, speedMin->getFloat (), speedMax->getFloat ());
 	float scale = scaleVal->getFloat ();
 	float offset = offsetVal->getFloat ();
-	float timeScale = timeScaleVal->getFloat ();
+	// WE binds turbulence-style "timescale" to instanceoverride rate (op 2, session 15)
+	float timeScale = timeScaleVal->getFloat () * m_particle.instanceOverride.rate->value->getFloat ();
 	float phaseMin = phaseMinVal->getFloat ();
 	float phaseMax = phaseMaxVal->getFloat ();
 
@@ -1078,7 +1084,7 @@ InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const Turbu
 	// times get gradually changing directions (creates smooth evolving vapor stream).
 	// Position component provides spatial coherence for nearby particles.
 	glm::vec3 noisePos = p.position * 0.1f;
-	noisePos += glm::vec3 (static_cast<float> (m_time) * timeScale);
+	noisePos += glm::vec3 (static_cast<float> (m_simTime) * timeScale);
 
 	// Phase adds per-particle randomization to noise position
 	float phase = WallpaperEngine::Maths::randomFloat (m_rng, phaseMin, phaseMax);
@@ -1461,6 +1467,8 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
     DynamicValue* phaseMinValue = op.phaseMin->value.get ();
     DynamicValue* phaseMaxValue = op.phaseMax->value.get ();
     DynamicValue* speedOverride = m_particle.instanceOverride.speed->value.get ();
+    // WE binds the operator "timescale" to instanceoverride rate (op 2, session 15)
+    DynamicValue* rateOverride = m_particle.instanceOverride.rate->value.get ();
 
     // TODO: Audio processing support
     // DynamicValue* audioModeValue = op.audioProcessingMode->value.get ();
@@ -1475,12 +1483,12 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
     const float turbSpeed
 	= WallpaperEngine::Maths::randomFloat (m_rng, speedMinValue->getFloat (), speedMaxValue->getFloat ());
 
-    return [scaleValue, timeScaleValue, maskValue, speedOverride, phase, turbSpeed] (
+    return [scaleValue, timeScaleValue, maskValue, speedOverride, rateOverride, phase, turbSpeed] (
 	       std::vector<ParticleInstance>& particles, uint32_t count, const std::vector<ControlPointData>&,
 	       float currentTime, float dt
 	   ) {
 	const float noiseScale = scaleValue->getFloat () * 2.0f;
-	const float timeScale = timeScaleValue->getFloat ();
+	const float timeScale = timeScaleValue->getFloat () * rateOverride->getFloat ();
 	const glm::vec3 mask = maskValue->getVec3 ();
 	const float speed = speedOverride->getFloat ();
 

@@ -1913,9 +1913,9 @@ void CParticle::setupPass () {
     m_pass->setInput (getTexture ());
 
     // Set matrix pointers - CPass will dereference these each frame
-    m_pass->setModelViewProjectionMatrix (&m_mvpMatrix);
-    m_pass->setModelViewProjectionMatrixInverse (&m_mvpMatrixInverse);
-    m_pass->setModelMatrix (&m_modelMatrix);
+    m_pass->setModelViewProjectionMatrix (&m_drawMvpMatrix);
+    m_pass->setModelViewProjectionMatrixInverse (&m_drawMvpMatrixInverse);
+    m_pass->setModelMatrix (&m_drawModelMatrix);
     m_pass->setViewProjectionMatrix (&m_viewProjectionMatrix);
 
     // Create OpenGL buffers
@@ -2030,7 +2030,7 @@ void CParticle::setupGeometryCallbacks () {
 void CParticle::setupParticleUniforms () {
     // Add particle-specific uniforms from common_particles.h that CPass doesn't provide
     // These are pointer-based: CPass reads the current value each frame
-    m_pass->addUniform ("g_ModelMatrixInverse", &m_modelMatrixInverse);
+    m_pass->addUniform ("g_ModelMatrixInverse", &m_drawModelMatrixInverse);
     m_pass->addUniform ("g_OrientationUp", &m_orientationUp);
     m_pass->addUniform ("g_OrientationRight", &m_orientationRight);
     m_pass->addUniform ("g_OrientationForward", &m_orientationForward);
@@ -2060,6 +2060,7 @@ void CParticle::updateMatrices () {
 	m_viewUp = m_follow->m_viewUp;
 	m_viewRight = m_follow->m_viewRight;
 	m_eyePosition = m_follow->m_eyePosition;
+	this->updateDrawMatrices ();
 	this->updateParticleRenderVars ();
 	return;
     }
@@ -2087,7 +2088,29 @@ void CParticle::updateMatrices () {
     m_viewUp = glm::vec3 (0.0f, 1.0f, 0.0f);
     m_viewRight = glm::vec3 (1.0f, 0.0f, 0.0f);
 
+    this->updateDrawMatrices ();
     this->updateParticleRenderVars ();
+}
+
+void CParticle::updateDrawMatrices () {
+    // WE (decompile 2026-11-12, FUN_1402366f0): a system with flags & 1 swaps the model-matrix stack
+    // top for the scene root while it draws. Its spawn offsets and velocities went through the full
+    // object matrix (scale included), its sizes did not. The fork simulates in object space, so the
+    // object matrix moves to the CPU (renderSprites/renderRope) and the pass gets no model transform.
+    // m_modelMatrix keeps the object matrix for the emitters, gravity and eventfollow children.
+    // Children follow their own flag: star_shine (flags 0) under Meteors still draws in its parent's
+    // object space.
+    if (isWorldSpace ()) {
+	m_drawModelMatrix = glm::mat4 (1.0f);
+	m_drawModelMatrixInverse = glm::mat4 (1.0f);
+	m_drawMvpMatrix = m_viewProjectionMatrix;
+	m_drawMvpMatrixInverse = glm::inverse (m_viewProjectionMatrix);
+    } else {
+	m_drawModelMatrix = m_modelMatrix;
+	m_drawModelMatrixInverse = m_modelMatrixInverse;
+	m_drawMvpMatrix = m_mvpMatrix;
+	m_drawMvpMatrixInverse = m_mvpMatrixInverse;
+    }
 }
 
 void CParticle::applyParallaxToModelMatrix () {
@@ -2203,6 +2226,11 @@ void CParticle::renderSprites () {
 	return;
     }
 
+    // matrices first: a world-space system bakes the object matrix into its vertices
+    updateMatrices ();
+    const bool world = isWorldSpace ();
+    const glm::mat3 velXf (m_modelMatrix);
+
     // Build vertex data in WP shader layout:
     // a_Position(3) + a_TexCoordVec4(uv.x, uv.y, rotZ, size)(4) + a_Color(4)
     //   + a_TexCoordVec4C1(vel.x, vel.y, vel.z, lifetime)(4) + a_TexCoordC2(rotX, rotY)(2) = 17 floats
@@ -2240,12 +2268,15 @@ void CParticle::renderSprites () {
 	    }
 	}
 
+	const glm::vec3 pos = world ? glm::vec3 (m_modelMatrix * glm::vec4 (p.position, 1.0f)) : p.position;
+	const glm::vec3 vel = world ? velXf * p.velocity : p.velocity;
+
 	auto addVertex = [&] (float u, float v) {
 	    const uint32_t base = vertexIndex * SPRITE_FLOATS_PER_VERTEX;
 	    // a_Position (vec3)
-	    m_vertices[base + 0] = p.position.x;
-	    m_vertices[base + 1] = p.position.y;
-	    m_vertices[base + 2] = p.position.z;
+	    m_vertices[base + 0] = pos.x;
+	    m_vertices[base + 1] = pos.y;
+	    m_vertices[base + 2] = pos.z;
 	    // a_TexCoordVec4 (vec4: uv.x, uv.y, rotZ, size)
 	    m_vertices[base + 3] = u;
 	    m_vertices[base + 4] = v;
@@ -2257,9 +2288,9 @@ void CParticle::renderSprites () {
 	    m_vertices[base + 9] = p.color.b;
 	    m_vertices[base + 10] = p.alpha;
 	    // a_TexCoordVec4C1 (vec4: vel.x, vel.y, vel.z, lifetime)
-	    m_vertices[base + 11] = p.velocity.x;
-	    m_vertices[base + 12] = p.velocity.y;
-	    m_vertices[base + 13] = p.velocity.z;
+	    m_vertices[base + 11] = vel.x;
+	    m_vertices[base + 12] = vel.y;
+	    m_vertices[base + 13] = vel.z;
 	    m_vertices[base + 14] = lifetime;
 	    // a_TexCoordC2 (vec2: rotX, rotY)
 	    m_vertices[base + 15] = p.rotation.x;
@@ -2307,9 +2338,6 @@ void CParticle::renderSprites () {
 	GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr> (indexOffset * sizeof (uint32_t)), m_indices.data (),
 	GL_DYNAMIC_DRAW
     );
-
-    // Update matrices and uniform data
-    updateMatrices ();
 
     // For REFRACT: blit current scene content into the copy FBO before rendering.
     // This gives the shader a snapshot of what's behind the particles for refraction,
@@ -2392,6 +2420,10 @@ void CParticle::renderRope () {
 	glm::vec4 color;
     };
 
+    // matrices first: a world-space system bakes the object matrix into its vertices
+    updateMatrices ();
+    const bool world = isWorldSpace ();
+
     const int subdivision = std::max (1, m_ropeSubdivision);
     uint32_t vertexIndex = 0;
     uint32_t indexOffset = 0;
@@ -2437,6 +2469,12 @@ void CParticle::renderRope () {
     splinePositions[totalPoints - 1] = chain[aliveCount - 1].position;
     splineSizes[totalPoints - 1] = chain[aliveCount - 1].size;
     splineColors[totalPoints - 1] = chain[aliveCount - 1].color;
+    // Catmull-Rom is affine-invariant, so transforming the evaluated points equals transforming the chain
+    if (world) {
+	for (auto& q : splinePositions) {
+	    q = glm::vec3 (m_modelMatrix * glm::vec4 (q, 1.0f));
+	}
+    }
 
     // Second pass: build quads from consecutive spline points.
     // The shader computes UV.v from trailPosition / (trailLength - 1), consuming
@@ -2630,9 +2668,6 @@ void CParticle::renderRope () {
 	GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr> (indexOffset * sizeof (uint32_t)), m_indices.data (),
 	GL_DYNAMIC_DRAW
     );
-
-    // Update matrices and uniform data
-    updateMatrices ();
 
     // For REFRACT: blit current scene content into the copy FBO before rendering
     if (m_hasRefract && m_refractFBO) {

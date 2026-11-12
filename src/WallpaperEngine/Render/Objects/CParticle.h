@@ -230,6 +230,15 @@ private:
     glm::mat4 m_modelMatrixInverse { 1.0f };
     glm::mat4 m_mvpMatrix { 1.0f };
     glm::mat4 m_mvpMatrixInverse { 1.0f };
+    // what the pass draws with. Equal to the object matrices above, except for a world-space
+    // system (flags & 1): WE draws those with the scene root, so the object transform is applied
+    // to positions on the CPU and never reaches sprite/rope sizes (Meteors 3413921910, scale 3.5)
+    glm::mat4 m_drawModelMatrix { 1.0f };
+    glm::mat4 m_drawModelMatrixInverse { 1.0f };
+    glm::mat4 m_drawMvpMatrix { 1.0f };
+    glm::mat4 m_drawMvpMatrixInverse { 1.0f };
+    bool isWorldSpace () const { return (m_particle.flags & 1) != 0; }
+    void updateDrawMatrices ();
     glm::mat4 m_viewProjectionMatrix { 1.0f };
     glm::vec3 m_orientationUp { 0.0f, 1.0f, 0.0f };
     glm::vec3 m_orientationRight { 1.0f, 0.0f, 0.0f };

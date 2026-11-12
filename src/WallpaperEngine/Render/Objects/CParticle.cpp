@@ -192,6 +192,9 @@ void CParticle::render () {
 	// (3366554210, starttime 15) fills the screen from the first frame instead of entering from
 	// one edge. Stepped at 30 Hz like a live run; the time the operators see runs up to now
 	if (m_particle.startTime > 0.0f) {
+	    // Emitters and gravity read the model matrix (screen-space offset/gravity), which is
+	    // otherwise first set at the first draw, after this warm-up.
+	    updateMatrices ();
 	    const int steps = static_cast<int> (std::ceil (std::min (m_particle.startTime, 120.0f) * 30.0f));
 	    const float step = std::min (m_particle.startTime, 120.0f) / static_cast<float> (steps);
 	    m_time = g_Time - step * static_cast<float> (steps);
@@ -292,6 +295,17 @@ void CParticle::update (float dt) {
     // Apply operators to living particles (including alphafade)
     for (auto& op : m_operators) {
 	op (m_particles, m_particleCount, m_controlPoints, static_cast<float> (m_time), dt);
+    }
+    // WPE_PT_TRACE=1: per-frame screen position (4K, y from bottom) of every live particle.
+    static const bool kTrace = getenv ("WPE_PT_TRACE") != nullptr;
+    if (kTrace) {
+	for (uint32_t i = 0; i < m_particleCount; i++) {
+	    const auto& p = m_particles[i];
+	    if (!p.alive) continue;
+	    glm::vec4 c = m_mvpMatrix * glm::vec4 (p.position, 1.0f);
+	    fprintf (stderr, "PTRACE %d %d %.3f %.3f %.1f %.1f\n", m_particle.id, i, m_time, p.age,
+		     (c.x / c.w * 0.5f + 0.5f) * 3840.0f, (0.5f - c.y / c.w * 0.5f) * 2160.0f);
+	}
     }
 
     // Update animation frames
@@ -487,7 +501,8 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 	    for (uint32_t i = 0; i < toEmit && count < particles.size (); i++) {
 		auto& p = particles[count];
 
-		glm::vec3 spawnOrigin = transformedEmitterOrigin;
+		// Screen-space offset, see createSphereEmitter.
+		glm::vec3 spawnOrigin = glm::mat3 (m_modelMatrixInverse) * transformedEmitterOrigin;
 		if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())) {
 		    spawnOrigin += m_controlPoints[controlPointIndex].position;
 		}
@@ -592,7 +607,11 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    auto& p = particles[count];
 
 	    // Determine spawn origin (control point or emitter origin)
-	    glm::vec3 spawnOrigin = transformedEmitterOrigin;
+	    // The emitter origin is a screen-space offset: WE does not turn it with the object's
+	    // angles/scale (measured on Frieren 3444010160, whose emitters sit at (-256,256) under
+	    // ~176 deg: the meteors enter 256 px ABOVE each object origin, not 250 px below it).
+	    // Particles live in the rotated model space, so un-rotate the offset into it.
+	    glm::vec3 spawnOrigin = glm::mat3 (m_modelMatrixInverse) * transformedEmitterOrigin;
 	    if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())) {
 		spawnOrigin += m_controlPoints[controlPointIndex].position;
 	    }
@@ -1092,7 +1111,7 @@ OperatorFunc CParticle::createMovementOperator (const MovementOperator& op) {
     DynamicValue* gravityValue = op.gravity->value.get ();
     DynamicValue* speedOverride = m_particle.instanceOverride.speed->value.get ();
 
-    return [dragValue, gravityValue, speedOverride] (
+    return [this, dragValue, gravityValue, speedOverride] (
 	       std::vector<ParticleInstance>& particles, uint32_t count, const std::vector<ControlPointData>&, float,
 	       float dt
 	   ) {
@@ -1101,6 +1120,10 @@ OperatorFunc CParticle::createMovementOperator (const MovementOperator& op) {
 	glm::vec3 gravity = gravityValue->getVec3 ();
 	// Flip gravity Y for centered space
 	gravity.y = -gravity.y;
+	// Gravity points down the SCREEN whatever the object's angles (WE, Frieren 3444010160:
+	// meteors under a ~176 deg object accelerate downward at 20 * speed px/s^2). Particles
+	// live in the rotated model space, so un-rotate it; unrotated objects are unaffected.
+	gravity = glm::mat3 (m_modelMatrixInverse) * gravity;
 
 	for (uint32_t i = 0; i < count; i++) {
 	    auto& p = particles[i];

@@ -2471,12 +2471,8 @@ void CParticle::renderRope () {
     for (uint32_t s = 0; s < totalSubSegments; s++) {
 	const glm::vec3& posStart = splinePositions[s];
 	const glm::vec3& posEnd = splinePositions[s + 1];
-	// genericropeparticle spans +-size across the rope (full width 2*size), while
-	// genericparticle spans +-size/2 (full width = size). WE feeds the rope shader half the
-	// particle size so a rope is as wide as a sprite of the same size: Frieren 3444010160's
-	// ropetrail meteors measured 12 px wide here vs 6.5 px in WE before this halving.
-	float sizeStart = splineSizes[s] * 0.5f;
-	float sizeEnd = splineSizes[s + 1] * 0.5f;
+	float sizeStart = splineSizes[s];
+	float sizeEnd = splineSizes[s + 1];
 	const glm::vec4& colorStart = splineColors[s];
 	const glm::vec4& colorEnd = splineColors[s + 1];
 

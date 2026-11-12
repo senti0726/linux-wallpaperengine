@@ -62,12 +62,10 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
 	}
     }
 
-    // Apply count instance override to particle pool size
-    float countMultiplier = particle.instanceOverride.count->value->getFloat ();
-    uint32_t adjustedMaxCount = static_cast<uint32_t> (particle.maxCount * countMultiplier);
-
-    // Use wallpaper's specified count, or default if maxCount is 0
-    m_maxParticles = (adjustedMaxCount > 0) ? adjustedMaxCount : DEFAULT_MAX_PARTICLES;
+    // The pool is the preset's maxcount as-is. WE's instanceoverride "count" does not resize it: the
+    // particle parser binds count only to emitter "rate" and "maxtoemitperperiod" (and a couple of
+    // operator values), never to maxcount (decompile, wallpaper/PROGRESS.md session 15)
+    m_maxParticles = (particle.maxCount > 0) ? particle.maxCount : DEFAULT_MAX_PARTICLES;
 
     m_particles.resize (m_maxParticles);
 
@@ -238,6 +236,10 @@ void CParticle::render () {
 	// Cap dt to prevent simulation instability
 	// Also provides more consistent behavior across different FPS
 	dt = std::min (dt, 0.1f);
+	// instanceoverride "rate" is WE's simulation timescale: the particle object multiplies its
+	// frame time by it, clamped to >= 0.01, before stepping the system and its children
+	// (FUN_140230650). It is not an emission rate
+	dt *= std::max (0.01f, m_particle.instanceOverride.rate->value->getFloat ());
 	update (dt);
     }
 
@@ -524,7 +526,9 @@ void CParticle::setupEmitters () {
 }
 
 EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
-    float rate = emitter.rate * m_particle.instanceOverride.rate->value->getFloat ();
+    // WE binds emitter "rate" to instanceoverride "count" (rate x count); override "rate" is a
+    // timescale on the whole system instead (see render ())
+    float rate = emitter.rate * m_particle.instanceOverride.count->value->getFloat ();
 
     glm::vec3 transformedEmitterOrigin = emitter.origin;
     transformedEmitterOrigin.y = -transformedEmitterOrigin.y;
@@ -679,7 +683,9 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 }
 
 EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
-    float rate = emitter.rate * m_particle.instanceOverride.rate->value->getFloat ();
+    // WE binds emitter "rate" to instanceoverride "count" (rate x count); override "rate" is a
+    // timescale on the whole system instead (see render ())
+    float rate = emitter.rate * m_particle.instanceOverride.count->value->getFloat ();
     float lifetime = 1.0f * m_particle.instanceOverride.lifetime->value->getFloat ();
 
     // Convert emitter origin from screen space (Y down) to centered space (Y up)

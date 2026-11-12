@@ -435,8 +435,34 @@ ParticleUniquePtr ObjectParser::parseParticle (const JSON& it, const Project& pr
 	std::vector<ParticleChild> children;
 	const auto childrenIt = particleJson.optional ("children");
 	if (childrenIt.has_value () && childrenIt->is_array ()) {
+	    // a child system is a whole particle object of its own; a preset that names itself would recurse
+	    static thread_local int childDepth = 0;
 	    for (const auto& child : *childrenIt) {
-		children.push_back (parseParticleChild (child, project));
+		auto parsed = parseParticleChild (child, project);
+		if (parsed.type == "eventfollow" && !parsed.particleFile.empty () && childDepth < 3) {
+		    // its own object, not a copy of the parent's: the parent's scripts and transform stay
+		    // with the parent (CParticle draws the child in the parent's space). The instance
+		    // override does carry over: WE's glow preset lives 3 s like the bare meteor preset,
+		    // and Frieren 3444010160's meteors run lifetime x2
+		    JSON childObject = JSON::object ();
+		    childObject["id"] = base.id;
+		    childObject["name"] = base.name + "/" + parsed.particleFile;
+		    childObject["particle"] = parsed.particleFile;
+		    if (const auto ovr = it.optional ("instanceoverride"); ovr.has_value ()) {
+			childObject["instanceoverride"] = *ovr;
+		    }
+		    childDepth++;
+		    try {
+			auto object = parse (childObject, project);
+			if (object && object->is<Particle> ()) {
+			    parsed.data.reset (object.release ()->as<Particle> ());
+			}
+		    } catch (const std::exception& e) {
+			sLog.error ("Cannot load child particle ", parsed.particleFile, ": ", e.what ());
+		    }
+		    childDepth--;
+		}
+		children.push_back (std::move (parsed));
 	    }
 	}
 
@@ -843,6 +869,10 @@ ParticleChild ObjectParser::parseParticleChild (const JSON& it, const Project& p
     const auto nameIt = it.find ("name");
     if (nameIt != it.end () && nameIt->is_string ()) {
 	name = nameIt->get<std::string> ();
+    }
+    // WE writes the child's preset path in "name" (shootingstar.json -> particles/presets/shootingstarglow.json)
+    if (particleFile.empty () && name.ends_with (".json")) {
+	particleFile = name;
     }
 
     // Helper lambda to parse vec3 fields that might be strings, arrays, single numbers, or missing

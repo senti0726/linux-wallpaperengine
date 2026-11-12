@@ -74,6 +74,12 @@ struct ParticleInstance {
 
     bool alive { false };
 
+    // eventfollow children: uid is this particle's spawn number (0 = none); a child particle pins
+    // itself to the parent particle whose uid is followUid, at followOffset from it
+    uint32_t uid { 0 };
+    uint32_t followUid { 0 };
+    glm::vec3 followOffset { 0.0f };
+
     // Get normalized lifetime position (0.0 to 1.0)
     float getLifetimePos () const { return lifetime > 0.0f ? (age / lifetime) : 1.0f; }
 
@@ -179,6 +185,11 @@ protected:
     void updateParticleViewProjection ();
     void updateParticleRenderVars ();
 
+    // eventfollow children (WE "children" type eventfollow, e.g. the shootingstarglow head on each meteor)
+    void setupChildren ();
+    void spawnFollowing (const ParticleInstance& parent);
+    void followParent ();
+
 private:
     const Particle& m_particle;
 
@@ -272,5 +283,14 @@ private:
     std::mt19937 m_rng;
 
     bool m_initialized { false };
+
+    struct EventChild {
+	std::unique_ptr<CParticle> system;
+	float probability;
+	uint32_t maxCount;
+    };
+    std::vector<EventChild> m_children;
+    CParticle* m_follow { nullptr }; // set on a child: the system whose particles it follows
+    uint32_t m_nextUid { 0 };
 };
 } // namespace WallpaperEngine::Render::Objects

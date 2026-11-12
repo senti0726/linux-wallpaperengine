@@ -177,6 +177,8 @@ void CParticle::setup () {
 	}
     }
 
+    setupChildren ();
+
     m_initialized = true;
 }
 
@@ -184,6 +186,19 @@ void CParticle::render () {
     if (!m_initialized || !m_particle.visible->value->getBool ()) {
 	return;
     }
+
+    // an eventfollow child is stepped by its parent's update() and only draws here
+    if (m_follow != nullptr) {
+	if (m_particleCount > 0 && m_particle.material) {
+	    m_useRopeRenderer ? renderRope () : renderSprites ();
+	}
+	return;
+    }
+    const auto renderChildren = [this] () {
+	for (auto& child : m_children) {
+	    child.system->render ();
+	}
+    };
 
     // Initialize time on first render to avoid huge dt spike
     if (m_time == 0.0) {
@@ -211,6 +226,7 @@ void CParticle::render () {
 	} else {
 	    renderSprites ();
 	}
+	renderChildren ();
 	return;
     }
 
@@ -233,6 +249,7 @@ void CParticle::render () {
 	    renderSprites ();
 	}
     }
+    renderChildren ();
 }
 
 void CParticle::update (float dt) {
@@ -282,9 +299,25 @@ void CParticle::update (float dt) {
 	}
     }
 
-    // Emit particles
-    for (auto& emitter : m_emitters) {
-	emitter (m_particles, m_particleCount, dt);
+    // Emit particles (an eventfollow child emits only when its parent spawns, see spawnFollowing)
+    if (m_follow == nullptr) {
+	const uint32_t firstNew = m_particleCount;
+	for (auto& emitter : m_emitters) {
+	    emitter (m_particles, m_particleCount, dt);
+	}
+	for (uint32_t i = firstNew; i < m_particleCount; i++) {
+	    m_particles[i].uid = ++m_nextUid;
+	    for (auto& child : m_children) {
+		if (child.probability < 1.0f
+		    && WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) >= child.probability) {
+		    continue;
+		}
+		if (child.system->m_particleCount >= child.maxCount) {
+		    continue;
+		}
+		child.system->spawnFollowing (m_particles[i]);
+	    }
+	}
     }
 
     // Update particle age
@@ -298,12 +331,12 @@ void CParticle::update (float dt) {
     }
     // WPE_PT_TRACE=1: per-frame screen position (4K, y from bottom) of every live particle.
     static const bool kTrace = getenv ("WPE_PT_TRACE") != nullptr;
-    if (kTrace) {
+    if (kTrace && m_follow == nullptr) {
 	for (uint32_t i = 0; i < m_particleCount; i++) {
 	    const auto& p = m_particles[i];
 	    if (!p.alive) continue;
 	    glm::vec4 c = m_mvpMatrix * glm::vec4 (p.position, 1.0f);
-	    fprintf (stderr, "PTRACE %d %d %.3f %.3f %.1f %.1f\n", m_particle.id, i, m_time, p.age,
+	    fprintf (stderr, m_follow ? "PTRACEC %d %d %.3f %.3f %.1f %.1f\n" : "PTRACE %d %d %.3f %.3f %.1f %.1f\n", m_particle.id, i, m_time, p.age,
 		     (c.x / c.w * 0.5f + 0.5f) * 3840.0f, (0.5f - c.y / c.w * 0.5f) * 2160.0f);
 	}
     }
@@ -358,6 +391,89 @@ void CParticle::update (float dt) {
 	}
     }
     m_particleCount = writeIdx;
+
+    if (m_follow != nullptr) {
+	followParent ();
+    }
+    for (auto& child : m_children) {
+	child.system->m_time = m_time;
+	child.system->update (dt);
+    }
+}
+
+// ========== CHILDREN ==========
+
+void CParticle::setupChildren () {
+    for (const auto& child : m_particle.children) {
+	if (child.type != "eventfollow" || !child.data || !child.data->material) {
+	    sLog.debug ("Particle child not drawn (type ", child.type, "): ", child.particleFile);
+	    continue;
+	}
+	auto system = std::make_unique<CParticle> (getScene (), *child.data);
+	system->m_follow = this;
+	system->setup ();
+	m_children.push_back ({
+	    .system = std::move (system),
+	    .probability = child.probability,
+	    .maxCount = child.maxCount > 0 ? static_cast<uint32_t> (child.maxCount) : DEFAULT_MAX_PARTICLES,
+	});
+    }
+}
+
+void CParticle::spawnFollowing (const ParticleInstance& parent) {
+    const uint32_t firstNew = m_particleCount;
+    // each emitter fresh, as if this system had just started: an eventfollow preset is an
+    // "instantaneous" burst (shootingstarglow: one halo) per parent particle
+    for (const auto& emitter : m_emitters) {
+	EmitterFunc burst = emitter;
+	burst (m_particles, m_particleCount, 0.0f);
+    }
+    for (uint32_t i = firstNew; i < m_particleCount; i++) {
+	auto& p = m_particles[i];
+	p.followUid = parent.uid;
+	p.followOffset = p.position;
+	p.position = parent.position + p.followOffset;
+	static const bool kTint = getenv ("WPE_CHILD_TINT") != nullptr;
+	if (kTint) {
+	    p.color = p.initial.color = glm::vec3 (1.0f, 0.0f, 0.0f);
+	}
+    }
+}
+
+void CParticle::followParent () {
+    // pin each particle to its parent particle; it goes when the parent does
+    const auto& parents = m_follow->m_particles;
+    const uint32_t parentCount = m_follow->m_particleCount;
+    uint32_t writeIdx = 0;
+    for (uint32_t i = 0; i < m_particleCount; i++) {
+	auto& p = m_particles[i];
+	bool found = false;
+	for (uint32_t j = 0; j < parentCount; j++) {
+	    if (parents[j].uid == p.followUid && parents[j].isAlive ()) {
+		p.position = parents[j].position + p.followOffset;
+		found = true;
+		break;
+	    }
+	}
+	if (!found) {
+	    continue;
+	}
+	if (writeIdx != i) {
+	    m_particles[writeIdx] = p;
+	}
+	writeIdx++;
+    }
+    m_particleCount = writeIdx;
+
+    static const bool kTrace = getenv ("WPE_PT_TRACE") != nullptr;
+    if (kTrace) {
+	const glm::mat4& mvp = m_follow->m_mvpMatrix;
+	for (uint32_t i = 0; i < m_particleCount; i++) {
+	    glm::vec4 c = mvp * glm::vec4 (m_particles[i].position, 1.0f);
+	    fprintf (stderr, "PTRACEC %d %d %.3f %.3f %.1f %.1f\n", m_particle.id, i, m_time, m_particles[i].age,
+		     (c.x / c.w * 0.5f + 0.5f) * 3840.0f, (0.5f - c.y / c.w * 0.5f) * 2160.0f);
+	}
+    }
 }
 
 const Particle& CParticle::getParticle () const { return m_particle; }
@@ -1931,6 +2047,22 @@ void CParticle::setupParticleUniforms () {
 }
 
 void CParticle::updateMatrices () {
+    // an eventfollow child's particles live in its parent's space
+    if (m_follow != nullptr) {
+	m_modelMatrix = m_follow->m_modelMatrix;
+	m_modelMatrixInverse = m_follow->m_modelMatrixInverse;
+	m_viewProjectionMatrix = m_follow->m_viewProjectionMatrix;
+	m_mvpMatrix = m_follow->m_mvpMatrix;
+	m_mvpMatrixInverse = m_follow->m_mvpMatrixInverse;
+	m_orientationUp = m_follow->m_orientationUp;
+	m_orientationRight = m_follow->m_orientationRight;
+	m_orientationForward = m_follow->m_orientationForward;
+	m_viewUp = m_follow->m_viewUp;
+	m_viewRight = m_follow->m_viewRight;
+	m_eyePosition = m_follow->m_eyePosition;
+	this->updateParticleRenderVars ();
+	return;
+    }
     glm::vec3 scale = m_particle.scale->value->getVec3 ();
     glm::vec3 angles = m_particle.angles->value->getVec3 ();
 

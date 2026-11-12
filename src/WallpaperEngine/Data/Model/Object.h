@@ -524,6 +524,8 @@ struct ParticleRenderer {
 /**
  * Child particle system
  */
+class Particle;
+
 struct ParticleChild {
     std::string type;
     std::string name;
@@ -534,6 +536,8 @@ struct ParticleChild {
     glm::vec3 origin;
     glm::vec3 scale;
     std::string particleFile;
+    /** the child's own particle system (eventfollow children only; see ObjectParser::parseParticle) */
+    std::shared_ptr<const Particle> data;
 };
 
 /**

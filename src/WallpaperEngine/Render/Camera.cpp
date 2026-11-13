@@ -35,6 +35,10 @@ float Camera::getHeight () const { return this->m_height; }
 
 float Camera::getFov () const { return this->m_camera.projection.fov->value->getFloat (); }
 
+float Camera::getPerspectiveOverrideFov () const {
+    return this->m_camera.projection.perspectiveOverrideFov->value->getFloat ();
+}
+
 float Camera::getNearZ () const { return this->m_camera.projection.nearz->value->getFloat (); }
 
 float Camera::getFarZ () const { return this->m_camera.projection.farz->value->getFloat (); }

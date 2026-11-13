@@ -2160,12 +2160,14 @@ void CParticle::applyParallaxToModelMatrix () {
 void CParticle::updateParticleViewProjection () {
     if ((m_particle.flags & 4) != 0) {
 	// Perspective particles use a dedicated perspective projection
-	float width = getScene ().getCamera ().getWidth ();
-	float height = getScene ().getCamera ().getHeight ();
+	const auto& camera = getScene ().getCamera ();
+	float width = camera.getWidth ();
+	float height = camera.getHeight ();
 	float aspect = width / height;
-	float fov = glm::radians (getScene ().getCamera ().getFov ());
-	float nearz = getScene ().getCamera ().getNearZ ();
-	float farz = getScene ().getCamera ().getFarZ ();
+	// WE (decompile, session 32): an orthographic scene gives flags-4 systems general.perspectiveoverridefov
+	// (default 95), not the scene fov; near 5, far max(15000, eye distance + 1000). At the old 50 the
+	// eye sat 2.3x further back on 1444077782 and its perspective rain lost WE's few huge near streaks
+	float fov = glm::radians (camera.isOrthogonal () ? camera.getPerspectiveOverrideFov () : camera.getFov ());
 
 	// the eye sits where the z = 0 plane fills the view exactly as the orthographic layers do, so a
 	// particle at depth 0 lands where a 2D object at the same origin would. At the old fixed 1000 a
@@ -2173,6 +2175,8 @@ void CParticle::updateParticleViewProjection () {
 	// small flakes mid-frame) drew big flakes over the whole screen, and 3366554210's off-centre
 	// snow was pushed off screen
 	const float distance = (height / 2.0f) / std::tan (fov / 2.0f);
+	const float nearz = 5.0f;
+	const float farz = std::max (15000.0f, distance + 1000.0f);
 
 	glm::mat4 perspectiveProj = glm::perspective (fov, aspect, nearz, farz);
 	glm::mat4 perspectiveView = glm::lookAt (

@@ -198,8 +198,11 @@ void CParticle::render () {
 	}
     };
 
-    // Initialize time on first render to avoid huge dt spike
-    if (m_time == 0.0) {
+    // Initialize time on first render to avoid huge dt spike. A flag, not m_time == 0: g_Time is
+    // 0.0 on the first frame, so that test passed twice and every starttime warm-up ran twice
+    // (wallpaper/PROGRESS.md session 30)
+    if (!m_started) {
+	m_started = true;
 	m_time = g_Time;
 	// "starttime": WE starts the system already this many seconds old, so slow falling snow
 	// (3366554210, starttime 15) fills the screen from the first frame instead of entering from
@@ -211,13 +214,14 @@ void CParticle::render () {
 	    const int steps = static_cast<int> (std::ceil (std::min (m_particle.startTime, 120.0f) * 30.0f));
 	    const float step = std::min (m_particle.startTime, 120.0f) / static_cast<float> (steps);
 	    m_time = g_Time - step * static_cast<float> (steps);
-	    // The warm-up goes through the same rate timescale as live frames. Not found in the
-	    // decompile; measured: 1444077782's "Light shafts 0" (starttime 10, rate 0.01) is absent
-	    // in WE, and an unscaled warm-up draws it fully grown (wallpaper/PROGRESS.md session 16)
-	    const float warmRate = std::max (0.01f, m_particle.instanceOverride.rate->value->getFloat ());
+	    // The warm-up is starttime seconds of simulation time, NOT scaled by the instanceoverride
+	    // rate timescale. Real WE draws 1444077782's "Light shafts 0" (starttime 10, rate 0.01)
+	    // from the first frame; a rate-scaled warm-up (session 16, tuned against an old
+	    // linux-wallpaperengine render mistaken for WE) never emits it (wallpaper/PROGRESS.md
+	    // session 30)
 	    for (int i = 0; i < steps; i++) {
 		m_time += step;
-		update (step * warmRate);
+		update (step);
 	    }
 	    m_time = g_Time;
 	}

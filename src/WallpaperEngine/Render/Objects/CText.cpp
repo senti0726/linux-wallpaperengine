@@ -89,6 +89,7 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
     this->registerProperty ("visible", *text.visible->value);
     this->registerProperty ("pointSize", *text.pointSize->value);
     this->registerProperty ("text", *text.text->value);
+    this->registerProperty ("size", this->m_scriptSize);
     this->registerProperty ("pointSize", *text.pointSize->value);
 }
 
@@ -428,6 +429,8 @@ void CText::rebuildTextureFrom (const std::string& text) {
 
     m_textureSize = { width, height };
     m_quadSize = { static_cast<float> (width), static_cast<float> (height) };
+    // scripts' "size": the rendered text block, before scale (they fit backgrounds to it)
+    m_scriptSize.update (m_quadSize, DynamicValue::UpdateSource::Initialization);
     m_lastRenderedText = text;
 
     uploadQuadVertices ();

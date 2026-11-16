@@ -183,6 +183,8 @@ private:
     const Image& m_image;
 
     std::vector<Effects::CPass*> m_passes = {};
+    /** scripts' "size" property */
+    DynamicValue m_scriptSize = DynamicValue (glm::vec2 (0.0f));
     std::vector<MaterialPassUniquePtr> m_virtualPassess = {};
 
     glm::vec4 m_pos = {};

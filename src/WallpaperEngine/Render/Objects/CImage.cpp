@@ -160,6 +160,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("alpha", *image.alpha->value);
     this->registerProperty ("color", *image.color->value);
     this->registerProperty ("parallaxDepth", *image.parallaxDepth->value);
+    this->registerProperty ("size", this->m_scriptSize);
 
     // scripts on an effect's constantshadervalues (3263183365's day/night blend: multiply, multiply2, multiply3
     // each return a 0-1 weight from engine.timeOfDay). Never loaded before, so the constants stayed at their
@@ -1100,6 +1101,9 @@ void CImage::setup () {
     if (this->m_initialized) {
 	return;
     }
+
+    // what scripts read as thisLayer.size: the layer's own size, before scale
+    this->m_scriptSize.update (this->m_size, DynamicValue::UpdateSource::Initialization);
 
     // TODO: CHECK ORDER OF THINGS, 2419444134'S ID 27 DEPENDS ON 104'S COMPOSITE_A WHEN OUR LAST RENDER IS ON
     // COMPOSITE_B

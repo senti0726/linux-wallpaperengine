@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 
 #include "WallpaperEngine/Render/Camera.h"
 
@@ -60,6 +61,8 @@ public:
      * render objects are still being created
      */
     [[nodiscard]] bool isFilteredOut (const Object& object) const;
+    /** true when some object names this id in its "dependencies" */
+    [[nodiscard]] bool isDependency (int id) const;
 
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
@@ -71,6 +74,7 @@ protected:
 
 private:
     mutable std::map<int, bool> m_filteredOut;
+    std::set<int> m_dependencyIds;
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);

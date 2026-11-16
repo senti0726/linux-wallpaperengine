@@ -1446,6 +1446,10 @@ void CImage::render () {
     }
 
     if (!this->getImage ().visible->value->getBool ()) {
+	// a hidden layer another object lists in "dependencies" still feeds that object's shaders
+	if (this->getScene ().isDependency (this->getId ())) {
+	    this->renderHiddenDependency ();
+	}
 	return;
     }
 
@@ -1487,6 +1491,38 @@ void CImage::render () {
 #if !NDEBUG
     glPopDebugGroup ();
 #endif /* DEBUG */
+}
+
+void CImage::renderHiddenDependency () {
+    // WE draws a hidden dependency offscreen: its passes run into its own composite targets and nothing
+    // reaches the scene (setupPasses kept the last pass off the scene, as the layer was hidden at setup)
+    if (this->m_passes.empty () || this->m_passes.back ()->getDestination () == this->getScene ().getFBO ()) {
+	return;
+    }
+
+    // alpha included, the composite is sampled as a texture
+    glColorMask (true, true, true, true);
+    this->updateColor4 ();
+
+    if (this->m_hasPuppetMesh) {
+	this->updatePuppetAnimation ();
+    }
+
+    for (Effects::CPass* pass : this->m_passes) {
+	pass->render ();
+    }
+
+    // dependents sample _rt_imageLayerComposite_<id>_a by name, and the ping-pong may have ended on _b
+    const std::shared_ptr<const CFBO> result = this->m_passes.back ()->getDestination ();
+
+    if (result != this->m_mainFBO && (result == this->m_subFBO)) {
+	const auto w = static_cast<GLint> (result->getRealWidth ());
+	const auto h = static_cast<GLint> (result->getRealHeight ());
+
+	glBindFramebuffer (GL_READ_FRAMEBUFFER, result->getFramebuffer ());
+	glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_mainFBO->getFramebuffer ());
+	glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
 }
 
 const float& CImage::getBrightness () const { return this->m_image.brightness->value->getFloat (); }

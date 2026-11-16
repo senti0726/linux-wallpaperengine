@@ -69,6 +69,8 @@ public:
 
 protected:
     void setupPasses ();
+    /** runs a hidden layer's passes into its composite target for the objects that depend on it */
+    void renderHiddenDependency ();
 
     void updateScreenSpacePosition ();
 

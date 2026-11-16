@@ -118,6 +118,14 @@ CScene::CScene (
 	glClearColor (clearColor.r, clearColor.g, clearColor.b, 1.0f);
     }
 
+    for (const auto& object : scene->objects) {
+	for (const auto& dep : object->dependencies) {
+	    if (dep != object->id) {
+		this->m_dependencyIds.insert (dep);
+	    }
+	}
+    }
+
     // create all objects based off their dependencies
     for (const auto& object : scene->objects) {
 	this->createObject (*object);
@@ -707,6 +715,8 @@ bool CScene::isHiddenByParent (const CObject& object) const {
 
     return false;
 }
+
+bool CScene::isDependency (const int id) const { return this->m_dependencyIds.contains (id); }
 
 bool CScene::isFilteredOut (const Object& object) const {
     const auto& only = this->getContext ().getApp ().getContext ().settings.render.onlyObjects;

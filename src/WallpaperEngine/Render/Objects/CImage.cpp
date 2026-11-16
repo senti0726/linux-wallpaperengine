@@ -160,6 +160,23 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("alpha", *image.alpha->value);
     this->registerProperty ("color", *image.color->value);
     this->registerProperty ("parallaxDepth", *image.parallaxDepth->value);
+
+    // scripts on an effect's constantshadervalues (3263183365's day/night blend: multiply, multiply2, multiply3
+    // each return a 0-1 weight from engine.timeOfDay). Never loaded before, so the constants stayed at their
+    // editor values. The passes bind the uniforms to these same DynamicValues, so running the script is enough
+    for (std::size_t e = 0; e < image.effects.size (); e++) {
+	const auto& overrides = image.effects[e]->passOverrides;
+	for (std::size_t p = 0; p < overrides.size (); p++) {
+	    for (const auto& [name, setting] : overrides[p]->constants) {
+		if (setting != nullptr && setting->value->getScriptSource ().has_value ()) {
+		    this->registerProperty (
+			"effects[" + std::to_string (e) + "].passes[" + std::to_string (p) + "]." + name, *setting->value
+		    );
+		}
+	    }
+	}
+    }
+
     this->updateColor4 ();
 
     // get scene width and height to calculate positions

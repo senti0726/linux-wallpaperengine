@@ -458,8 +458,25 @@ void ShaderUnit::parseComboConfiguration (const std::string& content, const int 
     try {
 	data = JSON::parse (content);
     } catch (const std::exception& e) {
-	sLog.error ("Cannot parse combo metadata in shader ", this->m_file, ": ", e.what ());
-	return;
+	// workshop shaders ship hand-broken lines ("options":{Color":0,...) that WE still takes: keep the two
+	// fields that matter here, the combo's name and its default
+	static const std::regex nameRe (R"re("combo"\s*:\s*"([^"]+)")re");
+	static const std::regex defaultRe (R"re("default"\s*:\s*(-?\d+)\s*[,}])re");
+	std::smatch name;
+
+	if (!std::regex_search (content, name, nameRe)) {
+	    sLog.error ("Cannot parse combo metadata in shader ", this->m_file, ": ", e.what ());
+	    return;
+	}
+
+	data = JSON::object ();
+	data["combo"] = name[1].str ();
+
+	if (std::smatch def; std::regex_search (content, def, defaultRe)) {
+	    data["default"] = std::stoi (def[1].str ());
+	}
+
+	sLog.out ("Malformed combo metadata for ", name[1].str (), " in shader ", this->m_file, ", name and default kept");
     }
     const auto combo = data.require<std::string> ("combo", "cannot parse combo information");
     // ignore type as it seems to be used only on the editor

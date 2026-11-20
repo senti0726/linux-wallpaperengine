@@ -51,6 +51,8 @@ public:
 	JSValue layer = JS_UNDEFINED;
 	/** update () threw once already: later throws stay quiet (one log line per script, not per frame) */
 	bool updateFailed = false;
+	/** the property is `angles`: scripts see and return degrees, the scene keeps radians */
+	bool degrees = false;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
@@ -71,6 +73,14 @@ public:
     JSValue dynamicToJs (DynamicValue& value) const;
     /** writes a script value into a property (a layer property assignment) */
     void jsToDynamic (JSValue value, DynamicValue& target) const;
+    /**
+     * dynamicToJs / jsToDynamic for a layer property. `angles` is radians in scene.json and in the fork,
+     * but degrees on the script side (WE's SceneScript; 3444535389's scripts convert atan2 with 180/PI,
+     * 3379048027's clock hand turns 3 per second): `degrees` converts both ways. The vector read is then
+     * a copy, so a component write (`layer.angles.z = 5`) does not reach the layer
+     */
+    JSValue propertyToJs (DynamicValue& value, bool degrees) const;
+    void jsToProperty (JSValue value, DynamicValue& target, bool degrees) const;
 
     /**
      * Evaluate a WallpaperEngine script's update() function.

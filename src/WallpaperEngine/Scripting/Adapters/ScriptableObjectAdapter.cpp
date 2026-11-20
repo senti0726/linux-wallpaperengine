@@ -145,22 +145,23 @@ ScriptableObjectAdapter::ScriptableObjectAdapter (ScriptEngine& engine, std::str
 
 // layer property accessors: data[0] = the DynamicValue, data[1] = the adapter. Live, so
 // `layer.origin.x = 5` and `layer.visible = false` reach the layer
-static JSValue layerproperty_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValueConst* data) {
+// magic 1 = `angles` (degrees on the script side, ScriptEngine::propertyToJs)
+static JSValue layerproperty_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int magic, JSValueConst* data) {
     int64_t value = 0, adapter = 0;
     JS_ToInt64 (ctx, &value, data [0]);
     JS_ToInt64 (ctx, &adapter, data [1]);
-    return reinterpret_cast<ScriptableObjectAdapter*> (adapter)->getEngine ().dynamicToJs (
-	*reinterpret_cast<DynamicValue*> (value)
+    return reinterpret_cast<ScriptableObjectAdapter*> (adapter)->getEngine ().propertyToJs (
+	*reinterpret_cast<DynamicValue*> (value), magic == 1
     );
 }
 
-static JSValue layerproperty_set (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+static JSValue layerproperty_set (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
     int64_t value = 0, adapter = 0;
     JS_ToInt64 (ctx, &value, data [0]);
     JS_ToInt64 (ctx, &adapter, data [1]);
     if (argc > 0) {
-	reinterpret_cast<ScriptableObjectAdapter*> (adapter)->getEngine ().jsToDynamic (
-	    argv [0], *reinterpret_cast<DynamicValue*> (value)
+	reinterpret_cast<ScriptableObjectAdapter*> (adapter)->getEngine ().jsToProperty (
+	    argv [0], *reinterpret_cast<DynamicValue*> (value), magic == 1
 	);
     }
     return JS_UNDEFINED;
@@ -293,9 +294,10 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 		JS_NewInt64 (ctx, reinterpret_cast<int64_t> (this)),
 	    };
 	    JSAtom atom = JS_NewAtom (ctx, name.c_str ());
+	    const int degrees = name == "angles" ? 1 : 0;
 	    JS_DefinePropertyGetSet (
-		ctx, result, atom, JS_NewCFunctionData (ctx, layerproperty_get, 0, 0, 2, data),
-		JS_NewCFunctionData (ctx, layerproperty_set, 1, 0, 2, data), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE
+		ctx, result, atom, JS_NewCFunctionData (ctx, layerproperty_get, 0, degrees, 2, data),
+		JS_NewCFunctionData (ctx, layerproperty_set, 1, degrees, 2, data), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE
 	    );
 	    JS_FreeAtom (ctx, atom);
 	}

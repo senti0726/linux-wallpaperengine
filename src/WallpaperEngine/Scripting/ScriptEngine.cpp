@@ -8,6 +8,7 @@
 #include "Modules/ScriptModule.h"
 #include "ScriptPropertiesObject.h"
 #include "ScriptableObject.h"
+#include "WallpaperEngine/Application/WallpaperApplication.h"
 #include "WallpaperEngine/Audio/AudioContext.h"
 #include "WallpaperEngine/Audio/Drivers/Recorders/PlaybackRecorder.h"
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
@@ -257,6 +258,35 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
     JS_DefinePropertyValueStr (
 	this->m_context, this->m_globalThis, "shared", JS_NewObject (this->m_context), JS_PROP_ENUMERABLE
     );
+
+    // while recording, Date follows the scene clock: the wall clock when the engine started plus scene time.
+    // A render runs slower than real time (Violet 3379048027 at 1080p: ~4x), so a script timing itself with
+    // Date.now () (3379048027's clock hand steps once per Date second) ran 4x fast and at uneven video times,
+    // and every recording came out different. Live, Date stays the real clock
+    if (this->m_scene.getContext ().getApp ().getContext ().settings.recording.record) {
+	const double wallMs = static_cast<double> (std::chrono::duration_cast<std::chrono::milliseconds> (
+	    std::chrono::system_clock::now ().time_since_epoch ()).count ());
+	JS_SetPropertyStr (
+	    this->m_context, this->m_globalThis, "__sceneNow",
+	    JS_NewCFunction (
+		this->m_context,
+		[] (JSContext* ctx, JSValueConst, int, JSValueConst*) -> JSValue {
+		    return JS_NewFloat64 (ctx, static_cast<double> (g_Time) * 1000.0);
+		},
+		"__sceneNow", 0
+	    )
+	);
+	const std::string shim = "(function(){ const R = Date; const base = " + std::to_string (wallMs)
+	    + " - __sceneNow (); const now = () => Math.floor (base + __sceneNow ());\n"
+	      "class SceneDate extends R { constructor (...a) { if (a.length === 0) super (now ()); else super (...a); }"
+	      " static now () { return now (); } }\n"
+	      "globalThis.Date = SceneDate; })();";
+	JSValue r = JS_Eval (this->m_context, shim.c_str (), shim.size (), "<scene-date>", JS_EVAL_TYPE_GLOBAL);
+	if (JS_IsException (r)) {
+	    logJSException (this->m_context, "<scene-date>");
+	}
+	JS_FreeValue (this->m_context, r);
+    }
 
     // engine.registerAudioBuffers (resolution): WE's live audio arrays (left, right, average), filled
     // in place every tick so a script can keep the object. 3326873240's clock, date and weekday scale
@@ -716,6 +746,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	LoadedModule {
 	    .value = currentValue,
 	    .module = JS_UNDEFINED,
+	    .degrees = key.starts_with ("angles_"),
 	}
     );
 
@@ -770,7 +801,8 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 
     // WE calls init (value) with the property's own value before the first update; the audio scale
     // scripts keep it as the size to scale (initialValue), which stayed undefined and made the scale NaN
-    JSValue initArgs[] = { this->dynamicToJs (currentValue) };
+    const bool degrees = inserted.first->second.degrees;
+    JSValue initArgs[] = { this->propertyToJs (currentValue, degrees) };
     JSValue initResult = this->call (module, 1, initArgs, "init");
     if (JS_IsException (initResult)) {
 	logJSException (this->m_context, key.c_str ());
@@ -809,7 +841,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 
     // check if there's an update method and run it
     this->feedAudio ();
-    JSValue args[] = { this->dynamicToJs (currentValue) };
+    JSValue args[] = { this->propertyToJs (currentValue, degrees) };
     JSValue result = this->call (module, 1, args, "update");
 
     ScopeGuard guard2 ([this, args, result] () {
@@ -826,11 +858,31 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	return;
     }
 
-    jsToDynamicValue (this->m_context, result, currentValue);
+    this->jsToProperty (result, currentValue, degrees);
 }
 
 void ScriptEngine::jsToDynamic (JSValue value, DynamicValue& target) const {
     jsToDynamicValue (this->m_context, value, target);
+}
+
+JSValue ScriptEngine::propertyToJs (DynamicValue& value, bool degrees) const {
+    if (!degrees || value.getType () != DynamicValue::Vec3) {
+	return this->dynamicToJs (value);
+    }
+    DynamicValue inDegrees (glm::degrees (value.getVec3 ()));
+    return this->m_adapters.vec3->instantiate (inDegrees, true);
+}
+
+void ScriptEngine::jsToProperty (JSValue value, DynamicValue& target, bool degrees) const {
+    if (!degrees) {
+	jsToDynamicValue (this->m_context, value, target);
+	return;
+    }
+    DynamicValue inDegrees (glm::degrees (target.getVec3 ()));
+    jsToDynamicValue (this->m_context, value, inDegrees);
+    if (inDegrees.getType () == DynamicValue::Vec3) {
+	target.update (glm::radians (inDegrees.getVec3 ()), DynamicValue::UpdateSource::Script);
+    }
 }
 
 void ScriptEngine::forgetObject (ScriptableObject& object) {
@@ -864,7 +916,7 @@ void ScriptEngine::tick () {
 	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, module.layer));
 	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", JS_DupValue (this->m_context, module.layer));
 
-	JSValue args[] = { this->dynamicToJs (module.value) };
+	JSValue args[] = { this->propertyToJs (module.value, module.degrees) };
 	JSValue result = this->call (module.module, 1, args, "update");
 	ScopeGuard guard ([result, args, this] () {
 	    JS_FreeValue (this->m_context, result);
@@ -886,7 +938,7 @@ void ScriptEngine::tick () {
 	    continue;
 	}
 
-	jsToDynamicValue (this->m_context, result, module.value);
+	this->jsToProperty (result, module.value, module.degrees);
     }
 }
 

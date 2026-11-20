@@ -203,6 +203,60 @@ template JSValue vector_property_get<2> (JSContext* ctx, JSValueConst obj_val, J
 template JSValue vector_property_get<3> (JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst receiver);
 template JSValue vector_property_get<4> (JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst receiver);
 
+// x, y, z, w as own enumerable properties. Only get/set were hooked, so a vector had no own keys:
+// `{ ...rotation }` copied nothing, and 3379048027's clock-hand script (`const r = { ...rotation }; r.z = ...;
+// return r`) returned an object without x and y, which was refused every frame (the hand never turned).
+// Object.keys, JSON.stringify and hasOwnProperty see the components the same way
+static int vector_component_index (JSContext* ctx, JSAtom atom) {
+    const char* name = JS_AtomToCString (ctx, atom);
+    if (name == nullptr) {
+	return -1;
+    }
+    int index = -1;
+    if (name [0] != '\0' && name [1] == '\0') {
+	switch (name [0]) {
+	    case 'x': index = 0; break;
+	    case 'y': index = 1; break;
+	    case 'z': index = 2; break;
+	    case 'w': index = 3; break;
+	    default: break;
+	}
+    }
+    JS_FreeCString (ctx, name);
+    return index;
+}
+
+template <int components>
+int vector_own_property (JSContext* ctx, JSPropertyDescriptor* desc, JSValueConst obj, JSAtom prop) {
+    const int index = vector_component_index (ctx, prop);
+    if (index < 0 || index >= components) {
+	return 0;
+    }
+    if (desc != nullptr) {
+	desc->flags = JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
+	desc->value = vector_property_get<components> (ctx, obj, prop, obj);
+	desc->getter = JS_UNDEFINED;
+	desc->setter = JS_UNDEFINED;
+    }
+    return 1;
+}
+
+template <int components>
+int vector_own_property_names (JSContext* ctx, JSPropertyEnum** ptab, uint32_t* plen, JSValueConst) {
+    static const char* names[] = { "x", "y", "z", "w" };
+    auto* tab = static_cast<JSPropertyEnum*> (js_malloc (ctx, sizeof (JSPropertyEnum) * components));
+    if (tab == nullptr) {
+	return -1;
+    }
+    for (int i = 0; i < components; i++) {
+	tab [i].is_enumerable = true;
+	tab [i].atom = JS_NewAtom (ctx, names [i]);
+    }
+    *ptab = tab;
+    *plen = components;
+    return 0;
+}
+
 template <int components>
 int vector_property_set (
     JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst val, JSValueConst receiver, int flags
@@ -879,6 +933,8 @@ VectorAdapter<components>::VectorAdapter (ScriptEngine& engine) :
     ObjectAdapter (engine), m_instanceId (++VectorAdapterInstanceId), m_name ("Vec" + std::to_string (components)),
     m_exoticMethods (
 	{
+	    .get_own_property = vector_own_property<components>,
+	    .get_own_property_names = vector_own_property_names<components>,
 	    .get_property = vector_property_get<components>,
 	    .set_property = vector_property_set<components>,
 	}

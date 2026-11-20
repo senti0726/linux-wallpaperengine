@@ -307,9 +307,14 @@ private:
 	std::unique_ptr<CParticle> system;
 	float probability;
 	uint32_t maxCount;
+	// "static": its own emitters, placed at the child's origin/angles/scale in the parent's object
+	// space, on the parent's clock; not tied to the parent's particles (3460798524's katakana columns)
+	bool isStatic;
     };
     std::vector<EventChild> m_children;
     CParticle* m_follow { nullptr }; // set on a child: the system whose particles it follows
+    CParticle* m_staticParent { nullptr }; // set on a static child: the system whose object space it lives in
+    glm::mat4 m_childLocal { 1.0f }; // a static child's origin/angles/scale in that space
     uint32_t m_nextUid { 0 };
 };
 } // namespace WallpaperEngine::Render::Objects

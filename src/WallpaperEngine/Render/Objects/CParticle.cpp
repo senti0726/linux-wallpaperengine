@@ -186,10 +186,16 @@ void CParticle::render () {
 	return;
     }
 
-    // an eventfollow child is stepped by its parent's update() and only draws here
-    if (m_follow != nullptr) {
+    // an eventfollow or static child is stepped by its parent's update() and only draws here
+    if (m_follow != nullptr || m_staticParent != nullptr) {
 	if (m_particleCount > 0 && m_particle.material) {
 	    m_useRopeRenderer ? renderRope () : renderSprites ();
+	}
+	// a static child's own eventfollow children (3460798524: each katakana column's trail)
+	if (m_staticParent != nullptr) {
+	    for (auto& child : m_children) {
+		child.system->render ();
+	    }
 	}
 	return;
     }
@@ -320,6 +326,9 @@ void CParticle::update (float dt) {
 	for (uint32_t i = firstNew; i < m_particleCount; i++) {
 	    m_particles[i].uid = ++m_nextUid;
 	    for (auto& child : m_children) {
+		if (child.isStatic) {
+		    continue;
+		}
 		if (child.probability < 1.0f
 		    && WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) >= child.probability) {
 		    continue;
@@ -348,7 +357,7 @@ void CParticle::update (float dt) {
 	    const auto& p = m_particles[i];
 	    if (!p.alive) continue;
 	    glm::vec4 c = m_mvpMatrix * glm::vec4 (p.position, 1.0f);
-	    fprintf (stderr, m_follow ? "PTRACEC %d %d %.3f %.3f %.1f %.1f\n" : "PTRACE %d %d %.3f %.3f %.1f %.1f\n", m_particle.id, i, m_time, p.age,
+	    fprintf (stderr, m_follow ? "PTRACEC %d %d %.3f %.3f %.1f %.1f\n" : m_staticParent ? "PTRACES %d %d %.3f %.3f %.1f %.1f\n" : "PTRACE %d %d %.3f %.3f %.1f %.1f\n", m_particle.id, i, m_time, p.age,
 		     (c.x / c.w * 0.5f + 0.5f) * 3840.0f, (0.5f - c.y / c.w * 0.5f) * 2160.0f);
 	}
     }
@@ -408,6 +417,10 @@ void CParticle::update (float dt) {
 	followParent ();
     }
     for (auto& child : m_children) {
+	if (child.isStatic) {
+	    // its emitters read its model matrix, which hangs off this one (also during starttime warm-up)
+	    child.system->updateMatrices ();
+	}
 	child.system->m_time = m_time;
 	child.system->update (dt);
     }
@@ -417,17 +430,30 @@ void CParticle::update (float dt) {
 
 void CParticle::setupChildren () {
     for (const auto& child : m_particle.children) {
-	if (child.type != "eventfollow" || !child.data || !child.data->material) {
+	const bool isStatic = child.type == "static";
+	if ((child.type != "eventfollow" && !isStatic) || !child.data || !child.data->material) {
 	    sLog.debug ("Particle child not drawn (type ", child.type, "): ", child.particleFile);
 	    continue;
 	}
 	auto system = std::make_unique<CParticle> (getScene (), *child.data);
-	system->m_follow = this;
+	if (isStatic) {
+	    // same order as updateMatrices: translate, rotate -z, y, -x, scale. Angles in radians like
+	    // the object's. Only x offsets with zero angles are checked so far (3460798524)
+	    glm::mat4 local = glm::translate (glm::mat4 (1.0f), child.origin);
+	    local = glm::rotate (local, -child.angles.z, glm::vec3 (0, 0, 1));
+	    local = glm::rotate (local, child.angles.y, glm::vec3 (0, 1, 0));
+	    local = glm::rotate (local, -child.angles.x, glm::vec3 (1, 0, 0));
+	    system->m_childLocal = glm::scale (local, child.scale);
+	    system->m_staticParent = this;
+	} else {
+	    system->m_follow = this;
+	}
 	system->setup ();
 	m_children.push_back ({
 	    .system = std::move (system),
 	    .probability = child.probability,
 	    .maxCount = child.maxCount > 0 ? static_cast<uint32_t> (child.maxCount) : DEFAULT_MAX_PARTICLES,
+	    .isStatic = isStatic,
 	});
     }
 }
@@ -2113,18 +2139,23 @@ void CParticle::updateMatrices () {
 	this->updateParticleRenderVars ();
 	return;
     }
-    glm::vec3 scale = m_particle.scale->value->getVec3 ();
-    glm::vec3 angles = m_particle.angles->value->getVec3 ();
+    if (m_staticParent != nullptr) {
+	// a static child: its own transform inside the parent's object space (parallax comes with it)
+	m_modelMatrix = m_staticParent->m_modelMatrix * m_childLocal;
+    } else {
+	glm::vec3 scale = m_particle.scale->value->getVec3 ();
+	glm::vec3 angles = m_particle.angles->value->getVec3 ();
 
-    m_modelMatrix = glm::mat4 (1.0f);
-    m_modelMatrix = glm::translate (m_modelMatrix, m_transformedOrigin);
-    this->applyParallaxToModelMatrix ();
+	m_modelMatrix = glm::mat4 (1.0f);
+	m_modelMatrix = glm::translate (m_modelMatrix, m_transformedOrigin);
+	this->applyParallaxToModelMatrix ();
 
-    // Negate X and Z rotations to account for Y-flipped coordinate system
-    m_modelMatrix = glm::rotate (m_modelMatrix, -angles.z, glm::vec3 (0, 0, 1));
-    m_modelMatrix = glm::rotate (m_modelMatrix, angles.y, glm::vec3 (0, 1, 0));
-    m_modelMatrix = glm::rotate (m_modelMatrix, -angles.x, glm::vec3 (1, 0, 0));
-    m_modelMatrix = glm::scale (m_modelMatrix, scale);
+	// Negate X and Z rotations to account for Y-flipped coordinate system
+	m_modelMatrix = glm::rotate (m_modelMatrix, -angles.z, glm::vec3 (0, 0, 1));
+	m_modelMatrix = glm::rotate (m_modelMatrix, angles.y, glm::vec3 (0, 1, 0));
+	m_modelMatrix = glm::rotate (m_modelMatrix, -angles.x, glm::vec3 (1, 0, 0));
+	m_modelMatrix = glm::scale (m_modelMatrix, scale);
+    }
     m_modelMatrixInverse = glm::inverse (m_modelMatrix);
 
     this->updateParticleViewProjection ();

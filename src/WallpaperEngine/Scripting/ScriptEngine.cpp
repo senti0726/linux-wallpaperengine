@@ -1,5 +1,7 @@
 #include "ScriptEngine.h"
 
+#include "WallpaperEngine/Data/Model/Property.h"
+
 #include "Adapters/ScriptableObjectAdapter.h"
 #include "Modules/ColorModule.h"
 #include "Modules/MathModule.h"
@@ -776,6 +778,35 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     JS_FreeValue (this->m_context, initResult);
     JS_FreeValue (this->m_context, initArgs[0]);
 
+    // WE calls applyUserProperties once at load, after init, with every user property (WE's own
+    // lib.sceneScript.d.ts: "called once initially when the wallpaper is loaded"), and likewise
+    // applyGeneralSettings. Scripts that set up state only there (3302695207's hover scale: `speed`
+    // and `newScale`) fed undefined into WEMath.mix every frame
+    {
+	JSValue userProps = JS_NewObject (this->m_context);
+	for (const auto& [name, property] : this->getScene ().getProperties ()) {
+	    if (property == nullptr) {
+		continue;
+	    }
+	    JS_SetPropertyStr (this->m_context, userProps, name.c_str (), this->dynamicToJs (*property));
+	}
+	JSValue upResult = this->call (module, 1, &userProps, "applyUserProperties");
+	if (JS_IsException (upResult)) {
+	    logJSException (this->m_context, (key + ".applyUserProperties").c_str ());
+	}
+	JS_FreeValue (this->m_context, upResult);
+	JS_FreeValue (this->m_context, userProps);
+
+	JSValue settings = JS_NewObject (this->m_context);
+	JS_SetPropertyStr (this->m_context, settings, "language", JS_NewString (this->m_context, "en-us"));
+	JSValue gsResult = this->call (module, 1, &settings, "applyGeneralSettings");
+	if (JS_IsException (gsResult)) {
+	    logJSException (this->m_context, (key + ".applyGeneralSettings").c_str ());
+	}
+	JS_FreeValue (this->m_context, gsResult);
+	JS_FreeValue (this->m_context, settings);
+    }
+
     // check if there's an update method and run it
     this->feedAudio ();
     JSValue args[] = { this->dynamicToJs (currentValue) };
@@ -866,12 +897,17 @@ void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media
     DynamicValue secondaryColorValue (glm::vec3 (0.0f, 0.0f, 0.0f));
     DynamicValue tertiaryColorValue (glm::vec3 (0.25f, 0.25f, 0.25f));
     DynamicValue highContrastColorValue (glm::vec3 (1.0f, 1.0f, 1.0f));
+    // WE's MediaThumbnailEvent also has textColor (lib.sceneScript.d.ts); without it 3302695207's Audio Bars
+    // colour script threw on `event.textColor.subtract`. Its no-thumbnail value is not checked in real WE:
+    // the high-contrast white is used
+    DynamicValue textColorValue (glm::vec3 (1.0f, 1.0f, 1.0f));
 
     // TODO: PROCESS THESE COLORS INSTEAD OF HARDCODING THEM
     JSValue primaryColor = this->m_adapters.vec3->instantiate (primaryColorValue, true);
     JSValue secondaryColor = this->m_adapters.vec3->instantiate (secondaryColorValue, true);
     JSValue tertiaryColor = this->m_adapters.vec3->instantiate (tertiaryColorValue, true);
     JSValue highContrastColor = this->m_adapters.vec3->instantiate (highContrastColorValue, true);
+    JSValue textColor = this->m_adapters.vec3->instantiate (textColorValue, true);
 
     JSValue propertiesEvent = JS_NewObject (ctx);
 
@@ -896,6 +932,7 @@ void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media
     JS_SetPropertyStr (ctx, mediaThumbnailEvent, "secondaryColor", secondaryColor);
     JS_SetPropertyStr (ctx, mediaThumbnailEvent, "tertiaryColor", tertiaryColor);
     JS_SetPropertyStr (ctx, mediaThumbnailEvent, "highContrastColor", highContrastColor);
+    JS_SetPropertyStr (ctx, mediaThumbnailEvent, "textColor", textColor);
 
     JSValue propertiesArgs[] = { propertiesEvent };
     JSValue playbackArgs[] = { playbackEvent };

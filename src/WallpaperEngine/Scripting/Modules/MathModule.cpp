@@ -1,5 +1,8 @@
 #include "MathModule.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 
 using namespace WallpaperEngine::Scripting::Modules;
@@ -12,44 +15,43 @@ std::map<uint32_t, MathModule&> mathModules;
 
 int wemath_init (JSContext* ctx, JSModuleDef* m);
 
-JSValue wemath_smoothstep (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
-    if (argc != 3) {
-	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
+// WE's WEMath is plain JS (assets/scripts/jsmodules/wemath.js): no argument checks, so a missing or
+// undefined argument gives NaN instead of a throw. The fork threw "bad call" on anything not a number
+static double wemath_arg (JSContext* ctx, int argc, JSValueConst* argv, int i, bool& failed) {
+    double v = NAN;
+    if (i < argc && JS_ToFloat64 (ctx, &v, argv[i]) < 0) {
+	failed = true;
     }
-
-    if (!JS_IsNumber (argv[0]) || !JS_IsNumber (argv[1]) || !JS_IsNumber (argv[2])) {
-	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
-    }
-
-    double edge0 = 0.0f;
-    double edge1 = 1.0f;
-    double x = 0.0f;
-
-    JS_ToFloat64 (ctx, &edge0, argv[0]);
-    JS_ToFloat64 (ctx, &edge1, argv[1]);
-    JS_ToFloat64 (ctx, &x, argv[2]);
-
-    return JS_NewFloat64 (ctx, glm::smoothstep (edge0, edge1, x));
+    return v;
 }
 
+// smoothStep (min, max, v): x = clamp ((v - min) / (max - min), 0, 1); x * x * (3 - 2 * x)
+JSValue wemath_smoothstep (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
+    bool failed = false;
+    const double edge0 = wemath_arg (ctx, argc, argv, 0, failed);
+    const double edge1 = wemath_arg (ctx, argc, argv, 1, failed);
+    const double v = wemath_arg (ctx, argc, argv, 2, failed);
+    if (failed) {
+	return JS_EXCEPTION;
+    }
+    // Math.max (0, Math.min (1, NaN)) is NaN in JS, as fmax/fmin would not be
+    double x = (v - edge0) / (edge1 - edge0);
+    if (!std::isnan (x)) {
+	x = std::max (0.0, std::min (1.0, x));
+    }
+    return JS_NewFloat64 (ctx, x * x * (3 - 2 * x));
+}
+
+// mix (a, b, v): a + (b - a) * v
 JSValue wemath_mix (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
-    if (argc != 3) {
-	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
+    bool failed = false;
+    const double a = wemath_arg (ctx, argc, argv, 0, failed);
+    const double b = wemath_arg (ctx, argc, argv, 1, failed);
+    const double v = wemath_arg (ctx, argc, argv, 2, failed);
+    if (failed) {
+	return JS_EXCEPTION;
     }
-
-    if (!JS_IsNumber (argv[0]) || !JS_IsNumber (argv[1]) || !JS_IsNumber (argv[2])) {
-	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
-    }
-
-    double a = 0.0f;
-    double b = 1.0f;
-    double value = 0.0f;
-
-    JS_ToFloat64 (ctx, &a, argv[0]);
-    JS_ToFloat64 (ctx, &b, argv[1]);
-    JS_ToFloat64 (ctx, &value, argv[2]);
-
-    return JS_NewFloat64 (ctx, glm::mix (a, b, value));
+    return JS_NewFloat64 (ctx, a + (b - a) * v);
 }
 
 MathModule::MathModule (ScriptEngine& engine) : ScriptModule (engine, "WEMath", wemath_init) {

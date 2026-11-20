@@ -1279,8 +1279,10 @@ void CImage::setup () {
 	));
 	// this pass only blends the finished layer onto the scene: the object's colour was already used (a
 	// solid layer's fill, an image's tint). Multiplying by it again turned 3326873240's white component
-	// bars (2089: additive, colour scripted to black, bars drawn white over it) into the static colour
-	this->m_neutralColor4 = { 1.0f, 1.0f, 1.0f, this->getColor4 ().w };
+	// bars (2089: additive, colour scripted to black, bars drawn white over it) into the static colour.
+	// The object's alpha too: the first pass already multiplied by g_Color4.w, so keeping it here made the
+	// opacity alpha squared (3302695207's "snow5" tint, alpha 0.54, blended at 0.29; WE measured 0.54)
+	this->m_neutralColor4 = { 1.0f, 1.0f, 1.0f, 1.0f };
 	this->m_passes.back ()->addUniform ("g_Color4", &this->m_neutralColor4);
     }
 
@@ -1540,7 +1542,6 @@ const glm::vec4& CImage::getColor4 () const { return this->m_color4; }
 // layer (alpha bound to a 0 slider) came out opaque and blacked out the whole scene
 void CImage::updateColor4 () {
     this->m_color4 = glm::vec4 (this->m_image.color->value->getVec3 (), this->m_image.alpha->value->getFloat ());
-    this->m_neutralColor4.w = this->m_color4.w;
 }
 
 const glm::vec3& CImage::getCompositeColor () const { return this->m_image.color->value->getVec3 (); }
@@ -1748,6 +1749,12 @@ glm::vec2 CImage::getSize () const {
 	return this->getImage ().size;
     }
     if (this->m_texture == nullptr) {
+	return this->getImage ().size;
+    }
+    // A solid layer is the size the scene declares, whatever texture its material binds: 3302695207's
+    // "snow5" (solid_instance_model, material texture util/white = 32x32, size 2000x2000) came out a
+    // 141x100 grey square instead of the full-screen white tint WE draws
+    if (this->getImage ().model->solidlayer && this->getImage ().size.x > 0.0f && this->getImage ().size.y > 0.0f) {
 	return this->getImage ().size;
     }
     // A video texture can be encoded smaller than the layer: 3448877775's left curtain is a 960x1008 MP4

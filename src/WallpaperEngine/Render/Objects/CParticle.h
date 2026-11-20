@@ -246,7 +246,7 @@ private:
     bool isWorldSpace () const { return (m_particle.flags & 1) != 0; }
     void updateDrawMatrices ();
     glm::mat4 m_viewProjectionMatrix { 1.0f };
-    glm::vec3 m_orientationUp { 0.0f, 1.0f, 0.0f };
+    glm::vec3 m_orientationUp { 0.0f, -1.0f, 0.0f };
     glm::vec3 m_orientationRight { 1.0f, 0.0f, 0.0f };
     glm::vec3 m_orientationForward { 0.0f, 0.0f, 1.0f };
     glm::vec3 m_viewUp { 0.0f, 1.0f, 0.0f };

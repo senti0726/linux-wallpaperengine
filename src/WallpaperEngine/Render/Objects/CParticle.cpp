@@ -2216,7 +2216,11 @@ void CParticle::updateMatrices () {
     m_mvpMatrix = m_viewProjectionMatrix * m_modelMatrix;
     m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
 
-    m_orientationUp = glm::vec3 (0.0f, 1.0f, 0.0f);
+    // The fork's particle space is y-down on screen (origins, velocities and gravity have their y
+    // negated). WE's genericparticle shader puts the texture's top row toward g_OrientationUp, so with
+    // +y every sprite was drawn upside down and rotation.z turned the wrong way: 3460798524's DBEffect
+    // aura hung down from below the screen instead of rising over it, and its katakana were inverted
+    m_orientationUp = glm::vec3 (0.0f, -1.0f, 0.0f);
     m_orientationRight = glm::vec3 (1.0f, 0.0f, 0.0f);
     m_orientationForward = glm::vec3 (0.0f, 0.0f, 1.0f);
     m_viewUp = glm::vec3 (0.0f, 1.0f, 0.0f);

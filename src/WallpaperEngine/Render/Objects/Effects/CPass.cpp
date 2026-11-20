@@ -207,6 +207,9 @@ void CPass::setupRenderTexture () {
     if (texture0 != nullptr) {
 	this->m_texture0Resolution = *texture0->getResolution ();
     }
+    if (this->m_hasTexture0ResolutionOverride) {
+	this->m_texture0Resolution = this->m_texture0ResolutionOverride;
+    }
 
     // used in animations when one of the frames is vertical instead of horizontal
     // rotation with translation = origin and end of the image to display

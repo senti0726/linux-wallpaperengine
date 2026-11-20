@@ -146,6 +146,7 @@ void CParticle::setup () {
 	m_spritesheetFrames = static_cast<int> (texture->getSpritesheetFrames ());
 	m_spritesheetDuration = texture->getSpritesheetDuration ();
     }
+    setupSpritesheetGeometry ();
 
     setupEmitters ();
     setupInitializers ();
@@ -1873,6 +1874,30 @@ OperatorFunc CParticle::createOscillatePositionOperator (const OscillatePosition
 
 // ========== RENDERING ==========
 
+void CParticle::setupSpritesheetGeometry () {
+    const auto texture = getTexture ();
+    if (!texture || m_spritesheetFrames <= 0 || m_spritesheetCols <= 0 || m_spritesheetRows <= 0) {
+	return;
+    }
+    // resolution: xy = GL texture, zw = the frame size for an animated (TEXS) texture, the image
+    // size otherwise. 3460798524's katakana sheet is 9x8 cells of 50 px = 450x400 inside 512x512
+    const glm::vec4 res = *texture->getResolution ();
+    if (res.x <= 0.0f || res.y <= 0.0f) {
+	return;
+    }
+    const glm::vec2 cols (static_cast<float> (m_spritesheetCols), static_cast<float> (m_spritesheetRows));
+    m_spritesheetCell = texture->isAnimated () ? glm::vec2 (res.z, res.w) : glm::vec2 (res.z, res.w) / cols;
+    m_spritesheetAtlas = m_spritesheetCell * cols;
+    // the GL texture as uploaded: a PNG/JPEG-backed .tex is decoded to its image size (CTexture
+    // uploads the mip as stbi gives it), so the header's padded size in res.xy is not what the
+    // shader samples. 3373818743's bird sheet is a 1603x616 PNG in a "2048x1024" header and drew
+    // chopped blocks with res.xy; CPass's sprite-animation UVs already use this size
+    m_spritesheetTexture = glm::vec2 (texture->getTextureWidth (0), texture->getTextureHeight (0));
+    if (m_spritesheetCell.x <= 0.0f || m_spritesheetCell.y <= 0.0f) {
+	m_spritesheetCell = m_spritesheetAtlas = m_spritesheetTexture = glm::vec2 (0.0f);
+    }
+}
+
 void CParticle::setupPass () {
     if (!m_particle.material || !m_particle.material->material || m_particle.material->material->passes.empty ()) {
 	sLog.error ("No valid material for particle ", m_particle.name);
@@ -1889,6 +1914,12 @@ void CParticle::setupPass () {
     }
     if (m_spritesheetFrames > 0) {
 	m_passOverride->combos["SPRITESHEET"] = 1;
+	// WE's frame math (common_particles.h ComputeSpriteFrame) walks cells of g_RenderVar1.xy
+	// texture-UV units and wraps rows at 1.0; when the sheet does not fill the padded texture's
+	// width it needs this combo to wrap at the unpadded width instead
+	if (m_spritesheetAtlas.x > 0.0f && std::abs (m_spritesheetAtlas.x - m_spritesheetTexture.x) > 0.5f) {
+	    m_passOverride->combos["SPRITESHEETBLENDNPOT"] = 1;
+	}
     }
     if (m_useTrailRenderer) {
 	m_passOverride->combos["TRAILRENDERER"] = 1;
@@ -2204,6 +2235,18 @@ void CParticle::updateParticleRenderVars () {
     if (m_spritesheetFrames > 0 && m_spritesheetCols > 0 && m_spritesheetRows > 0) {
 	float frameWidth = 1.0f / static_cast<float> (m_spritesheetCols);
 	float frameHeight = 1.0f / static_cast<float> (m_spritesheetRows);
+	// one cell in UV of the padded GL texture, as WE passes it. 1/cols was right only for a sheet
+	// that fills its texture: 3460798524's 450x400 sheet in 512x512 drew a quarter of four
+	// neighbouring glyphs per particle
+	if (m_spritesheetCell.x > 0.0f) {
+	    frameWidth = m_spritesheetCell.x / m_spritesheetTexture.x;
+	    frameHeight = m_spritesheetCell.y / m_spritesheetTexture.y;
+	    if (m_pass != nullptr) {
+		m_pass->setTexture0ResolutionOverride (
+		    glm::vec4 (m_spritesheetTexture, m_spritesheetAtlas)
+		);
+	    }
+	}
 	float textureRatio = 1.0f;
 	if (const auto texture = getTexture ()) {
 	    // Use atlas dimensions (from resolution vec4) for textureRatio, NOT getRealWidth/Height

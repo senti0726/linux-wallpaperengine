@@ -258,6 +258,12 @@ private:
     int m_spritesheetRows { 0 };
     int m_spritesheetFrames { 0 };
     float m_spritesheetDuration { 1.0f };
+    // a spritesheet's cell size and unpadded atlas size in texels (the GL texture is padded to a
+    // power of two around it); see setupSpritesheetGeometry
+    glm::vec2 m_spritesheetCell { 0.0f };
+    glm::vec2 m_spritesheetAtlas { 0.0f };
+    glm::vec2 m_spritesheetTexture { 0.0f };
+    void setupSpritesheetGeometry ();
 
     // Material shader constants
     float m_overbright { 1.0f };

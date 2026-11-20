@@ -32,6 +32,12 @@ public:
     ~CPass ();
 
     void render ();
+    // a particle drawing a padded spritesheet gives the shader the unpadded atlas size in zw (WE's
+    // SPRITESHEETBLENDNPOT path reads it), not the texture's own frame size
+    void setTexture0ResolutionOverride (const glm::vec4& resolution) {
+	m_texture0ResolutionOverride = resolution;
+	m_hasTexture0ResolutionOverride = true;
+    }
 
     void setDestination (std::shared_ptr<const CFBO> drawTo);
     [[nodiscard]] const std::shared_ptr<const CFBO>& getDestination () const { return this->m_drawTo; }
@@ -202,6 +208,8 @@ private:
     std::shared_ptr<const TextureProvider> m_input = nullptr;
     std::shared_ptr<const TextureProvider> m_previousInput = nullptr;
     glm::vec4 m_texture0Resolution = {};
+    glm::vec4 m_texture0ResolutionOverride = {};
+    bool m_hasTexture0ResolutionOverride = false;
 
     GLuint m_programID;
 

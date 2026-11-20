@@ -280,9 +280,18 @@ void TextureParser::parseAnimations (Texture& header, const BinaryReader& file) 
 	float frameHeight = firstFrame.height1;
 
 	if (frameWidth > 0.0f && frameHeight > 0.0f) {
-	    const uint32_t cols = static_cast<uint32_t> (std::round (static_cast<double> (header.width) / frameWidth));
-	    const uint32_t rows
-		= static_cast<uint32_t> (std::round (static_cast<double> (header.height) / frameHeight));
+	    // the grid the frames actually cover, not the padded texture: 2478413376's bird sheet is
+	    // 8x3 frames of 200x205 in 2048x1024, and texture/frame gave 10x5, which put phantom
+	    // columns past the image and mis-stepped every frame once cells became exact (session 39)
+	    float extentX = 0.0f, extentY = 0.0f;
+	    for (const auto& frame : header.frames) {
+		extentX = std::max (extentX, frame->x + frame->width1);
+		extentY = std::max (extentY, frame->y + frame->height1);
+	    }
+	    const double gridW = extentX > 0.0f ? extentX : static_cast<double> (header.width);
+	    const double gridH = extentY > 0.0f ? extentY : static_cast<double> (header.height);
+	    const uint32_t cols = static_cast<uint32_t> (std::round (gridW / frameWidth));
+	    const uint32_t rows = static_cast<uint32_t> (std::round (gridH / frameHeight));
 	    const uint32_t frameCount = static_cast<uint32_t> (header.frames.size ());
 
 	    // Only populate spritesheet metadata if the inferred grid can actually hold all frames

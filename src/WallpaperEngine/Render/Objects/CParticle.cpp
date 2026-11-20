@@ -67,6 +67,11 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     // operator values), never to maxcount (decompile, wallpaper/PROGRESS.md session 15)
     m_maxParticles = (particle.maxCount > 0) ? particle.maxCount : DEFAULT_MAX_PARTICLES;
 
+    resizePool (m_maxParticles);
+}
+
+void CParticle::resizePool (uint32_t count) {
+    m_maxParticles = count;
     m_particles.resize (m_maxParticles);
 
     // Calculate buffer sizes based on renderer type
@@ -317,8 +322,10 @@ void CParticle::update (float dt) {
 	}
     }
 
-    // Emit particles (an eventfollow child emits only when its parent spawns, see spawnFollowing)
-    if (m_follow == nullptr) {
+    // Emit particles (an eventfollow child emits from each live parent particle, see emitFollowing)
+    if (m_follow != nullptr) {
+	emitFollowing (dt);
+    } else {
 	const uint32_t firstNew = m_particleCount;
 	for (auto& emitter : m_emitters) {
 	    emitter (m_particles, m_particleCount, dt);
@@ -333,10 +340,11 @@ void CParticle::update (float dt) {
 		    && WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) >= child.probability) {
 		    continue;
 		}
-		if (child.system->m_particleCount >= child.maxCount) {
+		// a child's maxcount caps how many parent particles it follows at once
+		if (child.system->m_followers.size () >= child.maxCount) {
 		    continue;
 		}
-		child.system->spawnFollowing (m_particles[i]);
+		child.system->m_followers.push_back ({ .uid = m_particles[i].uid, .emitters = child.system->m_emitters });
 	    }
 	}
     }
@@ -447,6 +455,11 @@ void CParticle::setupChildren () {
 	    system->m_staticParent = this;
 	} else {
 	    system->m_follow = this;
+	    // one emitter set per followed parent particle, each with the child's own maxcount
+	    const uint32_t instances = std::min (
+		child.maxCount > 0 ? static_cast<uint32_t> (child.maxCount) : DEFAULT_MAX_PARTICLES, m_maxParticles
+	    );
+	    system->resizePool (system->m_maxParticles * std::max (1u, instances));
 	}
 	system->setup ();
 	m_children.push_back ({
@@ -458,28 +471,68 @@ void CParticle::setupChildren () {
     }
 }
 
-void CParticle::spawnFollowing (const ParticleInstance& parent) {
-    const uint32_t firstNew = m_particleCount;
-    // each emitter fresh, as if this system had just started: an eventfollow preset is an
-    // "instantaneous" burst (shootingstarglow: one halo) per parent particle
-    for (const auto& emitter : m_emitters) {
-	EmitterFunc burst = emitter;
-	burst (m_particles, m_particleCount, 0.0f);
-    }
-    for (uint32_t i = firstNew; i < m_particleCount; i++) {
-	auto& p = m_particles[i];
-	p.followUid = parent.uid;
-	p.followOffset = p.position;
-	p.position = parent.position + p.followOffset;
-	static const bool kTint = getenv ("WPE_CHILD_TINT") != nullptr;
-	if (kTint) {
-	    p.color = p.initial.color = glm::vec3 (1.0f, 0.0f, 0.0f);
+// WPE_EF_MODEL picks how a follower particle moves once spawned (a = pinned to its parent at an
+// offset its own movement integrates, b = parent's velocity added at spawn then free, c = free)
+static char efModel () {
+    static const char m = [] {
+	const char* e = getenv ("WPE_EF_MODEL");
+	return e && *e ? *e : 'a';
+    }();
+    return m;
+}
+
+void CParticle::emitFollowing (float dt) {
+    // WE eventfollow: the child's emitters run at each live parent particle, every frame, each
+    // copy on its own clock (rate emitters make trails, an instantaneous one a single halo)
+    const auto& parents = m_follow->m_particles;
+    const uint32_t parentCount = m_follow->m_particleCount;
+    const uint32_t perInstance = m_particle.maxCount > 0 ? m_particle.maxCount : DEFAULT_MAX_PARTICLES;
+    static const bool kTint = getenv ("WPE_CHILD_TINT") != nullptr;
+    for (size_t f = 0; f < m_followers.size ();) {
+	auto& follower = m_followers[f];
+	const ParticleInstance* parent = nullptr;
+	for (uint32_t j = 0; j < parentCount; j++) {
+	    if (parents[j].uid == follower.uid && parents[j].isAlive ()) {
+		parent = &parents[j];
+		break;
+	    }
 	}
+	if (parent == nullptr) {
+	    m_followers.erase (m_followers.begin () + static_cast<long> (f));
+	    continue;
+	}
+	uint32_t live = 0;
+	for (uint32_t i = 0; i < m_particleCount; i++) {
+	    live += m_particles[i].followUid == follower.uid ? 1 : 0;
+	}
+	if (live < perInstance) {
+	    const uint32_t firstNew = m_particleCount;
+	    for (auto& emitter : follower.emitters) {
+		emitter (m_particles, m_particleCount, dt);
+	    }
+	    for (uint32_t i = firstNew; i < m_particleCount; i++) {
+		auto& p = m_particles[i];
+		p.followUid = follower.uid;
+		p.followOffset = parent->position;
+		p.position += parent->position;
+		if (efModel () == 'b') {
+		    p.velocity += parent->velocity;
+		}
+		if (kTint) {
+		    p.color = p.initial.color = glm::vec3 (1.0f, 0.0f, 0.0f);
+		}
+	    }
+	}
+	f++;
     }
 }
 
 void CParticle::followParent () {
-    // pin each particle to its parent particle; it goes when the parent does
+    // model a: carry each particle along by its parent's movement since the last frame (followOffset
+    // holds the parent's position then), and drop it when the parent goes. b and c leave it free
+    if (efModel () != 'a') {
+	return;
+    }
     const auto& parents = m_follow->m_particles;
     const uint32_t parentCount = m_follow->m_particleCount;
     uint32_t writeIdx = 0;
@@ -488,7 +541,8 @@ void CParticle::followParent () {
 	bool found = false;
 	for (uint32_t j = 0; j < parentCount; j++) {
 	    if (parents[j].uid == p.followUid && parents[j].isAlive ()) {
-		p.position = parents[j].position + p.followOffset;
+		p.position += parents[j].position - p.followOffset;
+		p.followOffset = parents[j].position;
 		found = true;
 		break;
 	    }

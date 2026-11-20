@@ -75,7 +75,8 @@ struct ParticleInstance {
     bool alive { false };
 
     // eventfollow children: uid is this particle's spawn number (0 = none); a child particle pins
-    // itself to the parent particle whose uid is followUid, at followOffset from it
+    // itself to the parent particle whose uid is followUid; followOffset is that parent's position
+    // as of the last frame (see CParticle::followParent)
     uint32_t uid { 0 };
     uint32_t followUid { 0 };
     glm::vec3 followOffset { 0.0f };
@@ -187,7 +188,8 @@ protected:
 
     // eventfollow children (WE "children" type eventfollow, e.g. the shootingstarglow head on each meteor)
     void setupChildren ();
-    void spawnFollowing (const ParticleInstance& parent);
+    void emitFollowing (float dt);
+    void resizePool (uint32_t count);
     void followParent ();
 
 private:
@@ -313,6 +315,11 @@ private:
     };
     std::vector<EventChild> m_children;
     CParticle* m_follow { nullptr }; // set on a child: the system whose particles it follows
+    struct Follower {
+	uint32_t uid; // the parent particle
+	std::vector<EmitterFunc> emitters; // copies of m_emitters, each with its own timers
+    };
+    std::vector<Follower> m_followers;
     CParticle* m_staticParent { nullptr }; // set on a static child: the system whose object space it lives in
     glm::mat4 m_childLocal { 1.0f }; // a static child's origin/angles/scale in that space
     uint32_t m_nextUid { 0 };

@@ -22,18 +22,15 @@ float bezierAt (const TimelineKey& a, const TimelineKey& b, float frame) {
     if (span <= 0.0f) {
 	return b.value;
     }
-    if (!a.frontEnabled && !b.backEnabled) {
-	return a.value + (b.value - a.value) * ((frame - a.frame) / span);
-    }
-    // cubic bezier through the handles (frame, value offsets), solved for x = frame by bisection
+    // WE's rule (wallpaper64 timeline sampler, 2026-11-20): cubic bezier through the handles, solved
+    // for x = frame; handle x is a fraction of HALF the gap between the two keys (unclamped, authors
+    // store [-1, 1]: x = +-1 puts both handles on the midpoint), handle y a plain value offset; a
+    // disabled handle is a zero offset (both disabled = straight line)
+    const float half = 0.5f * span;
     const glm::vec2 p0 { a.frame, a.value };
     const glm::vec2 p3 { b.frame, b.value };
-    // handle x is a fraction of the gap to the neighbouring key (authors' handles sit in [-1, 1]:
-    // 3233141951's fades), y a value offset; clamped so the curve stays a function of the frame
-    const glm::vec2 p1 = a.frontEnabled ? glm::vec2 { p0.x + glm::clamp (a.front.x, 0.0f, 1.0f) * span, p0.y + a.front.y }
-					: p0 + (p3 - p0) / 3.0f;
-    const glm::vec2 p2 = b.backEnabled ? glm::vec2 { p3.x + glm::clamp (b.back.x, -1.0f, 0.0f) * span, p3.y + b.back.y }
-				       : p3 - (p3 - p0) / 3.0f;
+    const glm::vec2 p1 = a.frontEnabled ? glm::vec2 { p0.x + a.front.x * half, p0.y + a.front.y } : p0;
+    const glm::vec2 p2 = b.backEnabled ? glm::vec2 { p3.x + b.back.x * half, p3.y + b.back.y } : p3;
     auto at = [&] (float t) {
 	const float u = 1.0f - t;
 	return u * u * u * p0 + 3.0f * u * u * t * p1 + 3.0f * u * t * t * p2 + t * t * t * p3;
@@ -55,20 +52,20 @@ float TimelineAnimation::sample (size_t c, float frame) const {
     if (keys.size () == 1) {
 	return keys.front ().value;
     }
-    if (frame < keys.front ().frame) {
-	if (!this->wrapLoop || this->length <= 0.0f) {
-	    return keys.front ().value;
-	}
-	TimelineKey last = keys.back ();
-	last.frame -= this->length;
-	return bezierAt (last, keys.front (), frame);
+    if (frame <= keys.front ().frame) {
+	// WE holds the first key's value before it (no backwards wrap)
+	return keys.front ().value;
     }
     if (frame >= keys.back ().frame) {
 	if (!this->wrapLoop || this->length <= 0.0f) {
 	    return keys.back ().value;
 	}
+	// WE appends a key at frame = length with the first key's value, its back handle the mirror
+	// of the first key's front handle
 	TimelineKey first = keys.front ();
-	first.frame += this->length;
+	first.frame = this->length;
+	first.backEnabled = first.frontEnabled;
+	first.back = -first.front;
 	return bezierAt (keys.back (), first, frame);
     }
     const auto next = std::upper_bound (

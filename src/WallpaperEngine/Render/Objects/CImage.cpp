@@ -857,11 +857,8 @@ std::vector<CImage::PuppetLayer> CImage::activePuppetLayers () const {
 	});
     }
 
-    // scenes without animation layers play the first animation
-    if (this->getImage ().animationLayers.empty () && !this->m_puppetAnimations.empty ()) {
-	layers.push_back ({ .animation = &this->m_puppetAnimations.front (), .rate = 1.0f, .weight = 1.0f, .additive = false });
-    }
-
+    // no animation layers in the scene = no animation: WE leaves the puppet in its bind pose even when the
+    // model carries animations (3302695207's witch; playing the first one dragged her off by its root track)
     return layers;
 }
 

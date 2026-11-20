@@ -11,9 +11,14 @@ using namespace WallpaperEngine::Scripting;
 ScriptableObject::ScriptableObject (Wallpapers::CScene& scene, const Object& object) : CObject (scene, object) {
     // register common dynamic values
     this->registerProperty ("origin", *object.origin->value);
-    this->registerProperty ("scale", *object.groupScale->value);
-    this->registerProperty ("angles", *object.groupAngles->value);
-    this->registerProperty ("visible", *object.groupVisible->value);
+    // images and particles keep their own scale/angles/visible (the copies the renderer reads) and register
+    // them in their constructors. Registered here first, the group copies won and a property script drove a
+    // value nothing draws: 3379048027's clock hand (280, angles script) never turned. Text and groups keep these
+    if (!object.is<Image> () && !object.is<Particle> ()) {
+	this->registerProperty ("scale", *object.groupScale->value);
+	this->registerProperty ("angles", *object.groupAngles->value);
+	this->registerProperty ("visible", *object.groupVisible->value);
+    }
 }
 
 DynamicValue& ScriptableObject::getProperty (const std::string& name) {

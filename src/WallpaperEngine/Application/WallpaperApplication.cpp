@@ -738,6 +738,16 @@ void WallpaperApplication::recordFrame () {
 	return;
     }
 
+    // errors left by the frame's draws are not the readback's: clear them first, or one bad draw per frame
+    // drops every frame and the record never finishes (2537500835, 2026-11-22); say so once
+    if (GLenum stale = glGetError (); stale != GL_NO_ERROR) {
+	static bool warned = false;
+	if (!warned) {
+	    sLog.error ("GL error ", stale, " left by the frame's draws (not the readback); the frame is still recorded");
+	    warned = true;
+	}
+	for (int i = 0; i < 32 && glGetError () != GL_NO_ERROR; i++) {}
+    }
     glBindFramebuffer (GL_FRAMEBUFFER, wallpaper->getWallpaperFramebuffer ());
     // the frame has to be complete before it can be read back
     glFinish ();

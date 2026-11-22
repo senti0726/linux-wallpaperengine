@@ -695,6 +695,10 @@ void CScene::renderHdrBloom () {
     // the soft knee under the threshold: "threshold smoothing" (bloomhdrfeather) as a fraction of it
     const float knee = std::max (threshold * bloom.hdrFeather, 0.00001f);
 
+    // the fullscreen triangles take gl_VertexID only, but a core context still needs a VAO bound: CText unbinds
+    // to 0 after drawing, and a scene with text (2537500835) then raised GL_INVALID_OPERATION on every bloom
+    // draw, which the recorder's readback check took as its own error, so the record never finished
+    glBindVertexArray (this->m_vaoBuffer);
     glDisable (GL_BLEND);
     glDisable (GL_DEPTH_TEST);
     glDisable (GL_CULL_FACE);

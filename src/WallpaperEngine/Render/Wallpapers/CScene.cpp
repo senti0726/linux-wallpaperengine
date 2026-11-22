@@ -359,6 +359,11 @@ void CScene::setupLightSlots () {
     for (auto* v : { &a.directionalColor, &a.directionalDirection }) {
 	v->assign (counts[Objects::CLight::Directional], glm::vec4 (0.0f));
     }
+    if (counts[Objects::CLight::Point] > 0) {
+	// unused slots: black and far away (a zero distance would make the shader's L / length(L) a NaN)
+	a.legacyPosition.assign (4, glm::vec3 (0.0f, 0.0f, 1.0e6f));
+	a.legacyColor.assign (3, glm::vec4 (0.0f));
+    }
     if (!this->m_lightSlots.empty ()) {
 	sLog.out (
 	    "Scene lights: ", counts[0], " point, ", counts[1], " spot, ", counts[2], " tube, ", counts[3],
@@ -410,6 +415,21 @@ void CScene::updateLights () {
 		a.directionalColor[slot] = glm::vec4 (radiance, radius);
 		a.directionalDirection[slot] = glm::vec4 (-light->getWorldDirection (), 0.0f);
 		break;
+	}
+
+	// genericimage2's 4-light model: the first four point lights. Its shader divides by d^2 and has no
+	// radius, so radius^2 is premultiplied here (generic*3's colour * radius^2 / d^2). Fitted on 2537500835
+	// against a Windows WE still: x1 beat x0.7 and x1.5 at every matched time (dotfiles docs/wallpaper/DECISIONS.md)
+	if (light->getKind () == Objects::CLight::Point && slot < 4) {
+	    const glm::vec3 c = radiance * radius * radius;
+	    a.legacyPosition[slot] = origin;
+	    if (slot < 3) {
+		a.legacyColor[slot] = glm::vec4 (c, a.legacyColor[slot].w);
+	    } else {
+		a.legacyColor[0].w = c.r;
+		a.legacyColor[1].w = c.g;
+		a.legacyColor[2].w = c.b;
+	    }
 	}
     }
 }

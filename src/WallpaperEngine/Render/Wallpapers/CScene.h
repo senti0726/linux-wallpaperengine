@@ -30,6 +30,11 @@ public:
 	std::vector<glm::vec4> spotColor, spotOrigin, spotDirection, spotExponent;
 	std::vector<glm::vec4> tubeColor, tubeOriginA, tubeOriginB;
 	std::vector<glm::vec4> directionalColor, directionalDirection;
+	/** genericimage2's fixed 4-light model (older lit layers): g_LightsPosition[4] (world xyz) and
+	 * g_LightsColorPremultiplied[3] (light i's rgb in [i].rgb, light 3's rgb in the three .w).
+	 * Sized only when the scene has point lights */
+	std::vector<glm::vec3> legacyPosition;
+	std::vector<glm::vec4> legacyColor;
 	[[nodiscard]] bool empty () const {
 	    return pointColor.empty () && spotColor.empty () && tubeColor.empty () && directionalColor.empty ();
 	}

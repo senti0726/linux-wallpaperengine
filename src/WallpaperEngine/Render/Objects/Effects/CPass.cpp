@@ -393,12 +393,12 @@ void CPass::setupRenderUniforms () {
 	    case Integer:
 		glUniform1iv (value->id, value->count, static_cast<const int*> (value->value));
 		break;
-	    // vec4 arrays (the light uniforms) carry their count; everything else is a single value
+	    // vec4/vec3 arrays (the light uniforms) carry their count; everything else is a single value
 	    case Vector4:
 		glUniform4fv (value->id, value->count, glm::value_ptr (*static_cast<const glm::vec4*> (value->value)));
 		break;
 	    case Vector3:
-		glUniform3fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec3*> (value->value)));
+		glUniform3fv (value->id, value->count, glm::value_ptr (*static_cast<const glm::vec3*> (value->value)));
 		break;
 	    case Vector2:
 		glUniform2fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec2*> (value->value)));
@@ -925,6 +925,12 @@ void CPass::setupUniforms () {
 	bindArray ("g_LTube_OriginB", lights.tubeOriginB);
 	bindArray ("g_LDirectional_Color", lights.directionalColor);
 	bindArray ("g_LDirectional_Direction", lights.directionalDirection);
+	bindArray ("g_LightsColorPremultiplied", lights.legacyColor);
+	if (!lights.legacyPosition.empty ()) {
+	    this->addUniform (
+		"g_LightsPosition", lights.legacyPosition.data (), static_cast<int> (lights.legacyPosition.size ())
+	    );
+	}
     }
     // register variables like brightness and alpha with some default value
     // by pointer, like g_Color4: alpha and colour are keyframe/script targets. Copied at setup they froze at
@@ -1161,8 +1167,8 @@ void CPass::addUniform (const std::string& name, glm::vec3 value) {
     this->addUniform (name, UniformType::Vector3, value);
 }
 
-void CPass::addUniform (const std::string& name, const glm::vec3* value) {
-    this->addUniform (name, UniformType::Vector3, value, 1);
+void CPass::addUniform (const std::string& name, const glm::vec3* value, int count) {
+    this->addUniform (name, UniformType::Vector3, value, count);
 }
 
 void CPass::addUniform (const std::string& name, const glm::vec3** value) {

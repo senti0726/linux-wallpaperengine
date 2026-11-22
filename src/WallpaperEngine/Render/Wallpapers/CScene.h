@@ -12,12 +12,30 @@ namespace WallpaperEngine::Render {
 class Camera;
 class CObject;
 }
+namespace WallpaperEngine::Render::Objects {
+class CLight;
+}
 
 namespace WallpaperEngine::Render::Wallpapers {
 using namespace WallpaperEngine::Data::Model;
 
 class CScene final : public CWallpaper {
 public:
+    /**
+     * The scene's lights packed as WE's uniform arrays, refreshed every frame. Sizes are fixed at load from
+     * the scene data (shaders compile against them before every light object exists)
+     */
+    struct LightArrays {
+	std::vector<glm::vec4> pointColor, pointOrigin;
+	std::vector<glm::vec4> spotColor, spotOrigin, spotDirection, spotExponent;
+	std::vector<glm::vec4> tubeColor, tubeOriginA, tubeOriginB;
+	std::vector<glm::vec4> directionalColor, directionalDirection;
+	[[nodiscard]] bool empty () const {
+	    return pointColor.empty () && spotColor.empty () && tubeColor.empty () && directionalColor.empty ();
+	}
+    };
+    [[nodiscard]] const LightArrays& getLightArrays () const { return this->m_lightArrays; }
+
     CScene (
 	const Wallpaper& wallpaper, RenderContext& context, AudioContext& audioContext,
 	const WallpaperState::TextureUVsScaling& scalingMode, const uint32_t& clampMode
@@ -81,12 +99,19 @@ private:
     /** "hdr" scenes: WE's float bloom (hdr_downsample/hdr_upsample chain, combine_hdr) over the scene FBO */
     void setupHdrBloom ();
     void renderHdrBloom ();
+    /** counts the scene's lights per kind and gives each its slot, before any object is created */
+    void setupLightSlots ();
+    void updateLights ();
 
     std::unique_ptr<Scripting::ScriptEngine> m_scriptEngine;
     std::unique_ptr<Camera> m_camera;
     ObjectUniquePtr m_bloomObjectData;
     CObject* m_bloomObject = nullptr;
     std::map<int, CObject*> m_objects = {};
+    LightArrays m_lightArrays;
+    /** object id -> slot in its kind's arrays */
+    std::map<int, int> m_lightSlots = {};
+    std::vector<Objects::CLight*> m_lights = {};
     std::vector<CObject*> m_objectsByRenderOrder = {};
     std::vector<DynamicValue*> m_scriptedValues = {};
     glm::vec2 m_mousePosition = {};

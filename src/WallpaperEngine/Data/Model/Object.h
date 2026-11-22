@@ -641,4 +641,27 @@ public:
 	Object (std::move (data)), TextData (std::move (textData)) { };
     ~Text () override = default;
 };
+/**
+ * Scene light ("light": point/lpoint, spot/lspot, tube/ltube, directional/ldirectional). Drawn by no pass of
+ * its own: its values feed the g_LPoint_* / g_LSpot_* / ... arrays of every lit material each frame
+ */
+struct LightData {
+    /** the type as written, "point" and "lpoint" are the old and the new generation of the same light */
+    std::string light;
+    UserSettingUniquePtr color;
+    UserSettingUniquePtr intensity;
+    UserSettingUniquePtr radius;
+    UserSettingUniquePtr exponent;
+    /** spot cone, degrees */
+    UserSettingUniquePtr innercone;
+    UserSettingUniquePtr outercone;
+    bool castshadow = false;
+};
+
+class Light : public Object, public LightData {
+public:
+    explicit Light (ObjectData data, LightData lightData) noexcept :
+	Object (std::move (data)), LightData (std::move (lightData)) { };
+    ~Light () override = default;
+};
 } // namespace WallpaperEngine::Data::Model

@@ -1310,6 +1310,8 @@ void CImage::setup () {
 }
 
 void CImage::setupPasses () {
+    this->m_lightPassMatrices.clear ();
+    this->m_lightPassMatrices.reserve (this->m_passes.size ());
     // do a pass on everything and setup proper inputs and values
     std::shared_ptr<const CFBO> drawTo = this->m_currentMainFBO;
     std::shared_ptr<const TextureProvider> asInput = this->getTexture ();
@@ -1363,6 +1365,18 @@ void CImage::setupPasses () {
 		projection = &this->m_puppetModelViewProjectionScreen;
 		inverseProjection = &this->m_puppetModelViewProjectionScreenInverse;
 	    }
+	}
+
+	// lit scenes: g_ModelMatrix must put v_WorldPos where the light origins are (unlit scenes keep the
+	// layer ortho, which no shader output depends on, so their renders stay bit-exact)
+	if (!this->getScene ().getLightArrays ().empty ()) {
+	    // a puppet drawn straight to the screen still feeds layer-local positions
+	    const glm::mat4* model = (drawTo == this->getScene ().getFBO () && !meshPass) ? &this->m_lightModelScreen
+											  : &this->m_lightModelCopy;
+	    auto& entry = this->m_lightPassMatrices.emplace_back (LightPassMatrices { projection, model, glm::mat4 (1.0f) });
+	    entry.viewProjection = *projection * glm::inverse (*model);
+	    pass->setModelMatrix (model);
+	    pass->setViewProjectionMatrix (&entry.viewProjection);
 	}
 
 	pass->setDestination (drawTo);
@@ -1692,6 +1706,12 @@ CImage::ResolvedTransform CImage::updateGeometryBuffers () {
     return transform;
 }
 
+void CImage::updateLightPassMatrices () {
+    for (auto& entry : this->m_lightPassMatrices) {
+	entry.viewProjection = *entry.projection * glm::inverse (*entry.model);
+    }
+}
+
 void CImage::updateScreenSpacePosition () {
     const ResolvedTransform transform = this->updateGeometryBuffers ();
 
@@ -1722,6 +1742,26 @@ void CImage::updateScreenSpacePosition () {
 
     this->m_modelViewProjectionScreen = mvp;
     this->m_modelViewProjectionScreenInverse = glm::inverse (mvp);
+    {
+	// fork scene space is centred, y down (updateScenePosition); WE world is 0..W, 0..H, y up
+	const float sceneWidth = static_cast<float> (this->getScene ().getWidth ());
+	const float sceneHeight = static_cast<float> (this->getScene ().getHeight ());
+	glm::mat4 worldFromFork = glm::translate (glm::mat4 (1.0f), { sceneWidth / 2.0f, sceneHeight / 2.0f, 0.0f });
+	worldFromFork = glm::scale (worldFromFork, { 1.0f, -1.0f, 1.0f });
+	this->m_lightModelScreen = worldFromFork * rotModel;
+	if (this->getImage ().model->passthrough) {
+	    this->m_lightModelCopy = this->m_lightModelScreen;
+	} else {
+	    // layer-local (0, H) is the scene quad's (x, y) corner and (0, 0) its (x, w), as for the puppet below
+	    const glm::vec2 copySize = this->m_atlasEffects ? this->getSize () : this->m_size;
+	    glm::mat4 localToScene = glm::translate (glm::mat4 (1.0f), { this->m_pos.x, this->m_pos.w, 0.0f });
+	    localToScene = glm::scale (
+		localToScene,
+		{ (this->m_pos.z - this->m_pos.x) / copySize.x, (this->m_pos.y - this->m_pos.w) / copySize.y, 1.0f }
+	    );
+	    this->m_lightModelCopy = this->m_lightModelScreen * localToScene;
+	}
+    }
     if (this->m_hasPuppetMesh) {
 	// local (0, H) is the scene quad's (x, y) corner and local (0, 0) its (x, w), as the copy
 	// and scene quads pair up their texcoords
@@ -1737,6 +1777,7 @@ void CImage::updateScreenSpacePosition () {
 	this->m_modelViewProjectionCopy = this->m_modelViewProjectionScreen;
 	this->m_modelViewProjectionCopyInverse = this->m_modelViewProjectionScreenInverse;
     }
+    this->updateLightPassMatrices ();
 }
 
 const Image& CImage::getImage () const { return this->m_image; }

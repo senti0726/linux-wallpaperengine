@@ -393,9 +393,9 @@ void CPass::setupRenderUniforms () {
 	    case Integer:
 		glUniform1iv (value->id, value->count, static_cast<const int*> (value->value));
 		break;
-	    // TODO: THESE MIGHT NEED SPECIAL TREATMENT? IDK ONLY SUPPORT 1 FOR NOW
+	    // vec4 arrays (the light uniforms) carry their count; everything else is a single value
 	    case Vector4:
-		glUniform4fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec4*> (value->value)));
+		glUniform4fv (value->id, value->count, glm::value_ptr (*static_cast<const glm::vec4*> (value->value)));
 		break;
 	    case Vector3:
 		glUniform3fv (value->id, 1, glm::value_ptr (*static_cast<const glm::vec3*> (value->value)));
@@ -623,6 +623,30 @@ void CPass::setupShaders () {
     // overbright and g_Brightness only then; common_blending.h tests it with #ifdef, so never define 0)
     if (this->m_renderable.getScene ().getScene ().hdr) {
 	this->m_combos.insert ({ "HDR", 1 });
+    }
+
+    // scene lights: WE defines the counts for every shader (generic*3 declare and loop their arrays on them;
+    // the LightingV1 module is generated from them). SHADERVERSION picks generic*3's current light form
+    // (colour * radius^2 / d^2) over the < 62 one that ignores the radius. Only with lights, so unlit
+    // scenes compile exactly as before
+    {
+	const auto& lights = this->m_renderable.getScene ().getLightArrays ();
+	const std::pair<const char*, size_t> counts[] = {
+	    { "LIGHTS_POINT", lights.pointColor.size () },
+	    { "LIGHTS_SPOT", lights.spotColor.size () },
+	    { "LIGHTS_TUBE", lights.tubeColor.size () },
+	    { "LIGHTS_DIRECTIONAL", lights.directionalColor.size () },
+	};
+	bool any = false;
+	for (const auto& [name, count] : counts) {
+	    if (count > 0) {
+		this->m_combos.insert_or_assign (name, static_cast<int> (count));
+		any = true;
+	    }
+	}
+	if (any) {
+	    this->m_combos.insert ({ "SHADERVERSION", 62 });
+	}
     }
 
     // TODO: THE VALUES ARE THE SAME AS THE ENUMERATION, SO MAYBE IT HAS TO BE SPECIFIED FOR THE TEXTURE 0 OF ALL
@@ -881,6 +905,27 @@ void CPass::setupUniforms () {
     // lighting variables
     this->addUniform ("g_LightAmbientColor", sceneData.colors.ambient->value->getVec3 ());
     this->addUniform ("g_LightSkylightColor", sceneData.colors.skylight->value->getVec3 ());
+    // scene lights (CScene::updateLights refreshes them every frame; the vectors never resize, so the
+    // pointers stay valid)
+    {
+	const auto& lights = scene.getLightArrays ();
+	auto bindArray = [this] (const char* name, const std::vector<glm::vec4>& values) {
+	    if (!values.empty ()) {
+		this->addUniform (name, values.data (), static_cast<int> (values.size ()));
+	    }
+	};
+	bindArray ("g_LPoint_Color", lights.pointColor);
+	bindArray ("g_LPoint_Origin", lights.pointOrigin);
+	bindArray ("g_LSpot_Color", lights.spotColor);
+	bindArray ("g_LSpot_Origin", lights.spotOrigin);
+	bindArray ("g_LSpot_Direction", lights.spotDirection);
+	bindArray ("g_LSpot_Exponent", lights.spotExponent);
+	bindArray ("g_LTube_Color", lights.tubeColor);
+	bindArray ("g_LTube_OriginA", lights.tubeOriginA);
+	bindArray ("g_LTube_OriginB", lights.tubeOriginB);
+	bindArray ("g_LDirectional_Color", lights.directionalColor);
+	bindArray ("g_LDirectional_Direction", lights.directionalDirection);
+    }
     // register variables like brightness and alpha with some default value
     // by pointer, like g_Color4: alpha and colour are keyframe/script targets. Copied at setup they froze at
     // their load value (3624257712's intro: a black solidlayer, flat shader = g_Alpha, keyed 1 -> 0 over 3.5 s,
@@ -1128,8 +1173,8 @@ void CPass::addUniform (const std::string& name, const glm::vec4 value) {
     this->addUniform (name, UniformType::Vector4, value);
 }
 
-void CPass::addUniform (const std::string& name, const glm::vec4* value) {
-    this->addUniform (name, UniformType::Vector4, value, 1);
+void CPass::addUniform (const std::string& name, const glm::vec4* value, int count) {
+    this->addUniform (name, UniformType::Vector4, value, count);
 }
 
 void CPass::addUniform (const std::string& name, const glm::vec4** value) {

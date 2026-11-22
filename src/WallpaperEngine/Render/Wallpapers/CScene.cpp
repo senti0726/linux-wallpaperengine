@@ -1,4 +1,7 @@
 #include "WallpaperEngine/Render/Objects/CImage.h"
+#include "WallpaperEngine/Render/Objects/CLight.h"
+
+#include <cstdlib>
 #include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
 #include "WallpaperEngine/Render/Objects/CText.h"
@@ -125,6 +128,8 @@ CScene::CScene (
 	    }
 	}
     }
+
+    this->setupLightSlots ();
 
     // create all objects based off their dependencies
     for (const auto& object : scene->objects) {
@@ -297,6 +302,12 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	renderObject = new Objects::CSound (*this, *object.as<Sound> ());
     } else if (object.is<Text> ()) {
 	renderObject = new Objects::CText (*this, *object.as<Text> ());
+    } else if (object.is<Light> ()) {
+	auto* light = new Objects::CLight (*this, *object.as<Light> ());
+	if (this->m_lightSlots.contains (object.id)) {
+	    this->m_lights.push_back (light);
+	}
+	renderObject = light;
     } else if (object.is<Particle> ()) {
 	const auto& particleData = *object.as<Particle> ();
 
@@ -325,6 +336,82 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
     }
 
     return renderObject;
+}
+
+void CScene::setupLightSlots () {
+    int counts[4] = { 0, 0, 0, 0 };
+    for (const auto& object : this->getScene ().objects) {
+	if (!object->is<Light> ()) {
+	    continue;
+	}
+	const auto kind = Objects::CLight::kindOf (object->as<Light> ()->light);
+	this->m_lightSlots.emplace (object->id, counts[kind]++);
+    }
+    auto& a = this->m_lightArrays;
+    a.pointColor.assign (counts[Objects::CLight::Point], glm::vec4 (0.0f));
+    a.pointOrigin.assign (counts[Objects::CLight::Point], glm::vec4 (0.0f, 0.0f, 0.0f, 1.0f));
+    for (auto* v : { &a.spotColor, &a.spotOrigin, &a.spotDirection, &a.spotExponent }) {
+	v->assign (counts[Objects::CLight::Spot], glm::vec4 (0.0f));
+    }
+    for (auto* v : { &a.tubeColor, &a.tubeOriginA, &a.tubeOriginB }) {
+	v->assign (counts[Objects::CLight::Tube], glm::vec4 (0.0f));
+    }
+    for (auto* v : { &a.directionalColor, &a.directionalDirection }) {
+	v->assign (counts[Objects::CLight::Directional], glm::vec4 (0.0f));
+    }
+    if (!this->m_lightSlots.empty ()) {
+	sLog.out (
+	    "Scene lights: ", counts[0], " point, ", counts[1], " spot, ", counts[2], " tube, ", counts[3],
+	    " directional"
+	);
+    }
+}
+
+void CScene::updateLights () {
+    // Point lights are fitted against Windows WE (3444010160). Spot, tube and directional follow WE's V1 template
+    // but are UNFITTED: no spot scene renders comparably yet. Experiment knob: WPE_LIGHT_CONE=full reads
+    // innercone/outercone as full angles (halved) instead of half angles
+    static const bool fullCone = [] {
+	const char* v = std::getenv ("WPE_LIGHT_CONE");
+	return v != nullptr && std::string (v) == "full";
+    }();
+    auto& a = this->m_lightArrays;
+    for (const auto* light : this->m_lights) {
+	const int slot = this->m_lightSlots.at (light->getId ());
+	// a hidden light is a black one (the arrays keep their size: the shaders were compiled against it)
+	const glm::vec3 radiance = light->isVisible () ? light->getRadiance () : glm::vec3 (0.0f);
+	const glm::vec3 origin = light->getWorldOrigin ();
+	const float radius = light->getRadius ();
+	const float exponent = light->getExponent ();
+
+	switch (light->getKind ()) {
+	    case Objects::CLight::Point:
+		// WE's V1 template: Color = (rgb, radius), Origin = (xyz, exponent)
+		a.pointColor[slot] = glm::vec4 (radiance, radius);
+		a.pointOrigin[slot] = glm::vec4 (origin, exponent);
+		break;
+	    case Objects::CLight::Spot: {
+		// smoothstep(Direction.w, Origin.w, -dot(L, dir)): w = cos of the outer / inner cone
+		const float k = fullCone ? 0.5f : 1.0f;
+		const float inner = glm::cos (glm::radians (light->getInnerCone () * k));
+		const float outer = glm::cos (glm::radians (light->getOuterCone () * k));
+		a.spotColor[slot] = glm::vec4 (radiance, radius);
+		a.spotOrigin[slot] = glm::vec4 (origin, inner);
+		a.spotDirection[slot] = glm::vec4 (light->getWorldDirection (), outer);
+		a.spotExponent[slot] = glm::vec4 (exponent, 0.0f, 0.0f, 0.0f);
+	    } break;
+	    case Objects::CLight::Tube:
+		a.tubeColor[slot] = glm::vec4 (radiance, radius);
+		a.tubeOriginA[slot] = glm::vec4 (origin, exponent);
+		a.tubeOriginB[slot] = glm::vec4 (origin + light->getWorldDirection (), 0.0f);
+		break;
+	    case Objects::CLight::Directional:
+		// ComputePBRLightShadowInfinite takes L = towards the light
+		a.directionalColor[slot] = glm::vec4 (radiance, radius);
+		a.directionalDirection[slot] = glm::vec4 (-light->getWorldDirection (), 0.0f);
+		break;
+	}
+    }
 }
 
 void CScene::addObjectToRenderOrder (const Object& object) {
@@ -394,6 +481,9 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
     // run a tick in the javascript logic
     this->getScriptEngine ().tick ();
+
+    // lights after scripts and timelines: colour, intensity and origin can be either
+    this->updateLights ();
 
     // update main textures for images
     for (const auto& cur : this->m_objectsByRenderOrder) {

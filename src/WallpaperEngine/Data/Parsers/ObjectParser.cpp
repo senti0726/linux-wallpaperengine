@@ -78,7 +78,7 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
     } else if (textIt != it.end ()) {
 	return parseText (it, project, std::move (basedata));
     } else if (lightIt != it.end ()) {
-	sLog.error ("Light objects are not supported yet");
+	return parseLight (it, project, std::move (basedata));
     } else if (shapeIt != it.end () && shapeIt->is_string () && shapeIt->get<std::string> () == "quad") {
 	// WE "shape": "quad" objects (the lightshafts preset) carry no image and usually no size: drawn
 	// as a solid layer running its effects. CImage gives a size-less one --shape-quad-size
@@ -128,6 +128,22 @@ SoundUniquePtr ObjectParser::parseSound (const JSON& it, ObjectData base) {
 	SoundData {
 	    .playbackmode = it.optional<std::string> ("playbackmode"),
 	    .sounds = sounds,
+	}
+    );
+}
+
+LightUniquePtr ObjectParser::parseLight (const JSON& it, const Project& project, ObjectData base) {
+    return std::make_unique<Light> (
+	std::move (base),
+	LightData {
+	    .light = it.optional ("light", std::string ("point")),
+	    .color = it.color ("color", project.properties, Builders::ColorBuilder::White),
+	    .intensity = it.user ("intensity", project.properties, 1.0f),
+	    .radius = it.user ("radius", project.properties, 1000.0f),
+	    .exponent = it.user ("exponent", project.properties, 1.0f),
+	    .innercone = it.user ("innercone", project.properties, 15.0f),
+	    .outercone = it.user ("outercone", project.properties, 30.0f),
+	    .castshadow = it.optional ("castshadow", false),
 	}
     );
 }

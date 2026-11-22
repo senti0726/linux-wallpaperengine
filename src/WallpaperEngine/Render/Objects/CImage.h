@@ -174,6 +174,21 @@ private:
 
     glm::mat4 m_modelMatrix = {};
     glm::mat4 m_viewProjectionMatrix = {};
+    /** g_ModelMatrix for scenes with light objects: vertex -> WE world space (scene px, origin bottom-left,
+     * y up), the space light origins are in, so v_WorldPos and the lights meet. Copy/effect passes draw
+     * layer-local positions, the final pass the fork's centred y-down scene positions */
+    glm::mat4 m_lightModelCopy = glm::mat4 (1.0f);
+    glm::mat4 m_lightModelScreen = glm::mat4 (1.0f);
+    /** Lit shaders place vertices with g_ViewProjectionMatrix * world, so each pass gets
+     * projection * inverse(model): the same clip position as before, only v_WorldPos moves. Refreshed every
+     * frame (updateScreenSpacePosition); reserved in setupPasses so the pointers handed out stay valid */
+    struct LightPassMatrices {
+	const glm::mat4* projection;
+	const glm::mat4* model;
+	glm::mat4 viewProjection;
+    };
+    std::vector<LightPassMatrices> m_lightPassMatrices = {};
+    void updateLightPassMatrices ();
 
     std::shared_ptr<const CFBO> m_mainFBO = nullptr;
     std::shared_ptr<const CFBO> m_subFBO = nullptr;

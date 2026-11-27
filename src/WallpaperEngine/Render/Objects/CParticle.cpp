@@ -128,6 +128,7 @@ void CParticle::setup () {
     origin.x -= m_lastScreenWidth / 2.0f;
     origin.y = m_lastScreenHeight / 2.0f - origin.y;
     m_transformedOrigin = origin;
+    m_parentScale = this->resolveParentScale ();
 
     // Load particle material constants
     if (m_particle.material && m_particle.material->material && !m_particle.material->material->passes.empty ()) {
@@ -2179,6 +2180,19 @@ void CParticle::setupParticleUniforms () {
     }
 }
 
+glm::vec3 CParticle::resolveParentScale () const {
+    // WPE_PARTICLE_PARENT_SCALE=0 restores the old rule (own scale only)
+    static const bool kOff = [] { const char* e = getenv ("WPE_PARTICLE_PARENT_SCALE"); return e && *e == '0'; }();
+    if (kOff || !m_particle.parent.has_value ()) {
+	return glm::vec3 (1.0f);
+    }
+    const auto* parent = this->getScene ().getObject (m_particle.parent.value ());
+    if (parent == nullptr) {
+	return glm::vec3 (1.0f);
+    }
+    return this->resolveTransform (parent->getObject ()).scale;
+}
+
 void CParticle::updateMatrices () {
     // an eventfollow child's particles live in its parent's space
     if (m_follow != nullptr) {
@@ -2201,7 +2215,9 @@ void CParticle::updateMatrices () {
 	// a static child: its own transform inside the parent's object space (parallax comes with it)
 	m_modelMatrix = m_staticParent->m_modelMatrix * m_childLocal;
     } else {
-	glm::vec3 scale = m_particle.scale->value->getVec3 ();
+	// the parent chain's scale too, as image layers get it: 3354366708's star trails (Circular
+	// Particles, sphererandom 1600) sit under background 145 at scale 2 and drew half size without it
+	glm::vec3 scale = m_particle.scale->value->getVec3 () * m_parentScale;
 	glm::vec3 angles = m_particle.angles->value->getVec3 ();
 
 	m_modelMatrix = glm::mat4 (1.0f);

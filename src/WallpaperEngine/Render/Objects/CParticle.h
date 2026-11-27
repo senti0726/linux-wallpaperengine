@@ -321,6 +321,8 @@ private:
     };
     std::vector<Follower> m_followers;
     CParticle* m_staticParent { nullptr }; // set on a static child: the system whose object space it lives in
+    glm::vec3 m_parentScale { 1.0f }; // scale of the parent chain (not this object's own)
+    [[nodiscard]] glm::vec3 resolveParentScale () const;
     glm::mat4 m_childLocal { 1.0f }; // a static child's origin/angles/scale in that space
     uint32_t m_nextUid { 0 };
 };

@@ -1092,8 +1092,12 @@ InitializerFunc CParticle::createRotationRandomInitializer (const RotationRandom
     DynamicValue* speedOverride = m_particle.instanceOverride.speed->value.get ();
 
     return [this, minValue, maxValue, speedOverride] (ParticleInstance& p) {
+	// WE's instanceoverride speed scales velocities, not the start angle: 3233141951's light shafts
+	// (rotationrandom -0.3..-0.4, speed 3.54) lay on their side when the angle was multiplied too.
+	// WPE_ROT_SPEED=1 restores the old upstream rule for A/B checks.
+	static const bool rotSpeed = getenv ("WPE_ROT_SPEED") != nullptr;
 	p.rotation = WallpaperEngine::Maths::randomVec3 (m_rng, minValue->getVec3 (), maxValue->getVec3 ())
-	    * speedOverride->getFloat ();
+	    * (rotSpeed ? speedOverride->getFloat () : 1.0f);
     };
 }
 

@@ -2576,6 +2576,7 @@ void CParticle::renderRope () {
 	glm::vec3 position;
 	float size;
 	glm::vec4 color;
+	float v = -1.0f; // texture v at this point (ropetrail: age / tail age); < 0 = by point index
     };
 
     // matrices first: a world-space system bakes the object matrix into its vertices
@@ -2608,6 +2609,8 @@ void CParticle::renderRope () {
     std::vector<glm::vec3> splinePositions (totalPoints);
     std::vector<float> splineSizes (totalPoints);
     std::vector<glm::vec4> splineColors (totalPoints); // rgba
+    const bool byAge = chain.front ().v >= 0.0f;
+    std::vector<float> splineV (byAge ? totalPoints : 0);
 
     for (uint32_t i = 0; i < numSegments; i++) {
 	const auto& p1 = chain[i];
@@ -2622,8 +2625,10 @@ void CParticle::renderRope () {
 	    splinePositions[idx] = catmullRom (p0.position, p1.position, p2.position, p3.position, t);
 	    splineSizes[idx] = glm::mix (p1.size, p2.size, t);
 	    splineColors[idx] = glm::mix (p1.color, p2.color, t);
+	    if (byAge) splineV[idx] = glm::mix (p1.v, p2.v, t);
 	}
     }
+    if (byAge) splineV[totalPoints - 1] = chain[aliveCount - 1].v;
     splinePositions[totalPoints - 1] = chain[aliveCount - 1].position;
     splineSizes[totalPoints - 1] = chain[aliveCount - 1].size;
     splineColors[totalPoints - 1] = chain[aliveCount - 1].color;
@@ -2686,6 +2691,21 @@ void CParticle::renderRope () {
 	}
 	trailPosition += scrollOffset;
 
+	// ropetrail: WE's TRAILRENDERER branch lays the texture along the trail by AGE (v = 0 at the
+	// head, 1 at the tail), so the newest, partial segment gets only its share. By index it got a
+	// full 1/N slice however short it was, which squeezed the "drop" texture's thin tip into a few
+	// pixels behind the head and made every trail step abruptly to full width (Frieren
+	// 3444010160, 2026-11-27). The shader's plain branch maps a quad to v = 1 - P/U .. 1 - (P+1)/U,
+	// so U and P are chosen per quad to give exactly [vStart, vEnd].
+	float quadTrailLength = trailLength;
+	if (byAge) {
+	    const float vStart = splineV[s], vEnd = splineV[s + 1];
+	    const float span = std::max (vStart - vEnd, 1e-6f);
+	    const float u = 1.0f / span;
+	    quadTrailLength = u + 1.0f;
+	    trailPosition = (1.0f - vStart) * u;
+	}
+
 	auto addRopeVertex = [&] (float uvX, float uvY) {
 	    const uint32_t base = vertexIndex * ROPE_FLOATS_PER_VERTEX;
 
@@ -2699,7 +2719,7 @@ void CParticle::renderRope () {
 	    m_vertices[base + 4] = posEnd.x;
 	    m_vertices[base + 5] = posEnd.y;
 	    m_vertices[base + 6] = posEnd.z;
-	    m_vertices[base + 7] = trailLength;
+	    m_vertices[base + 7] = quadTrailLength;
 
 	    // a_TexCoordVec4C1: CP0.xyz (neighbor before start), trailPosition
 	    m_vertices[base + 8] = posPrev.x;
@@ -2771,24 +2791,34 @@ void CParticle::renderRope () {
 	for (uint32_t i = 0; i < m_particleCount; i++) {
 	    const auto& p = m_particles[i];
 	    chain.clear ();
-	    chain.push_back ({ p.position, p.size, glm::vec4 (p.color, p.alpha) });
+	    // .v holds the point's age here and becomes age / tail age below
+	    chain.push_back ({ p.position, p.size, glm::vec4 (p.color, p.alpha), 0.0f });
 
 	    for (int k = 0; k < p.trailCount; k++) {
 		glm::vec3 pos = p.trail[k];
+		// snapshot k was taken (timer + k * interval) ago; the spawn point is only p.age old.
+		// The trimmed oldest point lands at k * interval = the trail's full duration.
+		float age = m_ropeTrailTimer + static_cast<float> (k) * interval;
 		if (k == m_ropeSegments && k > 0) {
 		    pos = glm::mix (pos, p.trail[k - 1], frac);
+		    age = static_cast<float> (k) * interval;
 		}
+		age = std::min (age, p.age);
 		// the newest snapshot can sit on the head right after it was taken
-		if (glm::distance (pos, chain.back ().position) < 0.01f) {
+		if (glm::distance (pos, chain.back ().position) < 0.01f || age <= chain.back ().v) {
 		    continue;
 		}
-		chain.push_back ({ pos, p.size, glm::vec4 (p.color, p.alpha) });
+		chain.push_back ({ pos, p.size, glm::vec4 (p.color, p.alpha), age });
+	    }
+
+	    const float tailAge = chain.back ().v;
+	    for (auto& q : chain) {
+		q.v = tailAge > 0.0f ? q.v / tailAge : 0.0f;
 	    }
 
 	    if (m_ropeFadeAlpha || m_ropeFadeSize) {
-		const float n = static_cast<float> (std::max<size_t> (1, chain.size () - 1));
 		for (size_t k = 0; k < chain.size (); k++) {
-		    const float keep = 1.0f - static_cast<float> (k) / n;
+		    const float keep = 1.0f - chain[k].v;
 		    if (m_ropeFadeAlpha) chain[k].color.a *= keep;
 		    if (m_ropeFadeSize) chain[k].size *= keep;
 		}

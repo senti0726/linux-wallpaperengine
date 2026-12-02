@@ -20,11 +20,23 @@ public:
     ~Camera ();
 
     void setOrthogonalProjection (const float width, const float height);
+    /**
+     * Moves the view: WE draws a flat scene's point p (0..W, 0..H, y up) at c + zoom * (R(-angle) * (p - position) - c),
+     * c the canvas centre. position and angle are the active camera object's, zoom its zoom times general.zoom
+     */
+    void setView (const glm::vec2& position, float angle, float zoom);
 
     [[nodiscard]] const glm::vec3& getCenter () const;
     [[nodiscard]] const glm::vec3& getEye () const;
     [[nodiscard]] const glm::vec3& getUp () const;
+    /** projection with the view's position, angle and zoom */
     [[nodiscard]] const glm::mat4& getProjection () const;
+    /** projection of the bare canvas, for what covers the screen whatever the view (bloom, fullscreen layers) */
+    [[nodiscard]] const glm::mat4& getCanvasProjection () const;
+    /** the active camera object's position, WE coordinates (y up); 0, 0 without one */
+    [[nodiscard]] const glm::vec2& getViewPosition () const;
+    [[nodiscard]] float getViewAngle () const;
+    [[nodiscard]] float getZoom () const;
     [[nodiscard]] const glm::mat4& getLookAt () const;
     [[nodiscard]] Wallpapers::CScene& getScene () const;
     [[nodiscard]] bool isOrthogonal () const;
@@ -40,6 +52,10 @@ private:
     float m_height;
     bool m_isOrthogonal = false;
     glm::mat4 m_projection = {};
+    glm::mat4 m_canvasProjection = {};
+    glm::vec2 m_viewPosition = { 0.0f, 0.0f };
+    float m_viewAngle = 0.0f;
+    float m_zoom = 1.0f;
     glm::mat4 m_lookat = {};
     const SceneData::Camera& m_camera;
     Wallpapers::CScene& m_scene;

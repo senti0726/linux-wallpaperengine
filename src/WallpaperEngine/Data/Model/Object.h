@@ -664,4 +664,19 @@ public:
 	Object (std::move (data)), LightData (std::move (lightData)) { };
     ~Light () override = default;
 };
+
+/**
+ * Camera object ("camera": "default"): the last visible one in the scene's list is the view. Its camera paths
+ * ("path") are not read: every scene seen so far has an empty list there
+ */
+struct SceneCameraData {
+    UserSettingUniquePtr zoom;
+};
+
+class SceneCamera : public Object, public SceneCameraData {
+public:
+    explicit SceneCamera (ObjectData data, SceneCameraData cameraData) noexcept :
+	Object (std::move (data)), SceneCameraData (std::move (cameraData)) { };
+    ~SceneCamera () override = default;
+};
 } // namespace WallpaperEngine::Data::Model

@@ -2318,7 +2318,8 @@ void CParticle::updateParticleViewProjection () {
 	// 3072-high scene showed only +-466 units: 3103969893's stock snowperspective (WE: a clump of
 	// small flakes mid-frame) drew big flakes over the whole screen, and 3366554210's off-centre
 	// snow was pushed off screen
-	const float distance = (height / 2.0f) / std::tan (fov / 2.0f);
+	// WE takes the half height from the zoomed projection, so zooming in moves the eye closer
+	const float distance = (height / 2.0f) / camera.getZoom () / std::tan (fov / 2.0f);
 	const float nearz = 5.0f;
 	const float farz = std::max (15000.0f, distance + 1000.0f);
 
@@ -2327,8 +2328,15 @@ void CParticle::updateParticleViewProjection () {
 	    glm::vec3 (0.0f, 0.0f, distance), glm::vec3 (0.0f, 0.0f, 0.0f), glm::vec3 (0.0f, 1.0f, 0.0f)
 	);
 
-	m_viewProjectionMatrix = perspectiveProj * perspectiveView;
-	m_eyePosition = glm::vec3 (0.0f, 0.0f, distance);
+	const glm::vec2 view = camera.getViewPosition ();
+	// the camera object's turn is about the canvas corner, as in Camera::setView
+	const glm::vec3 centre { width / 2.0f, -height / 2.0f, 0.0f };
+	glm::mat4 move = glm::translate (glm::mat4 (1.0f), -centre);
+	move = glm::rotate (move, camera.getViewAngle (), glm::vec3 (0.0f, 0.0f, 1.0f));
+	move = glm::translate (move, centre - glm::vec3 (view.x, -view.y, 0.0f));
+
+	m_viewProjectionMatrix = perspectiveProj * perspectiveView * move;
+	m_eyePosition = glm::vec3 (glm::inverse (move) * glm::vec4 (0.0f, 0.0f, distance, 1.0f));
     } else {
 	// Orthographic projection from scene camera
 	m_viewProjectionMatrix = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();
@@ -2338,7 +2346,8 @@ void CParticle::updateParticleViewProjection () {
 	// eyeDirection is purely in XY — the cross product yields a Z-only vector
 	// that is invisible under orthographic projection. Place the eye at z=1000
 	// so the cross product produces a visible XY perpendicular direction.
-	m_eyePosition = glm::vec3 (0.0f, 0.0f, 1000.0f);
+	const glm::vec2 view = getScene ().getCamera ().getViewPosition ();
+	m_eyePosition = glm::vec3 (view.x, -view.y, 1000.0f);
     }
 }
 

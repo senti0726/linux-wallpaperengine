@@ -107,6 +107,8 @@ private:
     /** counts the scene's lights per kind and gives each its slot, before any object is created */
     void setupLightSlots ();
     void updateLights ();
+    /** points the camera at what the last visible camera object sees (WE FUN_1401891a0) */
+    void updateCamera ();
 
     std::unique_ptr<Scripting::ScriptEngine> m_scriptEngine;
     std::unique_ptr<Camera> m_camera;

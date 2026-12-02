@@ -1725,8 +1725,10 @@ void CImage::updateScreenSpacePosition () {
 	rotModel = glm::translate (rotModel, -this->m_sceneCenter);
     }
 
-    glm::mat4 mvp
-	= this->getScene ().getCamera ().getProjection () * this->getScene ().getCamera ().getLookAt () * rotModel;
+    // the bloom pass and fullscreen layers redraw the finished picture: the view is already in it
+    const bool coversScreen = this->getId () == -1 || this->getImage ().model->fullscreen;
+    const Camera& camera = this->getScene ().getCamera ();
+    glm::mat4 mvp = (coversScreen ? camera.getCanvasProjection () : camera.getProjection ()) * camera.getLookAt () * rotModel;
 
     // Apply parallax displacement if enabled
     if (this->getScene ().getScene ().camera.parallax.enabled

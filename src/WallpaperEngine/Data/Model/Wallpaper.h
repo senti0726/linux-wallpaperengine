@@ -108,6 +108,10 @@ struct SceneData {
 	    UserSettingUniquePtr farz;
 	    UserSettingUniquePtr fov;
 	    UserSettingUniquePtr perspectiveOverrideFov;
+	    /** general.zoom, multiplied with the active camera object's own zoom */
+	    UserSettingUniquePtr zoom;
+	    /** false: a perspective scene ("orthogonalprojection" null), where WE's zoom does nothing */
+	    bool isOrthogonal;
 	} projection;
     } camera;
 

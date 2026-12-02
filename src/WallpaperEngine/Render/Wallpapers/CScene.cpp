@@ -291,6 +291,14 @@ class CGroup final : public Scripting::ScriptableObject {
 public:
     CGroup (CScene& scene, const Object& object) : CObject (scene, object), ScriptableObject (scene, object) { }
 };
+
+class CSceneCamera final : public Scripting::ScriptableObject {
+public:
+    CSceneCamera (CScene& scene, const SceneCamera& camera) :
+	CObject (scene, camera), ScriptableObject (scene, camera) {
+	this->registerProperty ("zoom", *camera.zoom->value);
+    }
+};
 } // namespace
 
 Render::CObject* CScene::dispatchObjectType (const Object& object) {
@@ -308,6 +316,8 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	    this->m_lights.push_back (light);
 	}
 	renderObject = light;
+    } else if (object.is<SceneCamera> ()) {
+	renderObject = new CSceneCamera (*this, *object.as<SceneCamera> ());
     } else if (object.is<Particle> ()) {
 	const auto& particleData = *object.as<Particle> ();
 
@@ -370,6 +380,36 @@ void CScene::setupLightSlots () {
 	    " directional"
 	);
     }
+}
+
+void CScene::updateCamera () {
+    const auto& scene = this->getScene ();
+
+    // a perspective scene is drawn flat here, WE's zoom and camera position mean something else in it
+    if (!scene.camera.projection.isOrthogonal) {
+	return;
+    }
+
+    glm::vec2 position { 0.0f, 0.0f };
+    float angle = 0.0f;
+    float zoom = scene.camera.projection.zoom->value->getFloat ();
+
+    for (const auto& object : scene.objects | std::views::reverse) {
+	if (!object->is<SceneCamera> () || !object->groupVisible->value->getBool ()) {
+	    continue;
+	}
+	const CObject* camera = this->getObject (object->id);
+	if (camera == nullptr || this->isHiddenByParent (*camera)) {
+	    continue;
+	}
+	const auto transform = camera->resolveTransform (*object);
+	position = glm::vec2 (transform.origin);
+	angle = transform.angle;
+	zoom *= object->as<SceneCamera> ()->zoom->value->getFloat ();
+	break;
+    }
+
+    this->m_camera->setView (position, angle, zoom);
 }
 
 void CScene::updateLights () {
@@ -501,6 +541,9 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 
     // run a tick in the javascript logic
     this->getScriptEngine ().tick ();
+
+    // the view too can be a script, a timeline or a user property
+    this->updateCamera ();
 
     // lights after scripts and timelines: colour, intensity and origin can be either
     this->updateLights ();

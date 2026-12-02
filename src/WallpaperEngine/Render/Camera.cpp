@@ -23,6 +23,14 @@ const glm::vec3& Camera::getUp () const { return this->m_camera.configuration.up
 
 const glm::mat4& Camera::getProjection () const { return this->m_projection; }
 
+const glm::mat4& Camera::getCanvasProjection () const { return this->m_canvasProjection; }
+
+const glm::vec2& Camera::getViewPosition () const { return this->m_viewPosition; }
+
+float Camera::getViewAngle () const { return this->m_viewAngle; }
+
+float Camera::getZoom () const { return this->m_zoom; }
+
 const glm::mat4& Camera::getLookAt () const { return this->m_lookat; }
 
 bool Camera::isOrthogonal () const { return this->m_isOrthogonal; }
@@ -50,7 +58,33 @@ void Camera::setOrthogonalProjection (const float width, const float height) {
     float nearz = this->m_camera.projection.nearz->value->getFloat ();
     float farz = this->m_camera.projection.farz->value->getFloat ();
 
-    this->m_projection = glm::ortho<float> (-width / 2.0, width / 2.0, -height / 2.0, height / 2.0, nearz, farz);
-    this->m_projection = glm::translate (this->m_projection, this->getEye ());
+    this->m_canvasProjection
+	= glm::ortho<float> (-width / 2.0, width / 2.0, -height / 2.0, height / 2.0, nearz, farz);
+    // cancels the look-at's move to the scene camera's eye: WE ignores that eye in a flat scene (1348279970,
+    // 2406282996 have one and match WE with it cancelled)
+    this->m_canvasProjection = glm::translate (this->m_canvasProjection, this->getEye ());
+    this->m_projection = this->m_canvasProjection;
     this->m_isOrthogonal = true;
+}
+
+void Camera::setView (const glm::vec2& position, const float angle, const float zoom) {
+    if (position == this->m_viewPosition && angle == this->m_viewAngle && zoom == this->m_zoom) {
+	return;
+    }
+
+    this->m_viewPosition = position;
+    this->m_viewAngle = angle;
+    this->m_zoom = zoom;
+
+    // fork scene space is centred and y down: q = F (p - c), F = diag (1, -1)
+    const glm::vec3 centre { this->m_width / 2.0f, -this->m_height / 2.0f, 0.0f };
+    const glm::vec3 eye { position.x, -position.y, 0.0f };
+    glm::mat4 view = glm::scale (glm::mat4 (1.0f), { zoom, zoom, 1.0f });
+    view = glm::translate (view, -centre);
+    view = glm::rotate (view, angle, glm::vec3 (0.0f, 0.0f, 1.0f));
+    view = glm::translate (view, centre - eye);
+
+    // the eye translation stays next to the look-at it cancels
+    this->m_projection = glm::translate (this->m_canvasProjection, -this->getEye ()) * view
+	* glm::translate (glm::mat4 (1.0f), this->getEye ());
 }

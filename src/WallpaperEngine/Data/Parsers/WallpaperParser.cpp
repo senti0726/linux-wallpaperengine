@@ -86,7 +86,9 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                     .fov = camera.user ("fov", properties, 50.0f),
                     // the fov WE gives flags-4 (perspective) particle systems in an orthographic scene;
                     // absent means 95 (WE decompile, session 32: 1444077782 has none and draws at 95)
-                    .perspectiveOverrideFov = general.user ("perspectiveoverridefov", properties, 95.0f)
+                    .perspectiveOverrideFov = general.user ("perspectiveoverridefov", properties, 95.0f),
+                    .zoom = general.user ("zoom", properties, 1.0f),
+                    .isOrthogonal = projectionOpt.has_value () && !projectionOpt->is_null ()
                 }
             },
             .objects = parseObjects (objects, project),

@@ -86,7 +86,9 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
 	&& chain[count - 1]->baseParallaxDepth != nullptr) {
 	const float amount = this->getScene ().getScene ().camera.parallax.amount->value->getFloat ();
 	const glm::vec2 depth = chain[count - 1]->baseParallaxDepth->value->getVec2 ();
-	const glm::vec2 centre { this->getScene ().getWidth () / 2.0f, this->getScene ().getHeight () / 2.0f };
+	// WE's rest point moves with the camera object (scene +0x340 = canvas centre + camera position)
+	const glm::vec2 centre = glm::vec2 (this->getScene ().getWidth () / 2.0f, this->getScene ().getHeight () / 2.0f)
+	    + this->getScene ().getCamera ().getViewPosition ();
 	resolved.origin.x = centre.x + (resolved.origin.x - centre.x) * (1.0f + depth.x * amount);
 	resolved.origin.y = centre.y + (resolved.origin.y - centre.y) * (1.0f + depth.y * amount);
     }

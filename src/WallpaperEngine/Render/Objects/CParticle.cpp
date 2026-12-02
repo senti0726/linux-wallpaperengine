@@ -1014,10 +1014,12 @@ InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitia
     DynamicValue* colorOverride = m_particle.instanceOverride.colorn->value.get ();
     const bool overridden = m_particle.instanceOverride.colornSet;
 
-    // WE does not multiply by "colorn". At load it takes the preset's own colour, the middle of colorrandom's
-    // min..max, as the reference; with an override colour set it shifts min and max by (override - reference)
-    // in HSV, then picks between them. 3233141951's light_shafts_1 (orange 110..170,92..110,20..40, override
-    // 0.58 0.62 0.78) is blue in WE; multiplied it was a dim orange streak
+    // At load WE takes the preset's own colour, the middle of colorrandom's min..max, as the reference; with an
+    // override colour set it shifts min and max by (override - reference) in HSV, picks a colour on the line between
+    // them (one random number, not one per channel), and then also multiplies by the override. Measured on copies of
+    // 2704773569 with fixed shafts: WE / shift alone = the override itself, per channel (0.4 0.6 0.9 gives
+    // 0.397 0.602 0.899; 0.749 grey gives 0.748). 3233141951's light_shafts_1 (orange, override 0.58 0.62 0.78) is
+    // blue in WE, so the shift is there too
     return [this, minValue, maxValue, colorOverride, overridden] (ParticleInstance& p) {
 	glm::vec3 lo = minValue->getVec3 (), hi = maxValue->getVec3 ();
 	if (overridden) {
@@ -1025,7 +1027,10 @@ InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitia
 	    lo = shiftColour (lo, from, to);
 	    hi = shiftColour (hi, from, to);
 	}
-	p.color = WallpaperEngine::Maths::randomVec3 (m_rng, lo, hi);
+	p.color = glm::mix (lo, hi, WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f));
+	if (overridden) {
+	    p.color *= colorOverride->getVec3 ();
+	}
 	p.initial.color = p.color;
     };
 }

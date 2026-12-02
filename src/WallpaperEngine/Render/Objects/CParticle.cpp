@@ -1356,10 +1356,15 @@ OperatorFunc CParticle::createMovementOperator (const MovementOperator& op) {
 	glm::vec3 gravity = gravityValue->getVec3 ();
 	// Flip gravity Y for centered space
 	gravity.y = -gravity.y;
-	// Gravity points down the SCREEN whatever the object's angles (WE, Frieren 3444010160:
-	// meteors under a ~176 deg object accelerate downward at 20 * speed px/s^2). Particles
-	// live in the rotated model space, so un-rotate it; unrotated objects are unaffected.
-	gravity = glm::mat3 (m_modelMatrixInverse) * gravity;
+	// World-space systems (flags & 1): gravity is a scene-space vector whatever the object's angles and
+	// scale (Frieren 3444010160); particles live in the object's space here, so un-transform it. Every
+	// other system turns and scales it with the object. Measured in WE: gravity (200,0) under -2.0 rad,
+	// scale (2,1) accelerates (200,0) with flags 1 and (-166,-364) with flags 0.
+	// WPE_GRAVITY_SCREEN=1 restores the old rule (scene-space for all).
+	static const bool screenForAll = getenv ("WPE_GRAVITY_SCREEN") != nullptr;
+	if (isWorldSpace () || screenForAll) {
+	    gravity = glm::mat3 (m_modelMatrixInverse) * gravity;
+	}
 
 	for (uint32_t i = 0; i < count; i++) {
 	    auto& p = particles[i];

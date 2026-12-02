@@ -93,6 +93,7 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
             },
             .objects = parseObjects (objects, project),
             .hdr = hdr,
+            .version = scene.optional ("version", 0),
         }
     );
 }

@@ -1015,21 +1015,25 @@ InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitia
     const bool overridden = m_particle.instanceOverride.colornSet;
 
     // At load WE takes the preset's own colour, the middle of colorrandom's min..max, as the reference; with an
-    // override colour set it shifts min and max by (override - reference) in HSV, picks a colour on the line between
-    // them (one random number, not one per channel), and then also multiplies by the override. Measured on copies of
-    // 2704773569 with fixed shafts: WE / shift alone = the override itself, per channel (0.4 0.6 0.9 gives
-    // 0.397 0.602 0.899; 0.749 grey gives 0.748). 3233141951's light_shafts_1 (orange, override 0.58 0.62 0.78) is
-    // blue in WE, so the shift is there too
-    return [this, minValue, maxValue, colorOverride, overridden] (ParticleInstance& p) {
+    // override colour set it shifts min and max by (override - reference) in HSV and picks a colour on the line between
+    // them (one random number, not one per channel). Scenes older than "version" 5 are also multiplied by the override
+    // (WE's particle loader sets flag 0x200000, FUN_1401d15a0 reads it): 2704773569 (version 1) is, 3444010160
+    // (version 5) is not. An override equal to the reference does neither
+    const bool multiplied = getScene ().getScene ().version < 5;
+
+    return [this, minValue, maxValue, colorOverride, overridden, multiplied] (ParticleInstance& p) {
 	glm::vec3 lo = minValue->getVec3 (), hi = maxValue->getVec3 ();
-	if (overridden) {
-	    const glm::vec3 from = rgbToHsv ((lo + hi) * 0.5f), to = rgbToHsv (colorOverride->getVec3 ());
-	    lo = shiftColour (lo, from, to);
-	    hi = shiftColour (hi, from, to);
+	const glm::vec3 reference = (lo + hi) * 0.5f, to = colorOverride->getVec3 ();
+	const bool applied
+	    = overridden && glm::any (glm::greaterThanEqual (glm::abs (to - reference), glm::vec3 (0.0035294117f)));
+	if (applied) {
+	    const glm::vec3 fromHsv = rgbToHsv (reference), toHsv = rgbToHsv (to);
+	    lo = shiftColour (lo, fromHsv, toHsv);
+	    hi = shiftColour (hi, fromHsv, toHsv);
 	}
 	p.color = glm::mix (lo, hi, WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f));
-	if (overridden) {
-	    p.color *= colorOverride->getVec3 ();
+	if (applied && multiplied) {
+	    p.color *= to;
 	}
 	p.initial.color = p.color;
     };

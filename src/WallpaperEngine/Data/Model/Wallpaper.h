@@ -118,6 +118,8 @@ struct SceneData {
     ObjectList objects;
     /** the scene's "hdr" flag: float framebuffers, the HDR shader combo and WE's float bloom */
     bool hdr = false;
+    /** scene.json's "version" (0 when missing): WE keeps old behaviour for old scenes, see CParticle's colorrandom */
+    int version = 0;
 };
 
 class Scene final : public Wallpaper, public SceneData {

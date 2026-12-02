@@ -821,11 +821,16 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    auto& p = particles[count];
 
 	    // Determine spawn origin (control point or emitter origin)
-	    // The emitter origin is a screen-space offset: WE does not turn it with the object's
-	    // angles/scale (measured on Frieren 3444010160, whose emitters sit at (-256,256) under
-	    // ~176 deg: the meteors enter 256 px ABOVE each object origin, not 250 px below it).
-	    // Particles live in the rotated model space, so un-rotate the offset into it.
-	    glm::vec3 spawnOrigin = glm::mat3 (m_modelMatrixInverse) * transformedEmitterOrigin;
+	    // World-space systems (flags & 1) take the emitter origin as a scene-space offset, not turned or
+	    // scaled with the object (Frieren 3444010160, flags 1: emitters at (-256,256) under ~176 deg, the
+	    // meteors enter 256 px ABOVE each object origin). Particles live in the object's space here, so
+	    // un-transform it. Every other system keeps it in object space: 3354366708's feathers
+	    // ((350,750) under -2.0 rad) and 1959836574's light shafts (-70 at scale 7.8) land in the wrong
+	    // place otherwise. WPE_EMITTER_SCREEN=1 restores the old rule (screen-space for all).
+	    static const bool screenForAll = getenv ("WPE_EMITTER_SCREEN") != nullptr;
+	    glm::vec3 spawnOrigin = isWorldSpace () || screenForAll
+		? glm::mat3 (m_modelMatrixInverse) * transformedEmitterOrigin
+		: transformedEmitterOrigin;
 	    if (controlPointIndex >= 0 && controlPointIndex < static_cast<int> (m_controlPoints.size ())) {
 		spawnOrigin += m_controlPoints[controlPointIndex].position;
 	    }

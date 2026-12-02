@@ -10,6 +10,8 @@
 #include <cmath>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <map>
+#include <random>
 
 extern float g_Time;
 
@@ -26,9 +28,18 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     this->registerProperty ("parallaxDepth", *particle.parallaxDepth->value);
 
     this->detectTexture ();
-    // Initialize random number generator with time-based seed
-    std::random_device rd;
-    m_rng.seed (rd ());
+    // Random seed per run, as WE does. WPE_SEED=N makes a render repeatable (A/B tests): each system gets
+    // N + its object id + how many systems with that id came before it (children share the parent's id),
+    // so hiding one object leaves the others' numbers alone.
+    if (const char* seed = getenv ("WPE_SEED"); seed != nullptr && *seed != '\0') {
+	static std::map<int, uint32_t> created;
+	const int id = particle.id;
+	std::seed_seq seq { static_cast<uint32_t> (strtoul (seed, nullptr, 10)), static_cast<uint32_t> (id), created[id]++ };
+	m_rng.seed (seq);
+    } else {
+	std::random_device rd;
+	m_rng.seed (rd ());
+    }
 
     // Read renderer configuration early to determine rendering mode
     if (!m_particle.renderers.empty ()) {
@@ -381,8 +392,9 @@ void CParticle::update (float dt) {
 
 	    if (m_particle.animationMode == "randomframe") {
 		if (p.frame < 0.0f) {
+		    static const bool fixedFrames = getenv ("WPE_SEED") != nullptr;
 		    std::mt19937 particleRng (
-			static_cast<std::mt19937::result_type> (reinterpret_cast<uintptr_t> (&p))
+			fixedFrames ? i : static_cast<std::mt19937::result_type> (reinterpret_cast<uintptr_t> (&p))
 		    );
 		    std::uniform_int_distribution<int> dist (0, m_spritesheetFrames - 1);
 		    p.frame = static_cast<float> (dist (particleRng));

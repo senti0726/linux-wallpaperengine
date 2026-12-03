@@ -609,6 +609,41 @@ const glm::vec3& CParticle::getCompositeColor () const { return getColor (); }
 
 // ========== EMITTERS ==========
 
+namespace {
+float emitterAudioResponse (const Wallpapers::CScene& scene, const ParticleEmitter& emitter) {
+    if (emitter.audioProcessingMode == 0) {
+	return 1.0f;
+    }
+
+    // WE wallpaper64.exe FUN_14022a8a0: modes 1/2/3 take the max of left / right / (left+right)/2 over
+    // [frequencyStart..frequencyEnd] (0..15); other non-zero modes leave peak at 0. PlaybackRecorder is mono.
+    float peak = 0.0f;
+    if (emitter.audioProcessingMode >= 1 && emitter.audioProcessingMode <= 3) {
+	const auto& spectrum = scene.getAudioContext ().getRecorder ().audio16;
+	int lo = std::clamp (emitter.audioProcessingFrequencyStart, 0, 15);
+	int hi = std::clamp (emitter.audioProcessingFrequencyEnd, 0, 15);
+	if (hi < lo) {
+	    std::swap (lo, hi);
+	}
+	for (int i = lo; i <= hi; i++) {
+	    peak = std::max (peak, spectrum[i]);
+	}
+    }
+
+    const glm::vec2& bounds = emitter.audioProcessingBounds;
+    float t = 0.0f;
+    if (bounds.y != bounds.x) {
+	t = std::clamp ((peak - bounds.x) / (bounds.y - bounds.x), 0.0f, 1.0f);
+    } else if (peak > bounds.x) {
+	t = 1.0f;
+    }
+
+    const float smooth = t * t * (3.0f - 2.0f * t);
+    const float shaped = std::pow (smooth, static_cast<float> (emitter.audioProcessingExponent));
+    return std::isfinite (shaped) ? std::clamp (shaped, 0.0f, 1.0f) : 0.0f;
+}
+} // namespace
+
 void CParticle::setupEmitters () {
     for (const auto& emitter : m_particle.emitters) {
 	EmitterFunc func;
@@ -699,8 +734,6 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 		}
 	    }
 
-	    // TODO: Audio processing (audioProcessingMode, audioProcessingBounds, etc.)
-
 	    // Handle instantaneous emission
 	    uint32_t toEmit = 0;
 	    if (emitter.instantaneous > 0 && !instantaneousEmitted) {
@@ -710,7 +743,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 
 	    // Rate-based emission with optional cap at 1 per frame
 	    if (emitter.rate > 0.0f) {
-		emissionTimer += dt * rate;
+		emissionTimer += dt * rate * emitterAudioResponse (getScene (), emitter);
 		uint32_t rateEmit = static_cast<uint32_t> (emissionTimer);
 		emissionTimer -= static_cast<float> (rateEmit);
 		// limitOnePerFrame (flags bit 1): cap at 1 to prevent rope artifacts
@@ -815,7 +848,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	}
 
 	// Rate-based emission with optional cap at 1 per frame
-	emissionTimer += dt * rate;
+	emissionTimer += dt * rate * emitterAudioResponse (getScene (), emitter);
 	uint32_t toEmit = static_cast<uint32_t> (emissionTimer);
 	emissionTimer -= static_cast<float> (toEmit);
 	// limitOnePerFrame (flags bit 1): cap at 1 to prevent rope artifacts

@@ -40,6 +40,7 @@ CObject::ResolvedTransform CObject::localTransform (const Object& object) {
 	// registers "scale" to it first, and CText's own registration of TextData::scale is then a no-op.
 	// 3326873240's clock, date and weekday scale with the music this way
 	scale = object.groupScale->value->getVec3 ();
+	angle = object.groupAngles->value->getVec3 ().z;
     } else {
 	scale = object.groupScale->value->getVec3 ();
 	angle = object.groupAngles->value->getVec3 ().z;

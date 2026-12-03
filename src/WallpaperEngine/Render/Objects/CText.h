@@ -82,6 +82,9 @@ private:
     };
     void loadEffects ();
     void blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const;
+    void applyTextStyle (
+	std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels
+    ) const;
     [[nodiscard]] glm::vec4 pulsed (glm::vec4 color) const;
     std::vector<Blur> m_blurs;
     std::vector<Pulse> m_pulses;
@@ -91,6 +94,11 @@ private:
     const Text& m_text;
     std::string m_lastRenderedText;
     unsigned int m_lastPixelSize = 0;
+    bool m_lastBlur = false;
+    float m_lastBlurSize = 0.0f;
+    bool m_lastDropShadow = false;
+    float m_lastDropShadowSize = 0.0f;
+    glm::vec2 m_lastDropShadowOffset = { 0.0f, 0.0f };
     Scripting::ScriptLayerHandle m_layerHandle = Scripting::kInvalidLayerHandle;
 
     FT_Library m_ftLibrary = nullptr;
@@ -108,6 +116,7 @@ private:
 
     GLint m_uMVP = -1;
     GLint m_uColor = -1;
+    GLint m_uShadowColor = -1;
     GLint m_uTexture = -1;
 
     glm::ivec2 m_textureSize = { 0, 0 };

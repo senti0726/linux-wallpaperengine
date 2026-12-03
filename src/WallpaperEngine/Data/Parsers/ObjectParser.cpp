@@ -169,6 +169,13 @@ TextUniquePtr ObjectParser::parseText (const JSON& it, const Project& project, O
 	    .alignment = it.optional ("horizontalalign", it.optional ("alignment", std::string ("center"))),
 	    .verticalalign = it.optional ("verticalalign", std::string ("center")),
 	    .padding = it.optional ("padding", glm::vec2 (0.0f)),
+	    .blur = it.user ("blur", project.properties, false),
+	    .blurSize = it.user ("blursize", project.properties, 6.0f),
+	    .dropShadow = it.user ("dropshadow", project.properties, false),
+	    .dropShadowColor = it.color ("dropshadowcolor", project.properties, Builders::ColorBuilder::Black),
+	    .dropShadowOffset = it.user ("dropshadowoffset", project.properties, glm::vec2 (4.0f, 4.0f)),
+	    .dropShadowOpacity = it.user ("dropshadowopacity", project.properties, 1.0f),
+	    .dropShadowSize = it.user ("dropshadowsize", project.properties, 6.0f),
 	    .effects = effects.has_value () ? parseEffects (*effects, project) : std::vector<ImageEffectUniquePtr> {},
 	}
     );

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -32,10 +33,12 @@ namespace {
 // Wallpaper Engine bundles .ttf files in `materials/fonts/`; wiring those in
 // is deferred to Phase 2 along with dynamic/scripted text.
 const std::vector<std::string> kFontCandidates = {
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
 };
 
 const char* kVertexShader = R"glsl(
@@ -55,10 +58,19 @@ const char* kFragmentShader = R"glsl(
 in vec2 vUV;
 uniform sampler2D uTexture;
 uniform vec4 uColor;
+uniform vec4 uShadowColor;
 out vec4 FragColor;
 void main() {
-    float coverage = texture(uTexture, vUV).r;
-    FragColor = vec4(uColor.rgb, uColor.a * coverage);
+    vec2 cov = texture(uTexture, vUV).rg;
+    if (uShadowColor.a <= 0.0) {
+        FragColor = vec4(uColor.rgb, uColor.a * cov.r);
+        return;
+    }
+    float fgAlpha = uColor.a * cov.r;
+    float shAlpha = clamp(uShadowColor.a * cov.g, 0.0, 1.0) * uColor.a;
+    float outAlpha = fgAlpha + shAlpha * (1.0 - fgAlpha);
+    vec3 outRGB = (uColor.rgb * fgAlpha + uShadowColor.rgb * shAlpha * (1.0 - fgAlpha)) / max(outAlpha, 1e-6);
+    FragColor = vec4(outRGB, outAlpha);
 }
 )glsl";
 
@@ -90,6 +102,13 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
     this->registerProperty ("pointSize", *text.pointSize->value);
     this->registerProperty ("text", *text.text->value);
     this->registerProperty ("size", this->m_scriptSize);
+    this->registerProperty ("blur", *text.blur->value);
+    this->registerProperty ("blursize", *text.blurSize->value);
+    this->registerProperty ("dropshadow", *text.dropShadow->value);
+    this->registerProperty ("dropshadowcolor", *text.dropShadowColor->value);
+    this->registerProperty ("dropshadowoffset", *text.dropShadowOffset->value);
+    this->registerProperty ("dropshadowopacity", *text.dropShadowOpacity->value);
+    this->registerProperty ("dropshadowsize", *text.dropShadowSize->value);
     this->registerProperty ("pointSize", *text.pointSize->value);
 }
 
@@ -410,13 +429,35 @@ void CText::rebuildTextureFrom (const std::string& text) {
     m_inkWidth = static_cast<float> (glyphWidth);
     blurCoverage (pixels, width, height);
 
+    const bool useBlur = m_text.blur->value->getBool ();
+    const bool useShadow = m_text.dropShadow->value->getBool ();
+    m_lastBlur = useBlur;
+    m_lastBlurSize = m_text.blurSize->value->getFloat ();
+    m_lastDropShadow = useShadow;
+    m_lastDropShadowSize = m_text.dropShadowSize->value->getFloat ();
+    m_lastDropShadowOffset = m_text.dropShadowOffset->value->getVec2 ();
+
+    std::vector<uint8_t> shadowPixels;
+    if (useBlur || useShadow) {
+	applyTextStyle (pixels, width, height, shadowPixels);
+    }
+
     const bool firstUpload = (m_texture == 0);
     if (firstUpload) {
 	glGenTextures (1, &m_texture);
     }
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D (GL_TEXTURE_2D, 0, GL_RED, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, pixels.data ());
+    if (useShadow) {
+	std::vector<uint8_t> rgPixels (pixels.size () * 2);
+	for (size_t i = 0; i < pixels.size (); i++) {
+	    rgPixels[2 * i] = pixels[i];
+	    rgPixels[2 * i + 1] = shadowPixels[i];
+	}
+	glTexImage2D (GL_TEXTURE_2D, 0, GL_RG8, width, height, 0, GL_RG, GL_UNSIGNED_BYTE, rgPixels.data ());
+    } else {
+	glTexImage2D (GL_TEXTURE_2D, 0, GL_RED, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, pixels.data ());
+    }
     // the raster is several times the size it is drawn at (computeEffectivePixelSize), and an audio
     // scale script now changes that size every frame: without mipmaps the minified glyphs shimmer
     glGenerateMipmap (GL_TEXTURE_2D);
@@ -469,6 +510,7 @@ void CText::buildShader () {
 
     m_uMVP = glGetUniformLocation (m_program, "uMVP");
     m_uColor = glGetUniformLocation (m_program, "uColor");
+    m_uShadowColor = glGetUniformLocation (m_program, "uShadowColor");
     m_uTexture = glGetUniformLocation (m_program, "uTexture");
 }
 
@@ -531,11 +573,17 @@ void CText::render () {
     }
 
     const unsigned int pixelSize = computeEffectivePixelSize ();
+    const bool styleDirty = m_lastBlur != m_text.blur->value->getBool ()
+	|| (m_lastBlur && m_lastBlurSize != m_text.blurSize->value->getFloat ())
+	|| m_lastDropShadow != m_text.dropShadow->value->getBool ()
+	|| (m_lastDropShadow
+	    && (m_lastDropShadowSize != m_text.dropShadowSize->value->getFloat ()
+		|| m_lastDropShadowOffset != m_text.dropShadowOffset->value->getVec2 ()));
     if (pixelSize != m_lastPixelSize) {
 	m_lastPixelSize = pixelSize;
 	FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
 	rebuildTextureFrom (renderedText);
-    } else if (renderedText != m_lastRenderedText) {
+    } else if (renderedText != m_lastRenderedText || styleDirty) {
 	rebuildTextureFrom (renderedText);
     }
 
@@ -561,6 +609,10 @@ void CText::render () {
     };
 
     glm::mat4 model = glm::translate (glm::mat4 (1.0f), gl_origin);
+    if (transform.angle != 0.0f) {
+	// CText's quad uses vflip=+y down on screen, so +angle tilts CCW on screen to match WE's angles.z
+	model = glm::rotate (model, transform.angle, glm::vec3 (0.0f, 0.0f, 1.0f));
+    }
     model = glm::scale (model, scale);
     // horizontalalign also anchors the text at its origin: left = the text starts there, right = it
     // ends there (centre = centred, as before). 3804906814's clock/date/day sit at x=60 left-aligned and
@@ -583,6 +635,10 @@ void CText::render () {
     glUseProgram (m_program);
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
     glUniform4f (m_uColor, color.r, color.g, color.b, color.a * alpha);
+    const glm::vec4 shadowColor = m_text.dropShadow->value->getBool ()
+	? glm::vec4 (m_text.dropShadowColor->value->getVec3 (), m_text.dropShadowOpacity->value->getFloat ())
+	: glm::vec4 (0.0f);
+    glUniform4f (m_uShadowColor, shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a);
 
     glActiveTexture (GL_TEXTURE0);
     glBindTexture (GL_TEXTURE_2D, m_texture);
@@ -787,6 +843,159 @@ void CText::blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height)
     for (size_t i = 0; i < a.size (); i++) {
 	pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (a[i], 0.0f, 1.0f) * 255.0f));
     }
+    width = w;
+    height = h;
+}
+
+namespace {
+// 1D squared Euclidean distance transform (Felzenszwalb & Huttenlocher 2012)
+void edt1d (const float* f, float* d, int n, std::vector<int>& v, std::vector<float>& z) {
+    int k = 0;
+    v[0] = 0;
+    z[0] = -std::numeric_limits<float>::infinity ();
+    z[1] = std::numeric_limits<float>::infinity ();
+
+    for (int q = 1; q < n; q++) {
+	float s = 0.0f;
+	while (true) {
+	    const int r = v[k];
+	    s = ((f[q] + static_cast<float> (q * q)) - (f[r] + static_cast<float> (r * r)))
+		/ static_cast<float> (2 * q - 2 * r);
+	    if (k == 0 || s > z[k]) {
+		break;
+	    }
+	    k--;
+	}
+	k++;
+	v[k] = q;
+	z[k] = s;
+	z[k + 1] = std::numeric_limits<float>::infinity ();
+    }
+
+    k = 0;
+    for (int q = 0; q < n; q++) {
+	while (z[k + 1] < static_cast<float> (q)) {
+	    k++;
+	}
+	const int r = v[k];
+	const float dx = static_cast<float> (q - r);
+	d[q] = dx * dx + f[r];
+    }
+}
+
+std::vector<float> edt2d (const std::vector<float>& src, int w, int h) {
+    std::vector<float> tmp (src.size (), 0.0f);
+    std::vector<float> dst (src.size (), 0.0f);
+    const int maxDim = std::max (w, h);
+    std::vector<int> v (static_cast<size_t> (maxDim));
+    std::vector<float> z (static_cast<size_t> (maxDim + 1));
+    std::vector<float> lineIn (static_cast<size_t> (maxDim));
+    std::vector<float> lineOut (static_cast<size_t> (maxDim));
+
+    for (int y = 0; y < h; y++) {
+	edt1d (&src[static_cast<size_t> (y) * w], &tmp[static_cast<size_t> (y) * w], w, v, z);
+    }
+    for (int x = 0; x < w; x++) {
+	for (int y = 0; y < h; y++) {
+	    lineIn[static_cast<size_t> (y)] = tmp[static_cast<size_t> (y) * w + x];
+	}
+	edt1d (lineIn.data (), lineOut.data (), h, v, z);
+	for (int y = 0; y < h; y++) {
+	    dst[static_cast<size_t> (y) * w + x] = lineOut[static_cast<size_t> (y)];
+	}
+    }
+    return dst;
+}
+
+float sampleBilinear (const std::vector<float>& field, int w, int h, float x, float y) {
+    const float cx = std::clamp (x, 0.0f, static_cast<float> (w - 1));
+    const float cy = std::clamp (y, 0.0f, static_cast<float> (h - 1));
+    const int x0 = static_cast<int> (std::floor (cx));
+    const int y0 = static_cast<int> (std::floor (cy));
+    const int x1 = std::min (x0 + 1, w - 1);
+    const int y1 = std::min (y0 + 1, h - 1);
+    const float fx = cx - static_cast<float> (x0);
+    const float fy = cy - static_cast<float> (y0);
+    const float v00 = field[static_cast<size_t> (y0) * w + x0];
+    const float v10 = field[static_cast<size_t> (y0) * w + x1];
+    const float v01 = field[static_cast<size_t> (y1) * w + x0];
+    const float v11 = field[static_cast<size_t> (y1) * w + x1];
+    return (v00 * (1.0f - fx) + v10 * fx) * (1.0f - fy) + (v01 * (1.0f - fx) + v11 * fx) * fy;
+}
+} // namespace
+
+void CText::applyTextStyle (
+    std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels
+) const {
+    // Matches WE's font.frag (BLUR_ENABLED / DROP_SHADOW_ENABLED): SampleMSDF evaluates
+    // smoothstep(-halfWidth, halfWidth, sdf) with halfWidth = max(radius, 0.5) in text-buffer texels.
+    const bool useBlur = m_text.blur->value->getBool ();
+    const bool useShadow = m_text.dropShadow->value->getBool ();
+    const float fgRadius = useBlur ? std::max (m_text.blurSize->value->getFloat (), 0.5f) : 0.0f;
+    const float shRadius = useShadow ? std::max (m_text.dropShadowSize->value->getFloat (), 0.5f) : 0.0f;
+    const glm::vec2 offset = useShadow ? m_text.dropShadowOffset->value->getVec2 () : glm::vec2 (0.0f);
+
+    const int padX = static_cast<int> (std::ceil (std::max (fgRadius, shRadius + std::abs (offset.x)))) + 2;
+    const int padY = static_cast<int> (std::ceil (std::max (fgRadius, shRadius + std::abs (offset.y)))) + 2;
+    const int w = width + 2 * padX;
+    const int h = height + 2 * padY;
+
+    std::vector<float> padded (static_cast<size_t> (w) * h, 0.0f);
+    for (int y = 0; y < height; y++) {
+	for (int x = 0; x < width; x++) {
+	    padded[static_cast<size_t> (y + padY) * w + x + padX]
+		= static_cast<float> (pixels[static_cast<size_t> (y) * width + x]) / 255.0f;
+	}
+    }
+
+    constexpr float kInf = 1e9f;
+    std::vector<float> fOut (padded.size (), kInf);
+    std::vector<float> fIn (padded.size (), kInf);
+    for (size_t i = 0; i < padded.size (); i++) {
+	if (padded[i] >= 0.5f) {
+	    fOut[i] = 0.0f;
+	} else {
+	    fIn[i] = 0.0f;
+	}
+    }
+
+    const std::vector<float> dOut = edt2d (fOut, w, h);
+    const std::vector<float> dIn = edt2d (fIn, w, h);
+    std::vector<float> sdf (padded.size (), 0.0f);
+    for (size_t i = 0; i < padded.size (); i++) {
+	if (dIn[i] > 0.0f) {
+	    sdf[i] = std::sqrt (dIn[i]) - 0.5f;
+	} else {
+	    sdf[i] = -(std::sqrt (dOut[i]) - 0.5f);
+	}
+    }
+
+    pixels.assign (padded.size (), 0);
+    if (useBlur) {
+	for (size_t i = 0; i < padded.size (); i++) {
+	    const float cov = smoothstep (-fgRadius, fgRadius, sdf[i]);
+	    pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (cov, 0.0f, 1.0f) * 255.0f));
+	}
+    } else {
+	for (size_t i = 0; i < padded.size (); i++) {
+	    pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (padded[i], 0.0f, 1.0f) * 255.0f));
+	}
+    }
+
+    if (useShadow) {
+	shadowPixels.assign (padded.size (), 0);
+	for (int y = 0; y < h; y++) {
+	    for (int x = 0; x < w; x++) {
+		const float sd = sampleBilinear (
+		    sdf, w, h, static_cast<float> (x) - offset.x, static_cast<float> (y) - offset.y
+		);
+		const float cov = smoothstep (-shRadius, shRadius, sd);
+		shadowPixels[static_cast<size_t> (y) * w + x]
+		    = static_cast<uint8_t> (std::lround (std::clamp (cov, 0.0f, 1.0f) * 255.0f));
+	    }
+	}
+    }
+
     width = w;
     height = h;
 }

@@ -1139,7 +1139,10 @@ void WallpaperApplication::render () {
 	    seconds = static_cast<time_t> (atoll (epoch)) + static_cast<time_t> (g_Time);
 	}
 	timeinfo = localtime (&seconds);
-	g_Daytime = static_cast<float> ((timeinfo->tm_hour * 60) + timeinfo->tm_min) / (24.0f * 60.0f);
+	// include tm_sec: dropping seconds made 20:00:20 evaluate as 1200/1440 (0.8333333f < 20/24 in double),
+	// keeping 3151551777's sunset light shafts on at night
+	g_Daytime = static_cast<float> ((timeinfo->tm_hour * 3600) + (timeinfo->tm_min * 60) + timeinfo->tm_sec)
+	    / (24.0f * 3600.0f);
 
 	// keep track of the previous frame's time
 	g_TimeLast = g_Time;

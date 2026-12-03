@@ -3,9 +3,39 @@
 #include "UserSettingParser.h"
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
 
+#include <cstdlib>
+
 using namespace WallpaperEngine::Data::Parsers;
 
-DynamicValueUniquePtr DynamicValueParser::parse (const json& data, const Properties& properties, bool expectColor) {
+namespace {
+bool isNumericVector (const std::string& str) {
+    const char* p = str.c_str ();
+    int count = 0;
+
+    while (*p != '\0') {
+	while (*p == ' ') {
+	    ++p;
+	}
+	if (*p == '\0') {
+	    break;
+	}
+	char* end = nullptr;
+	std::strtof (p, &end);
+	if (end == p || (*end != '\0' && *end != ' ')) {
+	    return false;
+	}
+	if (++count > 4) {
+	    return false;
+	}
+	p = end;
+    }
+
+    return count >= 2;
+}
+} // namespace
+
+DynamicValueUniquePtr
+DynamicValueParser::parse (const json& data, const Properties& properties, bool expectColor, bool expectString) {
     auto value = std::make_unique<DynamicValue> ();
     auto valueIt = data;
     std::optional<std::string> scriptSource = std::nullopt;
@@ -29,7 +59,9 @@ DynamicValueUniquePtr DynamicValueParser::parse (const json& data, const Propert
 
     // actual value parsing
     if (valueIt.is_string ()) {
-	if (expectColor) {
+	if (expectString) {
+	    value->update (valueIt.get<std::string> (), DynamicValue::UpdateSource::Initialization);
+	} else if (expectColor) {
 	    value->update (Builders::ColorBuilder::parse (valueIt), DynamicValue::UpdateSource::Initialization);
 	} else {
 	    std::string str = valueIt;
@@ -49,6 +81,9 @@ DynamicValueUniquePtr DynamicValueParser::parse (const json& data, const Propert
 		} catch (const std::exception&) {
 		    value->update (str, DynamicValue::UpdateSource::Initialization);
 		}
+	    } else if (!isNumericVector (str)) {
+		// multi-word strings ("Animation: Deku Scrub") are not vectors; VectorBuilder's strtof returns 0 silently
+		value->update (str, DynamicValue::UpdateSource::Initialization);
 	    } else if (size == 2) {
 		value->update (static_cast<glm::vec2> (valueIt), DynamicValue::UpdateSource::Initialization);
 	    } else if (size == 3) {

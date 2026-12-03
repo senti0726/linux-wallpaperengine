@@ -17,3 +17,9 @@ UserSettingUniquePtr JsonExtensions::color (const std::string& key, const Proper
 
     return UserSettingParser::parse (value, properties, true);
 }
+
+UserSettingUniquePtr JsonExtensions::text (const std::string& key, const Properties& properties) const {
+    const auto value = this->require (key, "User setting without default value must be present");
+
+    return UserSettingParser::parse (value, properties, false, true);
+}

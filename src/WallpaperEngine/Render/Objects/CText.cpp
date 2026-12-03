@@ -552,10 +552,12 @@ void CText::render () {
     // instead of above it. The quad itself stays as it is (glyphs upright), only its position flips
     const float scene_w = getScene ().getCamera ().getWidth ();
     const float scene_h = getScene ().getCamera ().getHeight ();
+    // Flat text draws on the canvas z = 0 plane like CImage; passing origin.z (e.g. 50 on 3151551777's
+    // date widget) pushes the quad in front of the near plane and clips it out
     const glm::vec3 gl_origin = {
 	origin.x - scene_w * 0.5f,
 	scene_h * 0.5f - origin.y,
-	origin.z,
+	0.0f,
     };
 
     glm::mat4 model = glm::translate (glm::mat4 (1.0f), gl_origin);

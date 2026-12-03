@@ -264,8 +264,12 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
     // Date.now () (3379048027's clock hand steps once per Date second) ran 4x fast and at uneven video times,
     // and every recording came out different. Live, Date stays the real clock
     if (this->m_scene.getContext ().getApp ().getContext ().settings.recording.record) {
-	const double wallMs = static_cast<double> (std::chrono::duration_cast<std::chrono::milliseconds> (
+	double wallMs = static_cast<double> (std::chrono::duration_cast<std::chrono::milliseconds> (
 	    std::chrono::system_clock::now ().time_since_epoch ()).count ());
+	// WPE_EPOCH: see WallpaperApplication's g_Daytime
+	if (const char* epoch = getenv ("WPE_EPOCH"); epoch != nullptr) {
+	    wallMs = static_cast<double> (atoll (epoch)) * 1000.0;
+	}
 	JS_SetPropertyStr (
 	    this->m_context, this->m_globalThis, "__sceneNow",
 	    JS_NewCFunction (

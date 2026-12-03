@@ -1133,6 +1133,11 @@ void WallpaperApplication::render () {
     } else {
 	// update g_Daytime
 	time (&seconds);
+	// WPE_EPOCH=unix seconds: a recording's wall clock starts there and follows the scene clock, so day/night
+	// scenes can be compared with a WE capture made at a fixed time. ScriptEngine's Date does the same
+	if (static const char* epoch = getenv ("WPE_EPOCH"); epoch != nullptr && m_context.settings.recording.record) {
+	    seconds = static_cast<time_t> (atoll (epoch)) + static_cast<time_t> (g_Time);
+	}
 	timeinfo = localtime (&seconds);
 	g_Daytime = static_cast<float> ((timeinfo->tm_hour * 60) + timeinfo->tm_min) / (24.0f * 60.0f);
 

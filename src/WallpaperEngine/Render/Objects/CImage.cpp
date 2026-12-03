@@ -33,6 +33,11 @@ using namespace WallpaperEngine::Data::Builders;
 using namespace WallpaperEngine::Data::Utils;
 
 namespace {
+/** shown now, or a script may show it later (3151551777's "Night (Cycle)": saved false, returns shared.shownight) */
+bool canShowEffect (const ImageEffect& effect) {
+    return effect.visible->value->getBool () || effect.visible->value->getScriptSource ().has_value ();
+}
+
 bool isMagentaNeonTint (const glm::vec3& color) { return color.r > 0.55f && color.g < 0.25f && color.b > 0.45f; }
 
 std::optional<glm::vec3> findMagentaCompositeTint (const Image& image, const std::vector<int>& skippedEffectIds) {
@@ -166,6 +171,10 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     // each return a 0-1 weight from engine.timeOfDay). Never loaded before, so the constants stayed at their
     // editor values. The passes bind the uniforms to these same DynamicValues, so running the script is enough
     for (std::size_t e = 0; e < image.effects.size (); e++) {
+	if (image.effects[e]->visible->value->getScriptSource ().has_value ()) {
+	    this->registerProperty ("effects[" + std::to_string (e) + "].visible", *image.effects[e]->visible->value);
+	}
+
 	const auto& overrides = image.effects[e]->passOverrides;
 	for (std::size_t p = 0; p < overrides.size (); p++) {
 	    for (const auto& [name, setting] : overrides[p]->constants) {
@@ -240,7 +249,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 
 	const auto& debug = this->getScene ().getContext ().getApp ().getContext ().settings.render.debug;
 	for (const auto& effect : this->m_image.effects) {
-	    if (!debug.baseOnly && effect->visible->value->getBool ()) {
+	    if (!debug.baseOnly && canShowEffect (*effect)) {
 		this->m_atlasEffects = true;
 	    }
 	}
@@ -428,10 +437,11 @@ CImage::~CImage () {
     }
 
     // delete passes first as they depend on the image's data
-    for (auto* pass : this->m_passes) {
-	delete pass;
+    for (const auto& entry : this->m_allPasses) {
+	delete entry.pass;
     }
 
+    this->m_allPasses.clear ();
     this->m_passes.clear ();
 
     // free any gl resources
@@ -1114,7 +1124,7 @@ void CImage::setup () {
 	// Some have attempted to declare effects with visible set to false.
 	bool allEffectsInvisible = true;
 	for (const auto& cur : this->m_image.effects) {
-	    if (cur->visible->value->getBool ()) {
+	    if (canShowEffect (*cur)) {
 		allEffectsInvisible = false;
 		break;
 	    }
@@ -1134,6 +1144,9 @@ void CImage::setup () {
 	);
     }
 
+    // passes of effects whose "visible" is a script
+    std::map<const CPass*, const DynamicValue*> scriptedPasses;
+
     // prepare the passes list
     if (!debug.baseOnly && !this->getImage ().effects.empty ()) {
 	// generate the effects used by this material
@@ -1145,10 +1158,11 @@ void CImage::setup () {
 
 	    // do not add non-visible effects, this might need some adjustements tho as some effects might not be
 	    // visible but affect the output of the image...
-	    if (!cur->visible->value->getBool ()) {
+	    if (!canShowEffect (*cur)) {
 		continue;
 	    }
 
+	    const std::size_t effectStart = this->m_passes.size ();
 	    const auto fboProvider = std::make_shared<FBOProvider> (this);
 
 	    // create all the fbos for this effect
@@ -1220,6 +1234,12 @@ void CImage::setup () {
 		    }
 		}
 	    }
+
+	    if (cur->visible->value->getScriptSource ().has_value ()) {
+		for (std::size_t i = effectStart; i < this->m_passes.size (); i++) {
+		    scriptedPasses.emplace (this->m_passes[i], cur->visible->value.get ());
+		}
+	    }
 	}
     }
 
@@ -1286,6 +1306,32 @@ void CImage::setup () {
 	this->m_passes.back ()->addUniform ("g_Color4", &this->m_neutralColor4);
     }
 
+    for (auto* pass : this->m_passes) {
+	const auto scripted = scriptedPasses.find (pass);
+	this->m_allPasses.push_back (
+	    { pass, scripted == scriptedPasses.end () ? nullptr : scripted->second, pass->getBlendingMode () }
+	);
+    }
+
+    CRenderable::setup ();
+
+    this->routePasses ();
+    this->m_initialized = true;
+}
+
+void CImage::routePasses () {
+    this->m_passes.clear ();
+    this->m_routedVisible = this->getImage ().visible->value->getBool ();
+
+    for (auto& entry : this->m_allPasses) {
+	entry.routed = entry.visible == nullptr || entry.visible->getBool ();
+	entry.pass->setBlendingMode (entry.blending);
+
+	if (entry.routed) {
+	    this->m_passes.push_back (entry.pass);
+	}
+    }
+
     // if there's more than one pass the blendmode has to be moved from the beginning to the end
     if (this->m_passes.size () > 1) {
 	const auto first = this->m_passes.begin ();
@@ -1303,10 +1349,22 @@ void CImage::setup () {
 	}
     }
 
-    CRenderable::setup ();
-
+    // the ping-pong starts over
+    this->m_currentMainFBO = this->m_mainFBO;
+    this->m_currentSubFBO = this->m_subFBO;
     this->setupPasses ();
-    this->m_initialized = true;
+}
+
+void CImage::refreshRouting () {
+    bool changed = this->m_routedVisible != this->getImage ().visible->value->getBool ();
+
+    for (const auto& entry : this->m_allPasses) {
+	changed |= entry.visible != nullptr && entry.routed != entry.visible->getBool ();
+    }
+
+    if (changed) {
+	this->routePasses ();
+    }
 }
 
 void CImage::setupPasses () {
@@ -1470,6 +1528,14 @@ void CImage::render () {
 	return;
     }
 
+    this->refreshRouting ();
+
+    // a passthrough layer with no effect shown draws nothing (same rule as in setup)
+    if (this->m_image.model->passthrough
+	&& std::ranges::none_of (this->m_image.effects, [] (const auto& e) { return e->visible->value->getBool (); })) {
+	return;
+    }
+
     glColorMask (true, true, true, true);
 
     // colour and alpha are user properties and script targets: refresh what the passes point at
@@ -1511,8 +1577,10 @@ void CImage::render () {
 }
 
 void CImage::renderHiddenDependency () {
+    this->refreshRouting ();
+
     // WE draws a hidden dependency offscreen: its passes run into its own composite targets and nothing
-    // reaches the scene (setupPasses kept the last pass off the scene, as the layer was hidden at setup)
+    // reaches the scene (setupPasses keeps the last pass off the scene while the layer is hidden)
     if (this->m_passes.empty () || this->m_passes.back ()->getDestination () == this->getScene ().getFBO ()) {
 	return;
     }

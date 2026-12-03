@@ -69,6 +69,10 @@ public:
 
 protected:
     void setupPasses ();
+    /** picks the passes that are shown now and wires them up (blending, targets, inputs) */
+    void routePasses ();
+    /** routes again when a script or user property changed the layer's or an effect's visibility */
+    void refreshRouting ();
     /** runs a hidden layer's passes into its composite target for the objects that depend on it */
     void renderHiddenDependency ();
 
@@ -197,7 +201,18 @@ private:
 
     const Image& m_image;
 
+    struct PassEntry {
+	Effects::CPass* pass;
+	/** the effect's scripted "visible", nullptr when it is always shown */
+	const DynamicValue* visible;
+	/** as created, before routePasses moves the first pass's mode to the last */
+	BlendingMode blending;
+	bool routed = false;
+    };
+    /** every pass that was built (owns them); m_passes is the part shown now */
+    std::vector<PassEntry> m_allPasses = {};
     std::vector<Effects::CPass*> m_passes = {};
+    bool m_routedVisible = false;
     /** scripts' "size" property */
     DynamicValue m_scriptSize = DynamicValue (glm::vec2 (0.0f));
     std::vector<MaterialPassUniquePtr> m_virtualPassess = {};

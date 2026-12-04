@@ -123,6 +123,7 @@ private:
     glm::vec2 m_quadSize = { 0.0f, 0.0f };
     DynamicValue m_scriptSize = DynamicValue (glm::vec2 (0.0f));
     float m_inkWidth = 0.0f;
+    float m_verticalOffset = 0.0f;
 
     bool m_valid = false;
 };

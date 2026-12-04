@@ -427,6 +427,22 @@ void CText::rebuildTextureFrom (const std::string& text) {
 
     int width = glyphWidth;
     m_inkWidth = static_cast<float> (glyphWidth);
+    // Match WE's vertical text anchoring (wallpaper64.exe FUN_140256f20 + FUN_140258050):
+    // WE positions line 0's baseline from the primary face's metrics (ascender, descender,
+    // height) rather than the string's tight glyph box, so strings without descenders or
+    // tall glyphs keep the font's baseline. blurCoverage/applyTextStyle pad symmetrically.
+    const float fontAscender = static_cast<float> (m_ftFace->size->metrics.ascender >> 6);
+    const float fontDescender = static_cast<float> (m_ftFace->size->metrics.descender >> 6);
+    const float lineStep = static_cast<float> (lineHeight);
+    const float trailingLines = static_cast<float> (lines.size () - 1);
+    float weBaselineY = (fontAscender - trailingLines * lineStep) * 0.5f;
+    if (m_text.verticalalign == "top") {
+	weBaselineY = fontAscender;
+    } else if (m_text.verticalalign == "bottom") {
+	weBaselineY = fontDescender - trailingLines * lineStep;
+    }
+    const float ctextBaselineY = static_cast<float> (boxes.front ().ascent) - static_cast<float> (height) * 0.5f;
+    m_verticalOffset = weBaselineY - ctextBaselineY;
     blurCoverage (pixels, width, height);
 
     const bool useBlur = m_text.blur->value->getBool ();
@@ -617,9 +633,11 @@ void CText::render () {
     // horizontalalign also anchors the text at its origin: left = the text starts there, right = it
     // ends there (centre = centred, as before). 3804906814's clock/date/day sit at x=60 left-aligned and
     // came out centred on x=60, half off the screen. Shifted by the ink width, not the blur padding.
-    if (m_text.alignment == "left" || m_text.alignment == "right") {
-	const float shift = m_inkWidth * 0.5f * (m_text.alignment == "left" ? 1.0f : -1.0f);
-	model = glm::translate (model, glm::vec3 (shift, 0.0f, 0.0f));
+    const float shiftX = (m_text.alignment == "left" || m_text.alignment == "right")
+	? m_inkWidth * 0.5f * (m_text.alignment == "left" ? 1.0f : -1.0f)
+	: 0.0f;
+    if (shiftX != 0.0f || m_verticalOffset != 0.0f) {
+	model = glm::translate (model, glm::vec3 (shiftX, m_verticalOffset, 0.0f));
     }
 
     const glm::mat4 mvp = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt () * model;

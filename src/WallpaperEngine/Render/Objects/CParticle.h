@@ -150,6 +150,7 @@ protected:
 
     // Initializer creators
     InitializerFunc createColorRandomInitializer (const ColorRandomInitializer& init);
+    InitializerFunc createHSVColorRandomInitializer (const HSVColorRandomInitializer& init);
     InitializerFunc createSizeRandomInitializer (const SizeRandomInitializer& init);
     InitializerFunc createAlphaRandomInitializer (const AlphaRandomInitializer& init);
     InitializerFunc createLifetimeRandomInitializer (const LifetimeRandomInitializer& init);
@@ -185,6 +186,15 @@ protected:
     void applyParallaxToModelMatrix ();
     void updateParticleViewProjection ();
     void updateParticleRenderVars ();
+
+    struct ColorOverrideState {
+	glm::vec3 reference { 1.0f };
+	glm::vec3 target { 1.0f };
+	bool hasColor { false };
+	bool applied { false };
+	bool multiplied { false };
+    };
+    [[nodiscard]] ColorOverrideState resolveColorOverride () const;
 
     // eventfollow / static / eventdeath children
     void setupChildren ();

@@ -938,7 +938,8 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 		p.angularVelocity = glm::vec3 (0.0f);
 		p.angularAcceleration = glm::vec3 (0.0f);
 
-		p.color = glm::vec3 (1.0f) * m_particle.instanceOverride.colorn->value->getVec3 ();
+		const auto ovr = resolveColorOverride ();
+		p.color = ovr.multiplied ? ovr.target : glm::vec3 (1.0f);
 		p.alpha = 1.0f * m_particle.instanceOverride.alpha->value->getFloat ();
 		p.size = 20.0f * m_particle.instanceOverride.size->value->getFloat ();
 		p.lifetime = 1.0f * m_particle.instanceOverride.lifetime->value->getFloat ();
@@ -1082,7 +1083,8 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    p.angularVelocity = glm::vec3 (0.0f);
 	    p.angularAcceleration = glm::vec3 (0.0f);
 
-	    p.color = glm::vec3 (1.0f) * m_particle.instanceOverride.colorn->value->getVec3 ();
+	    const auto ovr = resolveColorOverride ();
+	    p.color = ovr.multiplied ? ovr.target : glm::vec3 (1.0f);
 	    p.alpha = 1.0f * m_particle.instanceOverride.alpha->value->getFloat ();
 	    p.size = 20.0f * m_particle.instanceOverride.size->value->getFloat ();
 	    p.lifetime = lifetime;
@@ -1122,6 +1124,8 @@ void CParticle::setupInitializers () {
 
 	if (initializer->is<ColorRandomInitializer> ()) {
 	    func = createColorRandomInitializer (*initializer->as<ColorRandomInitializer> ());
+	} else if (initializer->is<HSVColorRandomInitializer> ()) {
+	    func = createHSVColorRandomInitializer (*initializer->as<HSVColorRandomInitializer> ());
 	} else if (initializer->is<SizeRandomInitializer> ()) {
 	    func = createSizeRandomInitializer (*initializer->as<SizeRandomInitializer> ());
 	} else if (initializer->is<AlphaRandomInitializer> ()) {
@@ -1175,9 +1179,28 @@ glm::vec3 rgbToHsv (const glm::vec3& c) {
 }
 
 glm::vec3 hsvToRgb (const glm::vec3& hsv) {
-    const glm::vec3 k = glm::abs (glm::fract (glm::vec3 (hsv.x) + glm::vec3 (1.0f, 2.0f / 3.0f, 1.0f / 3.0f)) * 6.0f
-				  - glm::vec3 (3.0f));
-    return hsv.z * glm::mix (glm::vec3 (1.0f), glm::clamp (k - glm::vec3 (1.0f), 0.0f, 1.0f), hsv.y);
+    // WE's hsvToRgb (FUN_1401b8c70) wraps via fmod without handling negative hues:
+    // negative hues fall outside [0, 6) and contribute only (v - v*s), i.e. black at s=1.
+    const float v = hsv.z;
+    const float c = v * hsv.y;
+    const float h6 = std::fmod (hsv.x * 6.0f, 6.0f);
+    const float x = c * (1.0f - std::abs (std::fmod (h6, 2.0f) - 1.0f));
+    const float m = v - c;
+    glm::vec3 rgb (0.0f);
+    if (0.0f <= h6 && h6 < 1.0f) {
+	rgb = { c, x, 0.0f };
+    } else if (1.0f <= h6 && h6 < 2.0f) {
+	rgb = { x, c, 0.0f };
+    } else if (2.0f <= h6 && h6 < 3.0f) {
+	rgb = { 0.0f, c, x };
+    } else if (3.0f <= h6 && h6 < 4.0f) {
+	rgb = { 0.0f, x, c };
+    } else if (4.0f <= h6 && h6 < 5.0f) {
+	rgb = { x, 0.0f, c };
+    } else if (5.0f <= h6 && h6 < 6.0f) {
+	rgb = { c, 0.0f, x };
+    }
+    return rgb + glm::vec3 (m);
 }
 
 // WE's override colour on a colour initializer: shift the colour by (override - reference) in HSV,
@@ -1191,33 +1214,122 @@ glm::vec3 shiftColour (const glm::vec3& colour, const glm::vec3& from, const glm
 }
 } // namespace
 
+CParticle::ColorOverrideState CParticle::resolveColorOverride () const {
+    ColorOverrideState state;
+
+    // WE picks the preset's reference colour from the first colour initializer; only if none exists
+    // does it fall back to the first colorchange operator's startvalue (FUN_1401c45f0).
+    for (const auto& initializer : m_particle.initializers) {
+	if (!initializer) {
+	    continue;
+	}
+	if (initializer->is<ColorRandomInitializer> ()) {
+	    const auto* cr = initializer->as<ColorRandomInitializer> ();
+	    state.reference = (cr->min->value->getVec3 () + cr->max->value->getVec3 ()) * 0.5f;
+	    state.hasColor = true;
+	    break;
+	}
+	if (initializer->is<HSVColorRandomInitializer> ()) {
+	    const auto* hr = initializer->as<HSVColorRandomInitializer> ();
+	    state.reference = hsvToRgb ({
+		glm::clamp ((hr->hueMin->value->getFloat () + hr->hueMax->value->getFloat ()) * 0.5f, 0.0f, 1.0f),
+		glm::clamp (
+		    (hr->saturationMin->value->getFloat () + hr->saturationMax->value->getFloat ()) * 0.5f, 0.0f, 1.0f
+		),
+		glm::clamp ((hr->valueMin->value->getFloat () + hr->valueMax->value->getFloat ()) * 0.5f, 0.0f, 1.0f),
+	    });
+	    state.hasColor = true;
+	    break;
+	}
+    }
+
+    if (!state.hasColor) {
+	for (const auto& op : m_particle.operators) {
+	    if (!op) {
+		continue;
+	    }
+	    if (op->is<ColorChangeOperator> ()) {
+		const auto* cc = op->as<ColorChangeOperator> ();
+		state.reference = cc->startValue->value->getVec3 ();
+		state.hasColor = true;
+		break;
+	    }
+	}
+    }
+
+    state.target = m_particle.instanceOverride.colorn->value->getVec3 ();
+    state.applied = m_particle.instanceOverride.colornSet && (m_particle.flags & 8) == 0
+	&& glm::any (glm::greaterThanEqual (glm::abs (state.target - state.reference), glm::vec3 (0.0035294117f)));
+    state.multiplied = state.applied && (!state.hasColor || getScene ().getScene ().version < 5);
+    return state;
+}
+
 InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitializer& init) {
     DynamicValue* minValue = init.min->value.get ();
     DynamicValue* maxValue = init.max->value.get ();
-    DynamicValue* colorOverride = m_particle.instanceOverride.colorn->value.get ();
-    const bool overridden = m_particle.instanceOverride.colornSet;
 
-    // At load WE takes the preset's own colour, the middle of colorrandom's min..max, as the reference; with an
-    // override colour set it shifts min and max by (override - reference) in HSV and picks a colour on the line between
-    // them (one random number, not one per channel). Scenes older than "version" 5 are also multiplied by the override
-    // (WE's particle loader sets flag 0x200000, FUN_1401d15a0 reads it): 2704773569 (version 1) is, 3444010160
-    // (version 5) is not. An override equal to the reference does neither
-    const bool multiplied = getScene ().getScene ().version < 5;
-
-    return [this, minValue, maxValue, colorOverride, overridden, multiplied] (ParticleInstance& p) {
+    return [this, minValue, maxValue] (ParticleInstance& p) {
 	glm::vec3 lo = minValue->getVec3 (), hi = maxValue->getVec3 ();
-	const glm::vec3 reference = (lo + hi) * 0.5f, to = colorOverride->getVec3 ();
-	const bool applied
-	    = overridden && glm::any (glm::greaterThanEqual (glm::abs (to - reference), glm::vec3 (0.0035294117f)));
-	if (applied) {
-	    const glm::vec3 fromHsv = rgbToHsv (reference), toHsv = rgbToHsv (to);
+	const ColorOverrideState ovr = resolveColorOverride ();
+	if (ovr.applied) {
+	    const glm::vec3 fromHsv = rgbToHsv (ovr.reference), toHsv = rgbToHsv (ovr.target);
 	    lo = shiftColour (lo, fromHsv, toHsv);
 	    hi = shiftColour (hi, fromHsv, toHsv);
 	}
-	p.color = glm::mix (lo, hi, WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f));
-	if (applied && multiplied) {
-	    p.color *= to;
+	p.color *= glm::mix (lo, hi, WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f));
+	p.initial.color = p.color;
+    };
+}
+
+InitializerFunc CParticle::createHSVColorRandomInitializer (const HSVColorRandomInitializer& init) {
+    DynamicValue* hueMinValue = init.hueMin->value.get ();
+    DynamicValue* hueMaxValue = init.hueMax->value.get ();
+    DynamicValue* hueStepsValue = init.hueSteps->value.get ();
+    DynamicValue* saturationMinValue = init.saturationMin->value.get ();
+    DynamicValue* saturationMaxValue = init.saturationMax->value.get ();
+    DynamicValue* valueMinValue = init.valueMin->value.get ();
+    DynamicValue* valueMaxValue = init.valueMax->value.get ();
+
+    return [this, hueMinValue, hueMaxValue, hueStepsValue, saturationMinValue, saturationMaxValue, valueMinValue,
+	    valueMaxValue] (ParticleInstance& p) {
+	float hueMin = hueMinValue->getFloat ();
+	const float hueMax = hueMaxValue->getFloat ();
+	const int steps = std::max (0, static_cast<int> (hueStepsValue->getFloat ()));
+	float hueStep = 0.0f;
+	float hueSpan = 0.0f;
+	if (steps > 1) {
+	    hueSpan = (hueMax - hueMin != 0.0f) ? (hueMax - hueMin) : 1.0f;
+	    float denom = static_cast<float> (steps) - 1.0f;
+	    if (std::abs (std::fmod (hueSpan, 1.0f)) < 0.0027777778f) {
+		denom += 1.0f;
+	    }
+	    hueStep = hueSpan / denom;
 	}
+
+	float sMin = saturationMinValue->getFloat ();
+	float sDelta = saturationMaxValue->getFloat () - sMin;
+	float vMin = valueMinValue->getFloat ();
+	float vDelta = valueMaxValue->getFloat () - vMin;
+
+	const ColorOverrideState ovr = resolveColorOverride ();
+	if (ovr.applied) {
+	    const glm::vec3 toHsv = rgbToHsv (ovr.target);
+	    sMin = glm::clamp ((toHsv.y - (sDelta * 0.5f + sMin)) + sMin, 0.0f, 1.0f);
+	    if (sMin + sDelta > 1.0f) {
+		sDelta = 1.0f - sMin;
+	    }
+	    vMin = glm::clamp ((toHsv.z - (vDelta * 0.5f + vMin)) + vMin, 0.0f, 1.0f);
+	    if (vMin + vDelta > 1.0f) {
+		vDelta = 1.0f - vMin;
+	    }
+	    hueMin = (toHsv.x - (hueSpan * 0.5f + hueMin)) + hueMin;
+	}
+
+	const int stepIndex = (steps > 0) ? std::uniform_int_distribution<int> (0, steps) (m_rng) : 0;
+	const float h = static_cast<float> (stepIndex) * hueStep + hueMin;
+	const float s = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) * sDelta + sMin;
+	const float v = WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) * vDelta + vMin;
+	p.color *= hsvToRgb ({ h, s, v });
 	p.initial.color = p.color;
     };
 }
@@ -1718,13 +1830,20 @@ OperatorFunc CParticle::createColorChangeOperator (const ColorChangeOperator& op
     DynamicValue* endValueValue = op.endValue->value.get ();
 
     return
-	[startTimeValue, endTimeValue, startValueValue, endValueValue] (
+	[this, startTimeValue, endTimeValue, startValueValue, endValueValue] (
 	    std::vector<ParticleInstance>& particles, uint32_t count, const std::vector<ControlPointData>&, float, float
 	) {
 	    float startTime = startTimeValue->getFloat ();
 	    float endTime = endTimeValue->getFloat ();
 	    glm::vec3 startValue = startValueValue->getVec3 ();
 	    glm::vec3 endValue = endValueValue->getVec3 ();
+
+	    const ColorOverrideState ovr = resolveColorOverride ();
+	    if (ovr.applied) {
+		const glm::vec3 fromHsv = rgbToHsv (ovr.reference), toHsv = rgbToHsv (ovr.target);
+		startValue = shiftColour (startValue, fromHsv, toHsv);
+		endValue = shiftColour (endValue, fromHsv, toHsv);
+	    }
 
 	    for (uint32_t i = 0; i < count; i++) {
 		auto& p = particles[i];

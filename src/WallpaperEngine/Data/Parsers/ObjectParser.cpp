@@ -687,6 +687,13 @@ ParticleInitializerUniquePtr ObjectParser::parseParticleInitializer (const JSON&
 	    it.color ("min", properties, Builders::ColorBuilder::Black),
 	    it.color ("max", properties, Builders::ColorBuilder::White)
 	);
+    } else if (name == "hsvcolorrandom") {
+	return std::make_unique<HSVColorRandomInitializer> (
+	    it.user ("huemin", properties, 0.0f), it.user ("huemax", properties, 1.0f),
+	    it.user ("huesteps", properties, 6), it.user ("saturationmin", properties, 0.5f),
+	    it.user ("saturationmax", properties, 1.0f), it.user ("valuemin", properties, 0.5f),
+	    it.user ("valuemax", properties, 1.0f)
+	);
     } else if (name == "sizerandom") {
 	return std::make_unique<SizeRandomInitializer> (
 	    it.user ("min", properties, 0.0f), it.user ("max", properties, 20.0f),
@@ -760,7 +767,7 @@ ParticleOperatorUniquePtr ObjectParser::parseParticleOperator (const JSON& it, c
     } else if (name == "colorchange") {
 	return std::make_unique<ColorChangeOperator> (
 	    it.user ("starttime", properties, 0.0f), it.user ("endtime", properties, 1.0f),
-	    it.user ("startvalue", properties, glm::vec3 (1.0f)), it.user ("endvalue", properties, glm::vec3 (1.0f))
+	    it.user ("startvalue", properties, glm::vec3 (1.0f)), it.user ("endvalue", properties, glm::vec3 (0.0f))
 	);
     } else if (name == "turbulence") {
 	return std::make_unique<TurbulenceOperator> (

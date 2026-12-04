@@ -211,6 +211,25 @@ public:
     UserSettingUniquePtr max;
 };
 
+class HSVColorRandomInitializer : public ParticleInitializerBase {
+public:
+    HSVColorRandomInitializer (
+	UserSettingUniquePtr hueMin, UserSettingUniquePtr hueMax, UserSettingUniquePtr hueSteps,
+	UserSettingUniquePtr saturationMin, UserSettingUniquePtr saturationMax, UserSettingUniquePtr valueMin,
+	UserSettingUniquePtr valueMax
+    ) :
+	hueMin (std::move (hueMin)), hueMax (std::move (hueMax)), hueSteps (std::move (hueSteps)),
+	saturationMin (std::move (saturationMin)), saturationMax (std::move (saturationMax)),
+	valueMin (std::move (valueMin)), valueMax (std::move (valueMax)) { }
+    UserSettingUniquePtr hueMin;
+    UserSettingUniquePtr hueMax;
+    UserSettingUniquePtr hueSteps;
+    UserSettingUniquePtr saturationMin;
+    UserSettingUniquePtr saturationMax;
+    UserSettingUniquePtr valueMin;
+    UserSettingUniquePtr valueMax;
+};
+
 class SizeRandomInitializer : public ParticleInitializerBase {
 public:
     SizeRandomInitializer (UserSettingUniquePtr min, UserSettingUniquePtr max, UserSettingUniquePtr exponent) :

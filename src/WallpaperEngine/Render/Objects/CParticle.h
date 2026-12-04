@@ -186,11 +186,15 @@ protected:
     void updateParticleViewProjection ();
     void updateParticleRenderVars ();
 
-    // eventfollow children (WE "children" type eventfollow, e.g. the shootingstarglow head on each meteor)
+    // eventfollow / static / eventdeath children
     void setupChildren ();
     void emitFollowing (float dt);
     void resizePool (uint32_t count);
     void followParent ();
+    void spawnEventDeath (const glm::vec3& deadPosition);
+    void resetForRespawn ();
+    [[nodiscard]] bool hasActiveEmitters () const;
+    [[nodiscard]] bool isEventFinished () const;
 
 private:
     const Particle& m_particle;
@@ -307,11 +311,17 @@ private:
 
     struct EventChild {
 	std::unique_ptr<CParticle> system;
-	float probability;
-	uint32_t maxCount;
+	const Particle* data { nullptr };
+	glm::mat4 baseLocal { 1.0f };
+	float probability { 1.0f };
+	uint32_t maxCount { DEFAULT_MAX_PARTICLES };
 	// "static": its own emitters, placed at the child's origin/angles/scale in the parent's object
 	// space, on the parent's clock; not tied to the parent's particles (3460798524's katakana columns)
-	bool isStatic;
+	bool isStatic { false };
+	// "eventdeath": spawns an independent one-shot child system at a dying parent particle's position
+	bool isEventDeath { false };
+	std::vector<std::unique_ptr<CParticle>> active;
+	std::vector<std::unique_ptr<CParticle>> pool;
     };
     std::vector<EventChild> m_children;
     CParticle* m_follow { nullptr }; // set on a child: the system whose particles it follows
@@ -321,9 +331,10 @@ private:
     };
     std::vector<Follower> m_followers;
     CParticle* m_staticParent { nullptr }; // set on a static child: the system whose object space it lives in
+    CParticle* m_eventParent { nullptr }; // set on an eventdeath child: the parent whose particle spawned it
     glm::vec3 m_parentScale { 1.0f }; // scale of the parent chain (not this object's own)
     [[nodiscard]] glm::vec3 resolveParentScale () const;
-    glm::mat4 m_childLocal { 1.0f }; // a static child's origin/angles/scale in that space
+    glm::mat4 m_childLocal { 1.0f }; // a static/eventdeath child's transform in parent/world space
     uint32_t m_nextUid { 0 };
 };
 } // namespace WallpaperEngine::Render::Objects

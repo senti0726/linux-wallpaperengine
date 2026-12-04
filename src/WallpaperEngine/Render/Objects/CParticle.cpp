@@ -203,24 +203,28 @@ void CParticle::render () {
 	return;
     }
 
-    // an eventfollow or static child is stepped by its parent's update() and only draws here
-    if (m_follow != nullptr || m_staticParent != nullptr) {
-	if (m_particleCount > 0 && m_particle.material) {
-	    m_useRopeRenderer ? renderRope () : renderSprites ();
-	}
-	// a static child's own eventfollow children (3460798524: each katakana column's trail)
-	if (m_staticParent != nullptr) {
-	    for (auto& child : m_children) {
+    const auto renderChildren = [this] () {
+	for (auto& child : m_children) {
+	    if (child.isEventDeath) {
+		for (auto& inst : child.active) {
+		    inst->render ();
+		}
+	    } else if (child.system) {
 		child.system->render ();
 	    }
 	}
+    };
+
+    // an eventfollow, static, or eventdeath child is stepped by its parent's update() and only draws here
+    if (m_follow != nullptr || m_staticParent != nullptr || m_eventParent != nullptr) {
+	if (m_particleCount > 0 && m_particle.material) {
+	    m_useRopeRenderer ? renderRope () : renderSprites ();
+	}
+	if (m_staticParent != nullptr || m_eventParent != nullptr) {
+	    renderChildren ();
+	}
 	return;
     }
-    const auto renderChildren = [this] () {
-	for (auto& child : m_children) {
-	    child.system->render ();
-	}
-    };
 
     // Initialize time on first render to avoid huge dt spike. A flag, not m_time == 0: g_Time is
     // 0.0 on the first frame, so that test passed twice and every starttime warm-up ran twice
@@ -345,7 +349,7 @@ void CParticle::update (float dt) {
 	for (uint32_t i = firstNew; i < m_particleCount; i++) {
 	    m_particles[i].uid = ++m_nextUid;
 	    for (auto& child : m_children) {
-		if (child.isStatic) {
+		if (child.isStatic || child.isEventDeath || !child.system) {
 		    continue;
 		}
 		if (child.probability < 1.0f
@@ -430,6 +434,8 @@ void CParticle::update (float dt) {
 		m_particles[writeIdx] = m_particles[readIdx];
 	    }
 	    writeIdx++;
+	} else {
+	    spawnEventDeath (m_particles[readIdx].position);
 	}
     }
     m_particleCount = writeIdx;
@@ -438,6 +444,21 @@ void CParticle::update (float dt) {
 	followParent ();
     }
     for (auto& child : m_children) {
+	if (child.isEventDeath) {
+	    for (size_t i = 0; i < child.active.size ();) {
+		auto& inst = child.active[i];
+		inst->updateMatrices ();
+		inst->m_time = m_time;
+		inst->update (dt);
+		if (inst->isEventFinished ()) {
+		    child.pool.push_back (std::move (inst));
+		    child.active.erase (child.active.begin () + static_cast<long> (i));
+		} else {
+		    i++;
+		}
+	    }
+	    continue;
+	}
 	if (child.isStatic) {
 	    // its emitters read its model matrix, which hangs off this one (also during starttime warm-up)
 	    child.system->updateMatrices ();
@@ -449,39 +470,168 @@ void CParticle::update (float dt) {
 
 // ========== CHILDREN ==========
 
+namespace {
+glm::mat4 childLocalMatrix (const ParticleChild& child) {
+    // same order as updateMatrices: translate, rotate -z, y, -x, scale. Angles in radians like the object's.
+    glm::mat4 local = glm::translate (glm::mat4 (1.0f), child.origin);
+    local = glm::rotate (local, -child.angles.z, glm::vec3 (0, 0, 1));
+    local = glm::rotate (local, child.angles.y, glm::vec3 (0, 1, 0));
+    local = glm::rotate (local, -child.angles.x, glm::vec3 (1, 0, 0));
+    return glm::scale (local, child.scale);
+}
+} // namespace
+
 void CParticle::setupChildren () {
     for (const auto& child : m_particle.children) {
 	const bool isStatic = child.type == "static";
-	if ((child.type != "eventfollow" && !isStatic) || !child.data || !child.data->material) {
+	const bool isEventDeath = child.type == "eventdeath";
+	if ((child.type != "eventfollow" && !isStatic && !isEventDeath) || !child.data || !child.data->material) {
 	    sLog.debug ("Particle child not drawn (type ", child.type, "): ", child.particleFile);
+	    continue;
+	}
+	const uint32_t maxCount = child.maxCount > 0 ? static_cast<uint32_t> (child.maxCount) : DEFAULT_MAX_PARTICLES;
+	if (isEventDeath) {
+	    m_children.push_back ({
+		.data = child.data.get (),
+		.baseLocal = childLocalMatrix (child),
+		.probability = child.probability,
+		.maxCount = maxCount,
+		.isEventDeath = true,
+	    });
 	    continue;
 	}
 	auto system = std::make_unique<CParticle> (getScene (), *child.data);
 	if (isStatic) {
-	    // same order as updateMatrices: translate, rotate -z, y, -x, scale. Angles in radians like
-	    // the object's. Only x offsets with zero angles are checked so far (3460798524)
-	    glm::mat4 local = glm::translate (glm::mat4 (1.0f), child.origin);
-	    local = glm::rotate (local, -child.angles.z, glm::vec3 (0, 0, 1));
-	    local = glm::rotate (local, child.angles.y, glm::vec3 (0, 1, 0));
-	    local = glm::rotate (local, -child.angles.x, glm::vec3 (1, 0, 0));
-	    system->m_childLocal = glm::scale (local, child.scale);
+	    system->m_childLocal = childLocalMatrix (child);
 	    system->m_staticParent = this;
 	} else {
 	    system->m_follow = this;
 	    // one emitter set per followed parent particle, each with the child's own maxcount
-	    const uint32_t instances = std::min (
-		child.maxCount > 0 ? static_cast<uint32_t> (child.maxCount) : DEFAULT_MAX_PARTICLES, m_maxParticles
-	    );
+	    const uint32_t instances = std::min (maxCount, m_maxParticles);
 	    system->resizePool (system->m_maxParticles * std::max (1u, instances));
 	}
 	system->setup ();
 	m_children.push_back ({
 	    .system = std::move (system),
 	    .probability = child.probability,
-	    .maxCount = child.maxCount > 0 ? static_cast<uint32_t> (child.maxCount) : DEFAULT_MAX_PARTICLES,
+	    .maxCount = maxCount,
 	    .isStatic = isStatic,
 	});
     }
+}
+
+void CParticle::spawnEventDeath (const glm::vec3& deadPosition) {
+    bool updatedMatrices = false;
+    for (auto& child : m_children) {
+	if (!child.isEventDeath || child.data == nullptr || child.active.size () >= child.maxCount) {
+	    continue;
+	}
+	if (child.probability < 1.0f
+	    && WallpaperEngine::Maths::randomFloat (m_rng, 0.0f, 1.0f) > child.probability) {
+	    continue;
+	}
+	if (!updatedMatrices) {
+	    updateMatrices ();
+	    updatedMatrices = true;
+	}
+
+	std::unique_ptr<CParticle> inst;
+	if (!child.pool.empty ()) {
+	    inst = std::move (child.pool.back ());
+	    child.pool.pop_back ();
+	    inst->resetForRespawn ();
+	} else {
+	    inst = std::make_unique<CParticle> (getScene (), *child.data);
+	    inst->m_eventParent = this;
+	    inst->setup ();
+	}
+
+	// WE FUN_14022a360: if parent is world-space, child spawns at parent's world position without
+	// parent's rotation/scale; if parent is object-space, child inherits parent's transform matrix
+	if (isWorldSpace ()) {
+	    const glm::vec3 worldPos = glm::vec3 (m_modelMatrix * glm::vec4 (deadPosition, 1.0f));
+	    inst->m_childLocal = glm::translate (glm::mat4 (1.0f), worldPos) * child.baseLocal;
+	} else {
+	    inst->m_childLocal = glm::translate (glm::mat4 (1.0f), deadPosition) * child.baseLocal;
+	}
+	inst->m_time = m_time;
+	inst->updateMatrices ();
+
+	if (inst->m_particle.startTime > 0.0f) {
+	    const int steps = static_cast<int> (std::ceil (std::min (inst->m_particle.startTime, 120.0f) * 30.0f));
+	    const float step = std::min (inst->m_particle.startTime, 120.0f) / static_cast<float> (steps);
+	    inst->m_time = m_time - step * static_cast<float> (steps);
+	    for (int i = 0; i < steps; i++) {
+		inst->m_time += step;
+		inst->update (step);
+	    }
+	    inst->m_time = m_time;
+	}
+
+	child.active.push_back (std::move (inst));
+    }
+}
+
+void CParticle::resetForRespawn () {
+    m_particleCount = 0;
+    m_simTime = 0.0;
+    m_ropeTrailTimer = 0.0f;
+    m_started = false;
+    m_emitters.clear ();
+    setupEmitters ();
+    m_operators.clear ();
+    setupOperators ();
+    for (auto& child : m_children) {
+	if (child.isEventDeath) {
+	    for (auto& inst : child.active) {
+		child.pool.push_back (std::move (inst));
+	    }
+	    child.active.clear ();
+	} else if (child.system) {
+	    child.system->m_followers.clear ();
+	    child.system->resetForRespawn ();
+	}
+    }
+}
+
+bool CParticle::hasActiveEmitters () const {
+    if (m_simTime <= 0.0) {
+	return true;
+    }
+    const double simTime = m_simTime;
+    for (const auto& emitter : m_particle.emitters) {
+	if (emitter.rate > 0.0f) {
+	    if (emitter.duration <= 0.0f || simTime < static_cast<double> (emitter.delay + emitter.duration)) {
+		return true;
+	    }
+	} else if (emitter.instantaneous > 0 && simTime <= static_cast<double> (emitter.delay)) {
+	    return true;
+	}
+    }
+    return false;
+}
+
+bool CParticle::isEventFinished () const {
+    if (m_particleCount > 0 || hasActiveEmitters ()) {
+	return false;
+    }
+    for (const auto& child : m_children) {
+	if (child.isEventDeath) {
+	    for (const auto& inst : child.active) {
+		if (!inst->isEventFinished ()) {
+		    return false;
+		}
+	    }
+	} else if (child.system) {
+	    const bool childBusy = child.system->m_follow != nullptr
+		? child.system->m_particleCount > 0
+		: !child.system->isEventFinished ();
+	    if (childBusy) {
+		return false;
+	    }
+	}
+    }
+    return true;
 }
 
 // WPE_EF_MODEL picks how a follower particle moves once spawned (a = pinned to its parent at an
@@ -2260,6 +2410,9 @@ void CParticle::updateMatrices () {
     if (m_staticParent != nullptr) {
 	// a static child: its own transform inside the parent's object space (parallax comes with it)
 	m_modelMatrix = m_staticParent->m_modelMatrix * m_childLocal;
+    } else if (m_eventParent != nullptr) {
+	m_modelMatrix
+	    = m_eventParent->isWorldSpace () ? m_childLocal : m_eventParent->m_modelMatrix * m_childLocal;
     } else {
 	// the parent chain's scale too, as image layers get it: 3354366708's star trails (Circular
 	// Particles, sphererandom 1600) sit under background 145 at scale 2 and drew half size without it

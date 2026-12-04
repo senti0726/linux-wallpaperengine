@@ -466,7 +466,8 @@ ParticleUniquePtr ObjectParser::parseParticle (const JSON& it, const Project& pr
 	    static thread_local int childDepth = 0;
 	    for (const auto& child : *childrenIt) {
 		auto parsed = parseParticleChild (child, project);
-		if ((parsed.type == "eventfollow" || parsed.type == "static") && !parsed.particleFile.empty () && childDepth < 3) {
+		if ((parsed.type == "eventfollow" || parsed.type == "static" || parsed.type == "eventdeath")
+		    && !parsed.particleFile.empty () && childDepth < 3) {
 		    // its own object, not a copy of the parent's: the parent's scripts and transform stay
 		    // with the parent (CParticle draws the child in the parent's space). The instance
 		    // override does carry over: WE's glow preset lives 3 s like the bare meteor preset,

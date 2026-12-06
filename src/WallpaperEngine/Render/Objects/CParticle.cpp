@@ -1888,7 +1888,13 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
     const float turbSpeed
 	= WallpaperEngine::Maths::randomFloat (m_rng, speedMinValue->getFloat (), speedMaxValue->getFloat ());
 
-    return [scaleValue, timeScaleValue, maskValue, speedOverride, rateOverride, phase, turbSpeed] (
+    // World-space systems (flags & 1): WE keeps their particles in scene space, so the noise is sampled at the
+    // scene position and the push is in scene units. The fork simulates them in object space (see the
+    // emitters and gravity), so sample at m_modelMatrix * position and un-transform the push. Without it
+    // 2734266359's fireworks2hit (flags 1, under fireworks2's scale 3.15 x 3.68) burst ~3x too wide.
+    const bool world = isWorldSpace ();
+
+    return [this, world, scaleValue, timeScaleValue, maskValue, speedOverride, rateOverride, phase, turbSpeed] (
 	       std::vector<ParticleInstance>& particles, uint32_t count, const std::vector<ControlPointData>&,
 	       float currentTime, float dt
 	   ) {
@@ -1907,7 +1913,7 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
 		continue;
 	    }
 
-	    glm::vec3 noisePos = p.position;
+	    glm::vec3 noisePos = world ? glm::vec3 (m_modelMatrix * glm::vec4 (p.position, 1.0f)) : p.position;
 	    noisePos.x += phase + timeScale * currentTime;
 	    noisePos *= noiseScale;
 
@@ -1918,6 +1924,9 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
 	    }
 
 	    curlDir *= mask;
+	    if (world) {
+		curlDir = glm::mat3 (m_modelMatrixInverse) * curlDir;
+	    }
 	    p.velocity += curlDir * dt * speed;
 	}
     };

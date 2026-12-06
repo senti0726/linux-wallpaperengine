@@ -179,6 +179,8 @@ protected:
     void renderSprites ();
     void renderRope ();
     void updateRopeTrails (float dt);
+    // "starttime" warm-up: run the system starttime seconds ahead before its first frame
+    void warmUp (double endTime);
     void setupPass ();
     void setupGeometryCallbacks ();
     void setupParticleUniforms ();

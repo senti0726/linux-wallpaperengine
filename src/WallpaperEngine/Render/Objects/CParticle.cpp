@@ -239,19 +239,12 @@ void CParticle::render () {
 	    // Emitters and gravity read the model matrix (screen-space offset/gravity), which is
 	    // otherwise first set at the first draw, after this warm-up.
 	    updateMatrices ();
-	    const int steps = static_cast<int> (std::ceil (std::min (m_particle.startTime, 120.0f) * 30.0f));
-	    const float step = std::min (m_particle.startTime, 120.0f) / static_cast<float> (steps);
-	    m_time = g_Time - step * static_cast<float> (steps);
 	    // The warm-up is starttime seconds of simulation time, NOT scaled by the instanceoverride
 	    // rate timescale. Real WE draws 1444077782's "Light shafts 0" (starttime 10, rate 0.01)
 	    // from the first frame; a rate-scaled warm-up (session 16, tuned against an old
 	    // linux-wallpaperengine render mistaken for WE) never emits it (wallpaper/PROGRESS.md
 	    // session 30)
-	    for (int i = 0; i < steps; i++) {
-		m_time += step;
-		update (step);
-	    }
-	    m_time = g_Time;
+	    warmUp (g_Time);
 	}
 	// Skip update on first frame to avoid weird initial burst
 	// This ensures all particles start from a clean state
@@ -558,14 +551,7 @@ void CParticle::spawnEventDeath (const glm::vec3& deadPosition) {
 	inst->updateMatrices ();
 
 	if (inst->m_particle.startTime > 0.0f) {
-	    const int steps = static_cast<int> (std::ceil (std::min (inst->m_particle.startTime, 120.0f) * 30.0f));
-	    const float step = std::min (inst->m_particle.startTime, 120.0f) / static_cast<float> (steps);
-	    inst->m_time = m_time - step * static_cast<float> (steps);
-	    for (int i = 0; i < steps; i++) {
-		inst->m_time += step;
-		inst->update (step);
-	    }
-	    inst->m_time = m_time;
+	    inst->warmUp (m_time);
 	}
 
 	child.active.push_back (std::move (inst));
@@ -2884,6 +2870,36 @@ void CParticle::renderSprites () {
 #if !NDEBUG
     glPopDebugGroup ();
 #endif
+}
+
+void CParticle::warmUp (double endTime) {
+    // WE FUN_14022ebe0 (system setup): the whole starttime, no cap, in fixed steps of 0.05 s for
+    // systems with maxcount < 500 and 0.2 s from 500 up (t = 0; do { step; t += dt } while
+    // (t < starttime)). Then every ropetrail history collapses to the particle's current position,
+    // so trails grow back from nothing instead of starting full length. The fork used to step
+    // 1/30 s capped at 120 s and kept the histories: 3354366708's star trails (starttime 300,
+    // maxcount 1000) were too dim with the cap and too bright without it (wallpaper/PROGRESS.md
+    // 2026-12-06)
+    const float step = m_particle.maxCount < 500 ? 0.05f : 0.2f;
+    int steps = 0;
+    float t = 0.0f;
+    do {
+	steps++;
+	t += step;
+    } while (t < m_particle.startTime);
+    m_time = endTime - static_cast<double> (step) * steps;
+    for (int i = 0; i < steps; i++) {
+	m_time += step;
+	update (step);
+    }
+    m_time = endTime;
+    if (m_ropeTrail) {
+	for (uint32_t i = 0; i < m_particleCount; i++) {
+	    m_particles[i].trail[0] = m_particles[i].position;
+	    m_particles[i].trailCount = 1;
+	}
+	m_ropeTrailTimer = 0.0f;
+    }
 }
 
 void CParticle::updateRopeTrails (float dt) {

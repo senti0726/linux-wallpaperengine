@@ -1766,9 +1766,14 @@ OperatorFunc CParticle::createSizeChangeOperator (const SizeChangeOperator& op) 
     DynamicValue* endTimeValue = op.endTime->value.get ();
     DynamicValue* startValueValue = op.startValue->value.get ();
     DynamicValue* endValueValue = op.endValue->value.get ();
+    // WE binds the instanceoverride "size" to sizechange's start/end values too (start*size, (end-start)*size;
+    // q-pparse.c:9719), on top of sizerandom, unless the preset's top-level flags have 0x80. So an override
+    // size s scales an aging particle by s^2 overall (1851524277's smoke1 clouds, size 1.8).
+    DynamicValue* sizeOverride =
+	(m_particle.flags & 0x80) == 0 ? m_particle.instanceOverride.size->value.get () : nullptr;
 
     return
-	[startTimeValue, endTimeValue, startValueValue, endValueValue] (
+	[startTimeValue, endTimeValue, startValueValue, endValueValue, sizeOverride] (
 	    std::vector<ParticleInstance>& particles, uint32_t count, const std::vector<ControlPointData>&, float, float
 	) {
 	    float startTime = startTimeValue->getFloat ();
@@ -1784,6 +1789,9 @@ OperatorFunc CParticle::createSizeChangeOperator (const SizeChangeOperator& op) 
 
 		float life = p.getLifetimePos ();
 		float multiplier = WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue, endValue);
+		if (sizeOverride != nullptr) {
+		    multiplier *= sizeOverride->getFloat ();
+		}
 		p.size = p.initial.size * multiplier;
 
 		// Update oscillator base so oscillateSize combines properly

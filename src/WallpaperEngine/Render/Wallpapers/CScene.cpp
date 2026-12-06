@@ -493,6 +493,11 @@ void CScene::addObjectToRenderOrder (const Object& object) {
 	auto depIt = std::ranges::find_if (this->getScene ().objects, [&dep] (const auto& o) { return o->id == dep; });
 
 	if (depIt != this->getScene ().objects.end ()) {
+	    // a text layer has no offscreen composite for the dependent to read, so pulling it forward only
+	    // changes the stacking: WE keeps file order (3151551777 draws "THU" 114 over triangle 118)
+	    if ((*depIt)->is<Text> ()) {
+		continue;
+	    }
 	    this->addObjectToRenderOrder (**depIt);
 	} else {
 	    sLog.error ("Cannot find dependency ", dep, " for object ", object.id);

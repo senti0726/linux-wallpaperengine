@@ -443,6 +443,8 @@ void CText::rebuildTextureFrom (const std::string& text) {
     }
     const float ctextBaselineY = static_cast<float> (boxes.front ().ascent) - static_cast<float> (height) * 0.5f;
     m_verticalOffset = weBaselineY - ctextBaselineY;
+    m_weBufferHeight = (fontAscender - fontDescender) + trailingLines * lineStep;
+    perspectiveCoverage (pixels, width, height);
     blurCoverage (pixels, width, height);
 
     const bool useBlur = m_text.blur->value->getBool ();
@@ -746,6 +748,27 @@ void CText::loadEffects () {
 		.scale = { vec2Of (xOverride, "scale", glm::vec2 (1.0f)).x, vec2Of (yOverride, "scale", glm::vec2 (1.0f)).y },
 		.alpha = comboOf (*y, yOverride, "BLURALPHA", 1) != 0,
 	    });
+	} else if (shader == "effects/perspective" && passes.size () == 1) {
+	    const auto& [pass, o] = passes.front ();
+	    if (comboOf (*pass, o, "MODE", 0) != 0) {
+		sLog.out ("CText '", m_text.name, "': perspective vertex mode is not drawn on text");
+		continue;
+	    }
+	    // older perspective.vert (3151551777's assets) takes four corner points instead of the edge insets
+	    if (constantOf (o, "point0") || constantOf (o, "point1") || constantOf (o, "point2") || constantOf (o, "point3")) {
+		sLog.out ("CText '", m_text.name, "': four-point perspective is not drawn on text");
+		continue;
+	    }
+	    if (!m_blurs.empty ()) {
+		sLog.out ("CText '", m_text.name, "': perspective after a blur is drawn before it");
+	    }
+	    m_perspectives.push_back (Perspective {
+		.top = floatOf (o, "top", 0.0f),
+		.bottom = floatOf (o, "bottom", 0.0f),
+		.left = floatOf (o, "left", 0.0f),
+		.right = floatOf (o, "right", 0.0f),
+		.repeat = comboOf (*pass, o, "REPEAT", 1) != 0,
+	    });
 	} else if (shader == "effects/pulse") {
 	    const auto& [pass, o] = passes.front ();
 	    m_pulses.push_back (Pulse {
@@ -773,6 +796,95 @@ void CText::loadEffects () {
 	    sLog.out ("CText '", m_text.name, "': effect ", shader, " is not drawn on text");
 	}
     }
+}
+
+void CText::perspectiveCoverage (std::vector<uint8_t>& pixels, int& width, int& height) {
+    if (m_perspectives.empty ()) {
+	return;
+    }
+
+    // WE draws the effect on its text buffer: advance width x font height, plus the padding on each side,
+    // centred on the object (m_verticalOffset is where this coverage sits inside it). The result replaces
+    // the coverage, so it is that buffer from here on, centred, with no extra offset
+    const int W = width + 2 * static_cast<int> (std::lround (m_text.padding.x));
+    const int H = std::max (1, static_cast<int> (std::lround (m_weBufferHeight)) + 2 * static_cast<int> (std::lround (m_text.padding.y)));
+    // the coverage's texel (x, y) is at buffer texel (x + ox, y + oy)
+    const float ox = (static_cast<float> (W) - static_cast<float> (width)) * 0.5f;
+    const float oy = (static_cast<float> (H) - static_cast<float> (height)) * 0.5f + m_verticalOffset;
+
+    std::vector<float> src (static_cast<size_t> (W) * H, 0.0f);
+    const auto sample = [&] (const std::vector<float>& in, float x, float y) -> float {
+	// linear filtering, texel centres at +0.5, zero outside (the buffer is cleared to transparent)
+	x -= 0.5f;
+	y -= 0.5f;
+	const int x0 = static_cast<int> (std::floor (x)), y0 = static_cast<int> (std::floor (y));
+	const float fx = x - x0, fy = y - y0;
+	const auto at = [&] (int px, int py) -> float {
+	    return px < 0 || py < 0 || px >= W || py >= H ? 0.0f : in[static_cast<size_t> (py) * W + px];
+	};
+	return (at (x0, y0) * (1 - fx) + at (x0 + 1, y0) * fx) * (1 - fy)
+	    + (at (x0, y0 + 1) * (1 - fx) + at (x0 + 1, y0 + 1) * fx) * fy;
+    };
+    for (int y = 0; y < height; y++) {
+	for (int x = 0; x < width; x++) {
+	    // whole-texel placement keeps the glyphs as sharp as before; a half texel goes to the sampler
+	    const float v = pixels[static_cast<size_t> (y) * width + x] / 255.0f;
+	    const float bx = x + ox, by = y + oy;
+	    const int ix = static_cast<int> (std::floor (bx)), iy = static_cast<int> (std::floor (by));
+	    const float fx = bx - ix, fy = by - iy;
+	    const auto add = [&] (int px, int py, float w) {
+		if (px >= 0 && py >= 0 && px < W && py < H) {
+		    src[static_cast<size_t> (py) * W + px] += v * w;
+		}
+	    };
+	    add (ix, iy, (1 - fx) * (1 - fy));
+	    add (ix + 1, iy, fx * (1 - fy));
+	    add (ix, iy + 1, (1 - fx) * fy);
+	    add (ix + 1, iy + 1, fx * fy);
+	}
+    }
+
+    std::vector<float> dst (src.size ());
+    for (const auto& p : m_perspectives) {
+	// shaders/effects/perspective.vert, MODE 0: per corner a texcoord and a weight q, interpolated
+	// as (uv * q, q) and divided per pixel. The four corners lie on a plane, so the bilinear
+	// interpolation here is the same as the two triangles' linear one
+	const glm::vec2 p3 (p.top, p.left), p2 (1 - p.top, p.right), p1 (1 - p.bottom, 1 - p.right), p0 (p.bottom, 1 - p.left);
+	const float ax = p2.x - p0.x, ay = p2.y - p0.y, bx = p3.x - p1.x, by = p3.y - p1.y;
+	const float cross = ax * by - ay * bx;
+	const float cy = p0.y - p1.y, cx = p0.x - p1.x;
+	const float s = (ax * cy - ay * cx) / cross;
+	const float t = (bx * cy - by * cx) / cross;
+	const float q0 = 1 / (1 - t), q1 = 1 / (1 - s), q2 = 1 / t, q3 = 1 / s;
+	const auto corner = [&] (float u, float v, float q) {
+	    glm::vec2 c (u - 0.5f, v - 0.5f);
+	    c.x *= 0.5f / (0.5f - (v >= 0.5f ? p.bottom : p.top));
+	    c.y *= 0.5f / (0.5f - (u >= 0.5f ? p.right : p.left));
+	    return glm::vec3 ((c + 0.5f) * q, q);
+	};
+	const glm::vec3 c00 = corner (0, 0, q3), c10 = corner (1, 0, q2), c01 = corner (0, 1, q0), c11 = corner (1, 1, q1);
+	for (int y = 0; y < H; y++) {
+	    const float v = (y + 0.5f) / H;
+	    for (int x = 0; x < W; x++) {
+		const float u = (x + 0.5f) / W;
+		const glm::vec3 h = glm::mix (glm::mix (c00, c10, u), glm::mix (c01, c11, u), v);
+		glm::vec2 tc = glm::vec2 (h) / h.z;
+		if (p.repeat) {
+		    tc -= glm::floor (tc);
+		}
+		dst[static_cast<size_t> (y) * W + x] = sample (src, tc.x * W, tc.y * H);
+	    }
+	}
+	std::swap (src, dst);
+    }
+
+    pixels.resize (src.size ());
+    for (size_t i = 0; i < src.size (); i++) {
+	pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (src[i], 0.0f, 1.0f) * 255.0f));
+    }
+    width = W;
+    height = H;
+    m_verticalOffset = 0.0f;
 }
 
 void CText::blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const {

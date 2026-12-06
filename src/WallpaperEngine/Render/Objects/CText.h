@@ -80,13 +80,21 @@ private:
 	glm::vec2 audioBounds = { 0.5f, 1.0f };
 	glm::vec3 tintLow = glm::vec3 (1.0f), tintHigh = glm::vec3 (1.0f);
     };
+    // effects/perspective (UV mode): a homography of the text's buffer, which in WE is the line's
+    // advance width x (ascender - descender) plus `padding` on each side (2734266359's clock: 526 x 164)
+    struct Perspective {
+	float top = 0.0f, bottom = 0.0f, left = 0.0f, right = 0.0f;
+	bool repeat = true;
+    };
     void loadEffects ();
+    void perspectiveCoverage (std::vector<uint8_t>& pixels, int& width, int& height);
     void blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const;
     void applyTextStyle (
 	std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels
     ) const;
     [[nodiscard]] glm::vec4 pulsed (glm::vec4 color) const;
     std::vector<Blur> m_blurs;
+    std::vector<Perspective> m_perspectives;
     std::vector<Pulse> m_pulses;
     /** the object's scale when it was set up: the raster size follows it, not the per-frame scale
      *  (audio scale scripts change that every frame, and re-rasterizing then would cost a lot) */
@@ -124,6 +132,8 @@ private:
     DynamicValue m_scriptSize = DynamicValue (glm::vec2 (0.0f));
     float m_inkWidth = 0.0f;
     float m_verticalOffset = 0.0f;
+    /** WE's text buffer height before padding (perspectiveCoverage) */
+    float m_weBufferHeight = 0.0f;
 
     bool m_valid = false;
 };

@@ -147,6 +147,21 @@ struct SoundData {
     std::vector<std::string> sounds;
 };
 
+/**
+ * A standalone 3D model object: scene.json "model": "models/x/x.mdl" (not an image's puppet). The .mdl
+ * names its own material in its header; CModel reads both when it sets up
+ */
+struct MeshObjectData {
+    std::string model;
+};
+
+class MeshObject : public Object, public MeshObjectData {
+public:
+    explicit MeshObject (ObjectData data, MeshObjectData meshData) noexcept :
+	Object (std::move (data)), MeshObjectData (std::move (meshData)) { };
+    ~MeshObject () override = default;
+};
+
 class Sound : public Object, public SoundData {
 public:
     explicit Sound (ObjectData data, SoundData soundData) noexcept :

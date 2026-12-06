@@ -89,6 +89,10 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
 	auto shape = parseImage (it, project, std::move (basedata), "models/util/solidlayer.json");
 	shape->shapeQuad = true;
 	return shape;
+    } else if (const auto modelIt = it.find ("model");
+	       modelIt != it.end () && modelIt->is_string () && modelIt->get<std::string> ().ends_with (".mdl")) {
+	// a standalone 3D model (3354366708's orbit rings round the globe): drawn by CModel
+	return std::make_unique<MeshObject> (std::move (basedata), MeshObjectData { .model = modelIt->get<std::string> () });
     } else if (shapeIt != it.end ()) {
 	sLog.error ("VolumeLight objects are not supported yet");
     } else {

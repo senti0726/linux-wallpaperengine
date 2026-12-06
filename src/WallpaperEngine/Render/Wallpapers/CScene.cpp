@@ -5,6 +5,7 @@
 #include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
 #include "WallpaperEngine/Render/Objects/CText.h"
+#include "WallpaperEngine/Render/Objects/CModel.h"
 
 #include "WallpaperEngine/Render/WallpaperState.h"
 
@@ -318,6 +319,8 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
 	renderObject = light;
     } else if (object.is<SceneCamera> ()) {
 	renderObject = new CSceneCamera (*this, *object.as<SceneCamera> ());
+    } else if (object.is<MeshObject> ()) {
+	renderObject = new Objects::CModel (*this, *object.as<MeshObject> ());
     } else if (object.is<Particle> ()) {
 	const auto& particleData = *object.as<Particle> ();
 

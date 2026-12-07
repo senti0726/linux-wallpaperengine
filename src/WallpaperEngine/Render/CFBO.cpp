@@ -56,7 +56,8 @@ CFBO::CFBO (
 
     // ensure first framebuffer is okay
     if (glCheckFramebufferStatus (GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-	sLog.exception ("Framebuffers are not properly set");
+	sLog.exception ("Framebuffers are not properly set: ", this->m_name, " texture ", textureWidth, "x", textureHeight,
+	               " real ", realWidth, "x", realHeight, " status ", glCheckFramebufferStatus (GL_FRAMEBUFFER));
     }
 
     // Layer framebuffers must start transparent. The scene clear color is often opaque,

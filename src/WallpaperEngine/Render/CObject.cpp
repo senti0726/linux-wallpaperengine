@@ -84,7 +84,7 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
     // scenes tie it to a user property (3448877775's hrbigb3): off means raw origins, flag or not.
     if (this->getContext ().getApp ().getContext ().settings.mouse.parallaxRest
 	&& this->getScene ().getScene ().camera.parallax.enabled->value->getBool ()
-	&& chain[count - 1]->baseParallaxDepth != nullptr) {
+	&& chain[count - 1]->baseParallaxDepth != nullptr && !chain[count - 1]->is<SceneCamera> ()) {
 	const float amount = this->getScene ().getScene ().camera.parallax.amount->value->getFloat ();
 	const glm::vec2 depth = chain[count - 1]->baseParallaxDepth->value->getVec2 ();
 	// WE's rest point moves with the camera object (scene +0x340 = canvas centre + camera position)

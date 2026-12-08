@@ -260,11 +260,12 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 
     glm::vec2 scaledSize = size * glm::vec2 (scale);
 
-    // calculate the center and shift from there
-    this->m_pos.x = origin.x - (scaledSize.x / 2);
-    this->m_pos.w = origin.y + (scaledSize.y / 2);
-    this->m_pos.z = origin.x + (scaledSize.x / 2);
-    this->m_pos.y = origin.y - (scaledSize.y / 2);
+    // calculate the center and shift from there (a clipped puppet canvas sits off the origin)
+    const glm::vec2 quadCentre = glm::vec2 (origin) + this->m_puppetOffset * glm::vec2 (scale);
+    this->m_pos.x = quadCentre.x - (scaledSize.x / 2);
+    this->m_pos.w = quadCentre.y + (scaledSize.y / 2);
+    this->m_pos.z = quadCentre.x + (scaledSize.x / 2);
+    this->m_pos.y = quadCentre.y - (scaledSize.y / 2);
 
     if (this->getImage ().alignment.find ("top") != std::string::npos) {
 	this->m_pos.y -= scaledSize.y / 2;
@@ -1006,11 +1007,12 @@ void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float tim
     }
 }
 
-glm::vec2 CImage::computePuppetCanvasSize (const glm::vec2& size) const {
+glm::vec2 CImage::computePuppetCanvasSize (const glm::vec2& size) {
     // autosize: grow the canvas symmetrically so the animated puppet never clips at the FBO
     // edges. The layers loop at unrelated periods, so sample the blend over 30 s at 30 Hz
-    float maxAbsX = size.x / 2.0f;
-    float maxAbsY = size.y / 2.0f;
+    this->m_puppetOffset = { 0.0f, 0.0f };
+    glm::vec2 lo = -size / 2.0f;
+    glm::vec2 hi = size / 2.0f;
 
     const auto layers = this->activePuppetLayers ();
     if (layers.empty () || this->m_puppetBones.empty ()) {
@@ -1021,12 +1023,68 @@ glm::vec2 CImage::computePuppetCanvasSize (const glm::vec2& size) const {
     for (int sample = 0; sample < 900; sample++) {
 	this->posePuppet (layers, static_cast<float> (sample) / 30.0f, positions);
 	for (size_t index = 0; index + 2 < positions.size (); index += 3) {
-	    maxAbsX = std::max (maxAbsX, std::abs (positions[index]));
-	    maxAbsY = std::max (maxAbsY, std::abs (positions[index + 1]));
+	    lo = glm::min (lo, glm::vec2 (positions[index], positions[index + 1]));
+	    hi = glm::max (hi, glm::vec2 (positions[index], positions[index + 1]));
 	}
     }
 
-    return { std::ceil (maxAbsX) * 2.0f, std::ceil (maxAbsY) * 2.0f };
+    const glm::vec2 maxAbs = glm::max (glm::abs (lo), glm::abs (hi));
+    const glm::vec2 symmetric = { std::ceil (maxAbs.x) * 2.0f, std::ceil (maxAbs.y) * 2.0f };
+
+    GLint maxTexture = 0;
+    glGetIntegerv (GL_MAX_TEXTURE_SIZE, &maxTexture);
+    const auto limit = static_cast<float> (maxTexture > 0 ? maxTexture : 16384);
+    if (symmetric.x <= limit && symmetric.y <= limit) {
+	return symmetric;
+    }
+
+    // a puppet that slides far (2477602742's trains: 5327 px wide, moving ~20000 px) would need a
+    // canvas past GL's limit, and the FBO can't be created. Only the part that can reach the screen
+    // is ever seen, so on that axis the canvas covers the screen's footprint in mesh units (plus room
+    // for parallax) and m_puppetOffset moves the quad over it
+    const auto transform = this->resolveTransform (this->getImage ());
+    const auto sceneSize
+	= glm::vec2 (static_cast<float> (this->getScene ().getWidth ()), static_cast<float> (this->getScene ().getHeight ()));
+    const float margin = this->getScene ().getScene ().camera.parallax.enabled->value->getBool ()
+	? std::max (sceneSize.x, sceneSize.y)
+	: 2.0f;
+    glm::vec2 result = symmetric;
+    for (int axis = 0; axis < 2; axis++) {
+	if (symmetric[axis] <= limit) {
+	    continue;
+	}
+	float a = -maxAbs[axis];
+	float b = maxAbs[axis];
+	const float scale = transform.scale[axis];
+	if (transform.angle == 0.0f && scale != 0.0f) {
+	    float screenA = (-margin - transform.origin[axis]) / scale;
+	    float screenB = (sceneSize[axis] + margin - transform.origin[axis]) / scale;
+	    if (screenA > screenB) {
+		std::swap (screenA, screenB);
+	    }
+	    a = std::max (lo[axis], screenA);
+	    b = std::min (hi[axis], screenB);
+	    if (a >= b) {
+		// never on screen on this axis: any small canvas will do
+		a = 0.0f;
+		b = 1.0f;
+	    }
+	}
+	if (b - a > limit) {
+	    // still too big (rotated layer, or a huge margin): keep the middle of the range
+	    const float centre = (a + b) / 2.0f;
+	    a = centre - limit / 2.0f;
+	    b = centre + limit / 2.0f;
+	}
+	result[axis] = std::ceil (b - a);
+	this->m_puppetOffset[axis] = (a + b) / 2.0f;
+    }
+    sLog.out (
+	"Puppet ", *this->getImage ().model->puppet, ": canvas ", symmetric.x, "x", symmetric.y, " is past GL's ", limit,
+	", clipped to the on-screen part ", result.x, "x", result.y, " centred at ", this->m_puppetOffset.x, ",",
+	this->m_puppetOffset.y
+    );
+    return result;
 }
 
 void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions) {
@@ -1037,8 +1095,8 @@ void CImage::updatePuppetPositionBuffer (const glm::vec2& size, const std::vecto
     std::vector<GLfloat> positions;
     positions.reserve (rawPositions.size ());
     for (size_t index = 0; index + 2 < rawPositions.size (); index += 3) {
-	positions.push_back (size.x / 2.0f + rawPositions[index]);
-	positions.push_back (size.y / 2.0f - rawPositions[index + 1]);
+	positions.push_back (size.x / 2.0f + rawPositions[index] - this->m_puppetOffset.x);
+	positions.push_back (size.y / 2.0f - (rawPositions[index + 1] - this->m_puppetOffset.y));
 	positions.push_back (rawPositions[index + 2]);
     }
 
@@ -1664,10 +1722,11 @@ void CImage::updateScenePosition (
     // object origins already refer to the cropped canvas center (verified against WE)
 
     const glm::vec2 scaledSize = size * glm::vec2 (scale);
-    this->m_pos.x = origin.x - (scaledSize.x / 2.0f);
-    this->m_pos.w = origin.y + (scaledSize.y / 2.0f);
-    this->m_pos.z = origin.x + (scaledSize.x / 2.0f);
-    this->m_pos.y = origin.y - (scaledSize.y / 2.0f);
+    const glm::vec2 quadCentre = glm::vec2 (origin) + this->m_puppetOffset * glm::vec2 (scale);
+    this->m_pos.x = quadCentre.x - (scaledSize.x / 2.0f);
+    this->m_pos.w = quadCentre.y + (scaledSize.y / 2.0f);
+    this->m_pos.z = quadCentre.x + (scaledSize.x / 2.0f);
+    this->m_pos.y = quadCentre.y - (scaledSize.y / 2.0f);
 
     if (this->getImage ().alignment.find ("top") != std::string::npos) {
 	this->m_pos.y -= scaledSize.y / 2.0f;

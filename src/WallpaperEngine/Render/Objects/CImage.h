@@ -121,7 +121,7 @@ private:
     void updatePuppetAnimation ();
     void posePuppet (const std::vector<PuppetLayer>& layers, float time, std::vector<GLfloat>& positions) const;
     [[nodiscard]] std::vector<glm::mat4> posePuppetBones (const std::vector<PuppetLayer>& layers, float time) const;
-    [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size) const;
+    [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size);
     void updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions);
     void setupPuppetGeometryCallback (Effects::CPass* pass) const;
     ResolvedTransform updateGeometryBuffers ();
@@ -164,6 +164,8 @@ private:
     std::map<std::string, PuppetAttachment> m_puppetAttachments = {};
     std::vector<PuppetAnimation> m_puppetAnimations = {};
     glm::vec2 m_puppetSize = {};
+    /** centre of the puppet canvas in mesh units (y up), away from the origin only when it was clipped to the screen */
+    glm::vec2 m_puppetOffset = {};
 
     glm::mat4 m_modelViewProjectionScreen = {};
     glm::mat4 m_modelViewProjectionPass = {};

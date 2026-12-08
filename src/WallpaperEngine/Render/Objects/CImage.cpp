@@ -209,8 +209,17 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	    const auto& override = this->getContext ().getApp ().getContext ().settings.render.shapeQuadSize;
 	    size = override.x > 0.0f ? override : glm::vec2 (scene_height, scene_height);
 	} else if (this->m_image.model->solidlayer && size.x == 0.0f && size.y == 0.0f) {
-	    size.x = scene_width;
-	    size.y = scene_height;
+	    if (this->m_image.sizeGiven) {
+		// an explicit "size": "0 0" solid layer draws nothing in WE: the music player widget's
+		// "Player Options" (workshop 2499516781) is one, a settings-script holder. Stretching it to the
+		// scene put a flat white sheet over 3047405322. A solid layer with no "size" key keeps the
+		// full-scene default (no installed scene has one, so that rule is untested against WE)
+		this->m_zeroSize = true;
+		size = glm::vec2 (1.0f);
+	    } else {
+		size.x = scene_width;
+		size.y = scene_height;
+	    }
 	}
 	// if (this->m_image->isSolid ()) // layer receives cursor events:
 	// https://docs.wallpaperengine.io/en/scene/scenescript/reference/event/cursor.html same applies to effects
@@ -1574,7 +1583,7 @@ void CImage::pinpongFramebuffer (std::shared_ptr<const CFBO>* drawTo, std::share
 
 void CImage::render () {
     // do not try to render something that did not initialize successfully
-    if (!this->m_initialized) {
+    if (!this->m_initialized || this->m_zeroSize) {
 	return;
     }
 

@@ -215,6 +215,8 @@ private:
     std::vector<PassEntry> m_allPasses = {};
     std::vector<Effects::CPass*> m_passes = {};
     bool m_routedVisible = false;
+    /** a solid layer with an explicit "size": "0 0": never drawn (see the constructor) */
+    bool m_zeroSize = false;
     /** scripts' "size" property */
     DynamicValue m_scriptSize = DynamicValue (glm::vec2 (0.0f));
     std::vector<MaterialPassUniquePtr> m_virtualPassess = {};

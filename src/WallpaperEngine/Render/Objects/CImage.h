@@ -30,6 +30,17 @@ class CImage final : public CRenderable, public ScriptableObject {
     friend CObject;
 
 public:
+    /** WE's IAnimationLayer for animationlayers[index]: the `thisObject` of its scripts (3363252053 starts its
+     * body's second layer at 93% with setFrame) */
+    [[nodiscard]] size_t getPuppetLayerCount () const;
+    [[nodiscard]] uint32_t getPuppetLayerFrameCount (size_t index) const;
+    [[nodiscard]] float getPuppetLayerFrame (size_t index) const;
+    [[nodiscard]] bool isPuppetLayerPlaying (size_t index) const;
+    void setPuppetLayerFrame (size_t index, float frame);
+    void playPuppetLayer (size_t index);
+    void pausePuppetLayer (size_t index);
+    void stopPuppetLayer (size_t index);
+
     CImage (Wallpapers::CScene& scene, const Image& image);
     ~CImage () override;
 
@@ -108,11 +119,21 @@ private:
 	std::vector<std::vector<PuppetAnimationFrame>> tracks = {};
     };
 
+    /** a puppet animation layer's own clock, moved by its script (WE's IAnimationLayer: play, pause, setFrame) */
+    struct PuppetLayerClock {
+	/** frames added to time * fps * rate while playing */
+	float offset = 0.0f;
+	bool playing = true;
+	/** the frame it holds while paused or stopped */
+	float held = 0.0f;
+    };
+
     struct PuppetLayer {
 	const PuppetAnimation* animation;
 	float rate;
 	float weight;
 	bool additive;
+	PuppetLayerClock clock;
     };
 
     bool loadPuppetMesh (const glm::vec2& size);
@@ -163,6 +184,10 @@ private:
     std::vector<PuppetBone> m_puppetBones = {};
     std::map<std::string, PuppetAttachment> m_puppetAttachments = {};
     std::vector<PuppetAnimation> m_puppetAnimations = {};
+    /** indexed like the image's animationlayers */
+    std::vector<PuppetLayerClock> m_puppetLayerClocks = {};
+    [[nodiscard]] const PuppetAnimation* puppetLayerAnimation (size_t index) const;
+    [[nodiscard]] float puppetLayerRawFrame (size_t index) const;
     glm::vec2 m_puppetSize = {};
     /** centre of the puppet canvas in mesh units (y up), away from the origin only when it was clipped to the screen */
     glm::vec2 m_puppetOffset = {};

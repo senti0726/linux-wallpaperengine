@@ -769,6 +769,21 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	this->m_context, this->m_globalThis, "thisObject", JS_DupValue (this->m_context, inserted.first->second.layer)
     );
 
+    // a script on a puppet animation layer's `visible` gets that layer's IAnimationLayer as `thisObject`
+    // (3363252053: `shared.offsetedStartAni (thisObject, 0.93)` plays it from 93%)
+    if (key.starts_with ("animationlayers[")) {
+	const int index = std::atoi (key.c_str () + strlen ("animationlayers["));
+	JSValue getter = JS_GetPropertyStr (this->m_context, inserted.first->second.layer, "getAnimationLayer");
+	JSValue argument = JS_NewInt32 (this->m_context, index);
+	JSValue animationLayer = JS_Call (this->m_context, getter, inserted.first->second.layer, 1, &argument);
+	JS_FreeValue (this->m_context, getter);
+	if (JS_IsObject (animationLayer)) {
+	    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", animationLayer);
+	} else {
+	    JS_FreeValue (this->m_context, animationLayer);
+	}
+    }
+
     // script properties do not need update as they're connected directly to the source data
     this->m_runningModule = &inserted.first->second;
 

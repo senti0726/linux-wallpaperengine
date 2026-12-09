@@ -7,6 +7,7 @@
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
+#include "WallpaperEngine/Render/Objects/CImage.h"
 #include "WallpaperEngine/Render/Objects/CRenderable.h"
 
 using namespace WallpaperEngine::Data::Model;
@@ -247,6 +248,102 @@ static JSValue transformmatrix_get (JSContext* ctx, JSValueConst, int, JSValueCo
     return result;
 }
 
+// thisLayer.getAnimationLayer (index or name): WE's IAnimationLayer for a puppet's animation layer, and the
+// `thisObject` of a script on that layer's `visible` (ScriptEngine::queueScript). Data: [layer, index]
+enum AnimationLayerMethod { AL_Play, AL_Stop, AL_Pause, AL_IsPlaying, AL_GetFrame, AL_SetFrame, AL_EndedCallback };
+
+static WallpaperEngine::Render::Objects::CImage* animationLayerImage (JSContext* ctx, JSValueConst* data) {
+    int64_t address = 0;
+    JS_ToInt64 (ctx, &address, data[0]);
+    return dynamic_cast<WallpaperEngine::Render::Objects::CImage*> (
+	reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address)
+    );
+}
+
+static JSValue
+animationlayer_call (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
+    auto* image = animationLayerImage (ctx, data);
+    int32_t index = 0;
+    JS_ToInt32 (ctx, &index, data[1]);
+
+    if (image == nullptr || index < 0) {
+	return magic == AL_IsPlaying ? JS_FALSE : magic == AL_GetFrame ? JS_NewFloat64 (ctx, 0.0) : JS_UNDEFINED;
+    }
+
+    const auto at = static_cast<size_t> (index);
+    switch (magic) {
+	case AL_Play: image->playPuppetLayer (at); break;
+	case AL_Stop: image->stopPuppetLayer (at); break;
+	case AL_Pause: image->pausePuppetLayer (at); break;
+	case AL_IsPlaying: return JS_NewBool (ctx, image->isPuppetLayerPlaying (at));
+	case AL_GetFrame: return JS_NewFloat64 (ctx, image->getPuppetLayerFrame (at));
+	case AL_SetFrame: {
+	    double frame = 0.0;
+	    if (argc > 0) {
+		JS_ToFloat64 (ctx, &frame, argv[0]);
+	    }
+	    image->setPuppetLayerFrame (at, static_cast<float> (frame));
+	    break;
+	}
+	// the fork never ends a layer (no "single" layer has been seen with a callback), so nothing is called back
+	default: break;
+    }
+
+    return JS_UNDEFINED;
+}
+
+static JSValue
+animationlayer_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+    auto* image = animationLayerImage (ctx, data);
+    if (image == nullptr || argc < 1) {
+	return JS_NULL;
+    }
+
+    int32_t index = -1;
+    const auto& layers = image->getImage ().animationLayers;
+    if (JS_IsString (argv[0])) {
+	const char* name = JS_ToCString (ctx, argv[0]);
+	for (size_t i = 0; name != nullptr && i < layers.size (); i++) {
+	    if (layers[i]->name == name) {
+		index = static_cast<int32_t> (i);
+		break;
+	    }
+	}
+	JS_FreeCString (ctx, name);
+    } else {
+	JS_ToInt32 (ctx, &index, argv[0]);
+    }
+
+    if (index < 0 || static_cast<size_t> (index) >= layers.size ()) {
+	return JS_NULL;
+    }
+
+    JSValue result = JS_NewObject (ctx);
+    JSValue bound[] = { JS_DupValue (ctx, data[0]), JS_NewInt32 (ctx, index) };
+    static const std::pair<const char*, int> methods[] = {
+	{ "play", AL_Play },         { "stop", AL_Stop },         { "pause", AL_Pause },
+	{ "isPlaying", AL_IsPlaying }, { "getFrame", AL_GetFrame }, { "setFrame", AL_SetFrame },
+	{ "addEndedCallback", AL_EndedCallback },
+    };
+    for (const auto& [name, method] : methods) {
+	JS_SetPropertyStr (ctx, result, name, JS_NewCFunctionData (ctx, animationlayer_call, 1, method, 2, bound));
+    }
+    JS_FreeValue (ctx, bound[0]);
+
+    const auto at = static_cast<size_t> (index);
+    JS_SetPropertyStr (ctx, result, "frameCount", JS_NewInt32 (ctx, static_cast<int32_t> (image->getPuppetLayerFrameCount (at))));
+    JS_SetPropertyStr (ctx, result, "rate", JS_NewFloat64 (ctx, layers[at]->rate->value->getFloat ()));
+    JS_SetPropertyStr (ctx, result, "blend", JS_NewFloat64 (ctx, layers[at]->blend->value->getFloat ()));
+    JS_SetPropertyStr (ctx, result, "name", JS_NewString (ctx, layers[at]->name.c_str ()));
+
+    return result;
+}
+
+static JSValue animationlayercount_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValueConst* data) {
+    auto* image = animationLayerImage (ctx, data);
+    return JS_NewInt32 (ctx, image == nullptr ? 0 : static_cast<int32_t> (image->getPuppetLayerCount ()));
+}
+
 // thisLayer.getAnimation (): the fork can't change a timeline animation's rate or restart it, so it reports none,
 // which every script seen handles (3448877775: "No animation found on this layer"; its rate slider is 1 anyway)
 static JSValue animation_get (JSContext*, JSValueConst, int, JSValueConst*) { return JS_NULL; }
@@ -280,6 +377,10 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	JS_SetPropertyStr (ctx, result, "getChildren", JS_NewCFunctionData (ctx, layer_graph, 0, 1, 2, graph));
 	JS_SetPropertyStr (ctx, result, "getVideoTexture", JS_NewCFunction (ctx, videotexture_get, "getVideoTexture", 0));
 	JS_SetPropertyStr (ctx, result, "getAnimation", JS_NewCFunction (ctx, animation_get, "getAnimation", 0));
+	JS_SetPropertyStr (ctx, result, "getAnimationLayer", JS_NewCFunctionData (ctx, animationlayer_get, 1, 0, 1, data));
+	JS_SetPropertyStr (
+	    ctx, result, "getAnimationLayerCount", JS_NewCFunctionData (ctx, animationlayercount_get, 0, 0, 1, data)
+	);
 	JS_SetPropertyStr (ctx, result, "getTransformMatrix", JS_NewCFunctionData (ctx, transformmatrix_get, 0, 0, 1, data));
     }
 

@@ -187,6 +187,15 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	}
     }
 
+    // a script on an animation layer's `visible` runs once, with the layer's animation as `thisObject`
+    // (ScriptEngine::queueScript): 3363252053 starts its body's additive sway at 93% so the two don't move together
+    this->m_puppetLayerClocks.resize (image.animationLayers.size ());
+    for (std::size_t a = 0; a < image.animationLayers.size (); a++) {
+	if (image.animationLayers[a]->visible->value->getScriptSource ().has_value ()) {
+	    this->registerProperty ("animationlayers[" + std::to_string (a) + "].visible", *image.animationLayers[a]->visible->value);
+	}
+    }
+
     this->updateColor4 ();
 
     // get scene width and height to calculate positions
@@ -855,31 +864,118 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 std::vector<CImage::PuppetLayer> CImage::activePuppetLayers () const {
     std::vector<PuppetLayer> layers;
 
-    for (const auto& layer : this->getImage ().animationLayers) {
+    const auto& animationLayers = this->getImage ().animationLayers;
+    for (size_t index = 0; index < animationLayers.size (); index++) {
+	const auto& layer = animationLayers[index];
 	if (!layer->visible->value->getBool ()) {
 	    continue;
 	}
 
-	const auto animationId = static_cast<uint32_t> (layer->animation->value->getInt ());
-	const auto match = std::find_if (
-	    this->m_puppetAnimations.begin (), this->m_puppetAnimations.end (),
-	    [animationId] (const PuppetAnimation& cur) { return cur.id == animationId; }
-	);
-	if (match == this->m_puppetAnimations.end ()) {
+	const auto* animation = this->puppetLayerAnimation (index);
+	if (animation == nullptr) {
 	    continue;
 	}
 
 	layers.push_back ({
-	    .animation = &*match,
+	    .animation = animation,
 	    .rate = layer->rate->value->getFloat (),
 	    .weight = std::clamp (layer->blend->value->getFloat (), 0.0f, 1.0f),
 	    .additive = layer->additive->value->getBool (),
+	    .clock = index < this->m_puppetLayerClocks.size () ? this->m_puppetLayerClocks[index] : PuppetLayerClock {},
 	});
     }
 
     // no animation layers in the scene = no animation: WE leaves the puppet in its bind pose even when the
     // model carries animations (3302695207's witch; playing the first one dragged her off by its root track)
     return layers;
+}
+
+const CImage::PuppetAnimation* CImage::puppetLayerAnimation (const size_t index) const {
+    const auto& animationLayers = this->getImage ().animationLayers;
+    if (index >= animationLayers.size ()) {
+	return nullptr;
+    }
+
+    const auto animationId = static_cast<uint32_t> (animationLayers[index]->animation->value->getInt ());
+    const auto match = std::find_if (
+	this->m_puppetAnimations.begin (), this->m_puppetAnimations.end (),
+	[animationId] (const PuppetAnimation& cur) { return cur.id == animationId; }
+    );
+    return match == this->m_puppetAnimations.end () ? nullptr : &*match;
+}
+
+// the layer's frame before it wraps (loop) or clamps (single): what time * fps * rate + offset gives now
+float CImage::puppetLayerRawFrame (const size_t index) const {
+    const auto* animation = this->puppetLayerAnimation (index);
+    if (animation == nullptr || index >= this->m_puppetLayerClocks.size ()) {
+	return 0.0f;
+    }
+
+    const auto& clock = this->m_puppetLayerClocks[index];
+    if (!clock.playing) {
+	return clock.held;
+    }
+
+    const float rate = this->getImage ().animationLayers[index]->rate->value->getFloat ();
+    return this->getScene ().getTime () * animation->fps * rate + clock.offset;
+}
+
+size_t CImage::getPuppetLayerCount () const { return this->getImage ().animationLayers.size (); }
+
+uint32_t CImage::getPuppetLayerFrameCount (const size_t index) const {
+    const auto* animation = this->puppetLayerAnimation (index);
+    return animation == nullptr ? 0 : animation->frameCount;
+}
+
+float CImage::getPuppetLayerFrame (const size_t index) const {
+    const float length = static_cast<float> (this->getPuppetLayerFrameCount (index));
+    const float frame = this->puppetLayerRawFrame (index);
+    return length > 0.0f ? std::fmod (std::fmod (frame, length) + length, length) : 0.0f;
+}
+
+bool CImage::isPuppetLayerPlaying (const size_t index) const {
+    return index < this->m_puppetLayerClocks.size () && this->m_puppetLayerClocks[index].playing;
+}
+
+void CImage::setPuppetLayerFrame (const size_t index, const float frame) {
+    if (index >= this->m_puppetLayerClocks.size ()) {
+	return;
+    }
+
+    auto& clock = this->m_puppetLayerClocks[index];
+    if (clock.playing) {
+	// from here on time * fps * rate + offset counts on from `frame`
+	clock.offset += frame - this->puppetLayerRawFrame (index);
+    } else {
+	clock.held = frame;
+    }
+}
+
+void CImage::playPuppetLayer (const size_t index) {
+    if (index >= this->m_puppetLayerClocks.size () || this->m_puppetLayerClocks[index].playing) {
+	return;
+    }
+
+    const float held = this->m_puppetLayerClocks[index].held;
+    this->m_puppetLayerClocks[index].playing = true;
+    this->m_puppetLayerClocks[index].offset = 0.0f;
+    this->setPuppetLayerFrame (index, held);
+}
+
+void CImage::pausePuppetLayer (const size_t index) {
+    if (index >= this->m_puppetLayerClocks.size () || !this->m_puppetLayerClocks[index].playing) {
+	return;
+    }
+
+    this->m_puppetLayerClocks[index].held = this->puppetLayerRawFrame (index);
+    this->m_puppetLayerClocks[index].playing = false;
+}
+
+void CImage::stopPuppetLayer (const size_t index) {
+    this->pausePuppetLayer (index);
+    if (index < this->m_puppetLayerClocks.size ()) {
+	this->m_puppetLayerClocks[index].held = 0.0f;
+    }
 }
 
 void CImage::updatePuppetAnimation () {
@@ -906,7 +1002,7 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
     const auto framePosition = [] (const PuppetLayer& layer, const float time) {
 	const auto& animation = *layer.animation;
 	const auto length = static_cast<float> (animation.frameCount);
-	float frame = time * animation.fps * layer.rate;
+	float frame = layer.clock.playing ? time * animation.fps * layer.rate + layer.clock.offset : layer.clock.held;
 
 	if (length <= 0.0f) {
 	    return 0.0f;

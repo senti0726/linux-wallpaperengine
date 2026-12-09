@@ -93,6 +93,8 @@ struct ImageEffect {
  */
 struct ImageAnimationLayer {
     int id;
+    /** what thisLayer.getAnimationLayer (name) looks up */
+    std::string name;
     UserSettingUniquePtr rate;
     UserSettingUniquePtr visible;
     UserSettingUniquePtr blend;

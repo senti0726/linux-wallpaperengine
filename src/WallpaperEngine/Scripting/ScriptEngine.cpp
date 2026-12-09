@@ -841,6 +841,11 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     JSValue initResult = this->call (module, 1, initArgs, "init");
     if (JS_IsException (initResult)) {
 	logJSException (this->m_context, key.c_str ());
+    } else if (!JS_IsUndefined (initResult)) {
+	// and a value init () returns becomes the property's starting value (WE's template ends in `return value`).
+	// 3351179520's audio-fade opacity returns 0 when there is no audio: dropped, it stayed at its editor 1 and
+	// a circular-text layer painted an opaque quad over the ground
+	this->jsToProperty (initResult, currentValue, degrees);
     }
     JS_FreeValue (this->m_context, initResult);
     JS_FreeValue (this->m_context, initArgs[0]);

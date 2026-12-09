@@ -707,13 +707,12 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	}
 
 	const size_t mdlaOffset = findSection ("MDLA", cursor);
-	if (mdlaOffset + markerSize > data.size ()) {
-	    return false;
-	}
 
 	// MDAT0001: attachment points (u32 section end, u16 count, then per point u16 bone, name,
 	// 4x4 matrix in the bone's space). A child object with "attachment": name rides that point:
-	// 3363252053's head (object 4350) hangs off the body puppet's bone 4 this way
+	// 3363252053's head (object 4350) hangs off the body puppet's bone 4 this way. Read before
+	// the animations: a puppet with no MDLA (3463520581's "asuna body bottom", MDAT then MDLE)
+	// still carries points, and its bones are dropped then, so each point keeps its bind pose
 	const size_t mdatOffset = findSection ("MDAT", cursor);
 	if (mdatOffset < mdlaOffset) {
 	    const size_t saved = cursor;
@@ -735,6 +734,7 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 		    std::memcpy (glm::value_ptr (attachment.local), data.data () + cursor, sizeof (float) * 16);
 		    cursor += sizeof (float) * 16;
 		    if (attachment.bone < boneCount) {
+			attachment.bindWorld = bindWorld[attachment.bone];
 			this->m_puppetAttachments [name] = attachment;
 		    }
 		}
@@ -742,6 +742,10 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 		sLog.error ("Puppet attachment section (MDAT) did not parse; attached objects stay at their origin");
 	    }
 	    cursor = saved;
+	}
+
+	if (mdlaOffset + markerSize > data.size ()) {
+	    return false;
 	}
 
 	cursor = mdlaOffset + markerSize;
@@ -1059,14 +1063,14 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
 
 std::optional<std::pair<glm::vec2, float>> CImage::puppetAttachment (const std::string& name) const {
     const auto it = this->m_puppetAttachments.find (name);
-    if (it == this->m_puppetAttachments.end () || it->second.bone >= this->m_puppetBones.size ()) {
+    if (it == this->m_puppetAttachments.end ()) {
 	return std::nullopt;
     }
 
-    const auto& bone = this->m_puppetBones[it->second.bone];
-    const glm::mat4 bind = glm::inverse (bone.inverseBindWorld);
+    // a puppet without animations has no bones left (loadPuppetMesh drops them): bind pose
+    const glm::mat4 bind = it->second.bindWorld;
     glm::mat4 world = bind;
-    if (!this->m_puppetAnimations.empty ()) {
+    if (!this->m_puppetAnimations.empty () && it->second.bone < this->m_puppetBones.size ()) {
 	world = this->posePuppetBones (this->activePuppetLayers (), this->getScene ().getTime ())[it->second.bone];
     }
 

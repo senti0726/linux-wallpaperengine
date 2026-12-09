@@ -99,6 +99,7 @@ private:
     struct PuppetAttachment {
 	uint32_t bone = 0;
 	glm::mat4 local = glm::mat4 (1.0f);
+	glm::mat4 bindWorld = glm::mat4 (1.0f);
     };
 
     struct PuppetAnimationFrame {

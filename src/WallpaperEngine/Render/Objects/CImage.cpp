@@ -1739,6 +1739,14 @@ void CImage::render () {
 	if (std::next (cur) == end) {
 	    glColorMask (true, true, true, false);
 	}
+	// "copybackground": false on a compose layer: WE clears the layer target to (0, 0, 0, 0) instead of
+	// copying the scene into it (3351179520's circular text showed a squashed scene copy in a trapezoid)
+	if (cur == this->m_passes.begin () && this->m_image.model->passthrough && !this->m_image.copyBackground) {
+	    glBindFramebuffer (GL_FRAMEBUFFER, (*cur)->getDestination ()->getFramebuffer ());
+	    glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+	    glClear (GL_COLOR_BUFFER_BIT);
+	    continue;
+	}
 
 	(*cur)->render ();
     }

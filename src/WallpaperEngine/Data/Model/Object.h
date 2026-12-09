@@ -135,6 +135,8 @@ struct ImageData {
     std::vector<ImageAnimationLayerUniquePtr> animationLayers;
     /** a "shape": "quad" object (no image), drawn as a solid layer running its effects */
     bool shapeQuad = false;
+    /** a passthrough (compose) layer copies the scene under it first; false starts from transparent black */
+    bool copyBackground = true;
 };
 
 class Image : public Object, public ImageData {

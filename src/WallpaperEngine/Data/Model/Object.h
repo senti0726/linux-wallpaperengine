@@ -678,6 +678,8 @@ struct TextData {
     UserSettingUniquePtr dropShadowOffset;
     UserSettingUniquePtr dropShadowOpacity;
     UserSettingUniquePtr dropShadowSize;
+    /** colorBlendMode, as on images (0 = normal; CText blends against a copy of the framebuffer) */
+    UserSettingUniquePtr colorBlendMode;
     /** The effects on the text (CText draws the blur and pulse ones, see there) */
     std::vector<ImageEffectUniquePtr> effects;
     // TODO: PARSE LIMITS TOO!

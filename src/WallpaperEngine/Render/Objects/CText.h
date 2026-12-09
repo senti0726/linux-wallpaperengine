@@ -50,7 +50,10 @@ private:
     // Reuses existing GL handles if already allocated, so this is safe to call
     // every time the rendered text changes.
     void rebuildTextureFrom (const std::string& text);
-    void buildShader ();
+    void buildShader (int blendMode);
+    bool buildProgram (const std::string& fragment);
+    // copies the bound framebuffer into m_backdrop for a colorBlendMode other than normal
+    void snapshotBackdrop ();
     void uploadQuadVertices ();
 
     // setup() helpers (kept small to keep the setup flow linear).
@@ -126,6 +129,13 @@ private:
     GLint m_uColor = -1;
     GLint m_uShadowColor = -1;
     GLint m_uTexture = -1;
+    // colorBlendMode the program was built for, and the framebuffer copy it blends against
+    int m_programBlendMode = 0;
+    bool m_blendActive = false;
+    GLuint m_backdrop = 0;
+    glm::ivec2 m_backdropSize = { 0, 0 };
+    GLint m_uBackdrop = -1;
+    GLint m_uViewport = -1;
 
     glm::ivec2 m_textureSize = { 0, 0 };
     glm::vec2 m_quadSize = { 0.0f, 0.0f };

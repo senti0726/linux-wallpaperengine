@@ -53,8 +53,8 @@ void main() {
 }
 )glsl";
 
+// the text colour; BLENDED() turns it into the colour GL's src-alpha blend should mix in
 const char* kFragmentShader = R"glsl(
-#version 330 core
 in vec2 vUV;
 uniform sampler2D uTexture;
 uniform vec4 uColor;
@@ -63,15 +63,32 @@ out vec4 FragColor;
 void main() {
     vec2 cov = texture(uTexture, vUV).rg;
     if (uShadowColor.a <= 0.0) {
-        FragColor = vec4(uColor.rgb, uColor.a * cov.r);
+        FragColor = vec4(BLENDED(uColor.rgb), uColor.a * cov.r);
         return;
     }
     float fgAlpha = uColor.a * cov.r;
     float shAlpha = clamp(uShadowColor.a * cov.g, 0.0, 1.0) * uColor.a;
     float outAlpha = fgAlpha + shAlpha * (1.0 - fgAlpha);
     vec3 outRGB = (uColor.rgb * fgAlpha + uShadowColor.rgb * shAlpha * (1.0 - fgAlpha)) / max(outAlpha, 1e-6);
-    FragColor = vec4(outRGB, outAlpha);
+    FragColor = vec4(BLENDED(outRGB), outAlpha);
 }
+)glsl";
+
+// colorBlendMode on text (3351179520's title: 11, overlay). WE blends like an image layer:
+// mix (screen, Blend (screen, text), alpha). The fragment returns Blend (backdrop, text) and GL's
+// src-alpha blend does the mix, so coverage edges and alpha behave as in normal mode
+const char* kBlendPrelude = R"glsl(
+#define CAST3(x) vec3(x)
+#define saturate(x) clamp(x, 0.0, 1.0)
+)glsl";
+const char* kBlendTail = R"glsl(
+uniform sampler2D uBackdrop;
+uniform vec4 uViewport;
+vec3 blendedText (vec3 text) {
+    vec3 screen = texture(uBackdrop, (gl_FragCoord.xy - uViewport.xy) / uViewport.zw).rgb;
+    return ApplyBlending(BLENDMODE, screen, text, 1.0);
+}
+#define BLENDED(c) blendedText(c)
 )glsl";
 
 GLuint compileShader (GLenum type, const char* source) {
@@ -129,6 +146,9 @@ CText::~CText () {
     if (m_texture != 0) {
 	glDeleteTextures (1, &m_texture);
     }
+    if (m_backdrop != 0) {
+	glDeleteTextures (1, &m_backdrop);
+    }
     if (m_ftFace != nullptr) {
 	FT_Done_Face (m_ftFace);
     }
@@ -162,7 +182,7 @@ void CText::setup () {
     m_lastPixelSize = computeEffectivePixelSize ();
     FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
 
-    buildShader ();
+    buildShader (m_text.colorBlendMode->value->getInt ());
     // Scripted text may have an empty placeholder; use a single space so the
     // glyph texture has non-zero dimensions until the script produces a value.
     rebuildTextureFrom (text.empty () ? std::string (" ") : text);
@@ -495,9 +515,32 @@ void CText::rebuildTextureFrom (const std::string& text) {
     uploadQuadVertices ();
 }
 
-void CText::buildShader () {
+void CText::buildShader (int blendMode) {
+    // remembered even when it falls back to normal, so render () doesn't retry every frame
+    m_programBlendMode = blendMode;
+    m_blendActive = false;
+    if (blendMode != 0) {
+	std::string blending;
+	try {
+	    blending = this->getAssetLocator ().includeShader ("common_blending.h");
+	} catch (std::exception&) {
+	}
+	if (!blending.empty ()
+	    && buildProgram (
+		"#version 330 core\n#define BLENDMODE " + std::to_string (blendMode) + "\n" + kBlendPrelude + blending
+		+ kBlendTail + kFragmentShader
+	    )) {
+	    m_blendActive = true;
+	    return;
+	}
+	sLog.error ("CText '", m_text.name, "': colorBlendMode ", blendMode, " not available, drawn as normal");
+    }
+    buildProgram (std::string ("#version 330 core\n#define BLENDED(c) (c)\n") + kFragmentShader);
+}
+
+bool CText::buildProgram (const std::string& fragment) {
     GLuint vs = compileShader (GL_VERTEX_SHADER, kVertexShader);
-    GLuint fs = compileShader (GL_FRAGMENT_SHADER, kFragmentShader);
+    GLuint fs = compileShader (GL_FRAGMENT_SHADER, fragment.c_str ());
     if (vs == 0 || fs == 0) {
 	if (vs) {
 	    glDeleteShader (vs);
@@ -505,7 +548,7 @@ void CText::buildShader () {
 	if (fs) {
 	    glDeleteShader (fs);
 	}
-	return;
+	return false;
     }
 
     m_program = glCreateProgram ();
@@ -523,13 +566,50 @@ void CText::buildShader () {
 	sLog.error ("CText program link failed: ", log);
 	glDeleteProgram (m_program);
 	m_program = 0;
-	return;
+	return false;
     }
 
     m_uMVP = glGetUniformLocation (m_program, "uMVP");
     m_uColor = glGetUniformLocation (m_program, "uColor");
     m_uShadowColor = glGetUniformLocation (m_program, "uShadowColor");
     m_uTexture = glGetUniformLocation (m_program, "uTexture");
+    m_uBackdrop = glGetUniformLocation (m_program, "uBackdrop");
+    m_uViewport = glGetUniformLocation (m_program, "uViewport");
+    return true;
+}
+
+void CText::snapshotBackdrop () {
+    GLint viewport[4] = { 0, 0, 0, 0 };
+    glGetIntegerv (GL_VIEWPORT, viewport);
+    GLint drawFbo = 0;
+    glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
+    GLint readFbo = 0;
+    glGetIntegerv (GL_READ_FRAMEBUFFER_BINDING, &readFbo);
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, drawFbo);
+
+    glActiveTexture (GL_TEXTURE1);
+    if (m_backdrop == 0) {
+	glGenTextures (1, &m_backdrop);
+	glBindTexture (GL_TEXTURE_2D, m_backdrop);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    } else {
+	glBindTexture (GL_TEXTURE_2D, m_backdrop);
+    }
+    if (m_backdropSize != glm::ivec2 (viewport[2], viewport[3])) {
+	m_backdropSize = { viewport[2], viewport[3] };
+	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, viewport[2], viewport[3], 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    }
+    glCopyTexSubImage2D (GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], viewport[2], viewport[3]);
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, readFbo);
+
+    glUniform1i (m_uBackdrop, 1);
+    glUniform4f (
+	m_uViewport, static_cast<float> (viewport[0]), static_cast<float> (viewport[1]),
+	static_cast<float> (viewport[2]), static_cast<float> (viewport[3])
+    );
 }
 
 void CText::uploadQuadVertices () {
@@ -652,7 +732,15 @@ void CText::render () {
 	glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
 
+    if (const int blendMode = m_text.colorBlendMode->value->getInt (); blendMode != m_programBlendMode) {
+	glDeleteProgram (m_program);
+	m_program = 0;
+	buildShader (blendMode);
+    }
     glUseProgram (m_program);
+    if (m_blendActive) {
+	snapshotBackdrop ();
+    }
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
     glUniform4f (m_uColor, color.r, color.g, color.b, color.a * alpha);
     const glm::vec4 shadowColor = m_text.dropShadow->value->getBool ()

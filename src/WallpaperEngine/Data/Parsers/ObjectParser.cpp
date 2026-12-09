@@ -180,6 +180,7 @@ TextUniquePtr ObjectParser::parseText (const JSON& it, const Project& project, O
 	    .dropShadowOffset = it.user ("dropshadowoffset", project.properties, glm::vec2 (4.0f, 4.0f)),
 	    .dropShadowOpacity = it.user ("dropshadowopacity", project.properties, 1.0f),
 	    .dropShadowSize = it.user ("dropshadowsize", project.properties, 6.0f),
+	    .colorBlendMode = it.user ("colorBlendMode", project.properties, 0),
 	    .effects = effects.has_value () ? parseEffects (*effects, project) : std::vector<ImageEffectUniquePtr> {},
 	}
     );

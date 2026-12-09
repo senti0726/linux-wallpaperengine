@@ -659,6 +659,41 @@ void CPass::setupShaders () {
 	}
     }
 
+    // the other slots too: WE defines TEXnFORMAT for a sampler annotated "formatcombo". An RG88 texture
+    // uploads as GL_RG8 and samples alpha as 1, so without TEX1FORMAT DecompressNormal reads x from .w
+    // and every pixel gets x = 1: 3351179520's refraction slid its whole background ~0.08 UV sideways
+    {
+	std::map<int, std::string> named;
+	for (const auto& [index, name] : this->m_pass.textures) {
+	    named[index] = name;
+	}
+	for (const auto& [index, name] : this->m_pass.usertextures) {
+	    named[index] = name;
+	}
+	for (const auto& [index, name] : this->m_override.textures) {
+	    named[index] = name;
+	}
+	for (const auto& [index, name] : named) {
+	    if (index < 1 || name.empty () || name.find ("_rt_") == 0 || name.find ("_alias_") == 0) {
+		continue;
+	    }
+	    try {
+		const auto texture = this->getContext ().resolveTexture (name);
+		if (texture == nullptr) {
+		    continue;
+		}
+		const std::string combo = "TEX" + std::to_string (index) + "FORMAT";
+		if (texture->getFormat () == TextureFormat_RG88) {
+		    this->m_combos.insert_or_assign (combo, 8);
+		} else if (texture->getFormat () == TextureFormat_R8) {
+		    this->m_combos.insert_or_assign (combo, 9);
+		}
+	    } catch (std::exception&) {
+		// setupTextureUniforms reports unresolvable textures
+	    }
+	}
+    }
+
     // TODO: REVIEW THE SHADER TEXTURES HERE, THE ONES PASSED ON TO THE SHADER SHOULD NOT BE IN THE LIST
     // TODO: USED TO BUILD THE TEXTURES LATER
     // use the combos copied from the pass so it includes the texture format

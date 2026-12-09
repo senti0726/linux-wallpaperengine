@@ -753,18 +753,20 @@ const glm::vec3& CParticle::getCompositeColor () const { return getColor (); }
 // ========== EMITTERS ==========
 
 namespace {
-float emitterAudioResponse (const Wallpapers::CScene& scene, const ParticleEmitter& emitter) {
-    if (emitter.audioProcessingMode == 0) {
+float audioResponse (
+    const Wallpapers::CScene& scene, int mode, const glm::vec2& bounds, float exponent, int freqStart, int freqEnd
+) {
+    if (mode == 0) {
 	return 1.0f;
     }
 
     // WE wallpaper64.exe FUN_14022a8a0: modes 1/2/3 take the max of left / right / (left+right)/2 over
     // [frequencyStart..frequencyEnd] (0..15); other non-zero modes leave peak at 0. PlaybackRecorder is mono.
     float peak = 0.0f;
-    if (emitter.audioProcessingMode >= 1 && emitter.audioProcessingMode <= 3) {
+    if (mode >= 1 && mode <= 3) {
 	const auto& spectrum = scene.getAudioContext ().getRecorder ().audio16;
-	int lo = std::clamp (emitter.audioProcessingFrequencyStart, 0, 15);
-	int hi = std::clamp (emitter.audioProcessingFrequencyEnd, 0, 15);
+	int lo = std::clamp (freqStart, 0, 15);
+	int hi = std::clamp (freqEnd, 0, 15);
 	if (hi < lo) {
 	    std::swap (lo, hi);
 	}
@@ -773,7 +775,6 @@ float emitterAudioResponse (const Wallpapers::CScene& scene, const ParticleEmitt
 	}
     }
 
-    const glm::vec2& bounds = emitter.audioProcessingBounds;
     float t = 0.0f;
     if (bounds.y != bounds.x) {
 	t = std::clamp ((peak - bounds.x) / (bounds.y - bounds.x), 0.0f, 1.0f);
@@ -782,8 +783,16 @@ float emitterAudioResponse (const Wallpapers::CScene& scene, const ParticleEmitt
     }
 
     const float smooth = t * t * (3.0f - 2.0f * t);
-    const float shaped = std::pow (smooth, static_cast<float> (emitter.audioProcessingExponent));
+    const float shaped = std::pow (smooth, exponent);
     return std::isfinite (shaped) ? std::clamp (shaped, 0.0f, 1.0f) : 0.0f;
+}
+
+float emitterAudioResponse (const Wallpapers::CScene& scene, const ParticleEmitter& emitter) {
+    return audioResponse (
+	scene, emitter.audioProcessingMode, emitter.audioProcessingBounds,
+	static_cast<float> (emitter.audioProcessingExponent), emitter.audioProcessingFrequencyStart,
+	emitter.audioProcessingFrequencyEnd
+    );
 }
 } // namespace
 
@@ -1876,12 +1885,14 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
     // WE binds the operator "timescale" to instanceoverride rate (op 2, session 15)
     DynamicValue* rateOverride = m_particle.instanceOverride.rate->value.get ();
 
-    // TODO: Audio processing support
-    // DynamicValue* audioModeValue = op.audioProcessingMode->value.get ();
-    // DynamicValue* audioBoundsValue = op.audioProcessingBounds->value.get ();
-    // DynamicValue* audioExponentValue = op.audioProcessingExponent->value.get ();
-    // DynamicValue* audioFreqStartValue = op.audioProcessingFrequencyStart->value.get ();
-    // DynamicValue* audioFreqEndValue = op.audioProcessingFrequencyEnd->value.get ();
+    // audioprocessingmode != 0 scales the push by the music level (same response as emitter rates, WE's shared
+    // FUN_1401c1e20 parse at turbulence +0xd0): silence = no turbulence. 2276724486's background cows have
+    // mode 3, speed 1000..10000: applied unscaled they were flung off screen at once.
+    DynamicValue* audioModeValue = op.audioProcessingMode->value.get ();
+    DynamicValue* audioBoundsValue = op.audioProcessingBounds->value.get ();
+    DynamicValue* audioExponentValue = op.audioProcessingExponent->value.get ();
+    DynamicValue* audioFreqStartValue = op.audioProcessingFrequencyStart->value.get ();
+    DynamicValue* audioFreqEndValue = op.audioProcessingFrequencyEnd->value.get ();
 
     // Phase and speed are randomized once per operator instance, not per particle
     const float phase
@@ -1895,14 +1906,23 @@ OperatorFunc CParticle::createTurbulenceOperator (const TurbulenceOperator& op) 
     // 2734266359's fireworks2hit (flags 1, under fireworks2's scale 3.15 x 3.68) burst ~3x too wide.
     const bool world = isWorldSpace ();
 
-    return [this, world, scaleValue, timeScaleValue, maskValue, speedOverride, rateOverride, phase, turbSpeed] (
+    return [this, world, scaleValue, timeScaleValue, maskValue, speedOverride, rateOverride, phase, turbSpeed,
+	    audioModeValue, audioBoundsValue, audioExponentValue, audioFreqStartValue, audioFreqEndValue] (
 	       std::vector<ParticleInstance>& particles, uint32_t count, const std::vector<ControlPointData>&,
 	       float currentTime, float dt
 	   ) {
 	const float noiseScale = scaleValue->getFloat () * 2.0f;
 	const float timeScale = timeScaleValue->getFloat () * rateOverride->getFloat ();
 	const glm::vec3 mask = maskValue->getVec3 ();
-	const float speed = speedOverride->getFloat ();
+	const float speed = speedOverride->getFloat ()
+	    * audioResponse (
+			    getScene (), static_cast<int> (audioModeValue->getFloat ()), audioBoundsValue->getVec2 (),
+			    audioExponentValue->getFloat (), static_cast<int> (audioFreqStartValue->getFloat ()),
+			    static_cast<int> (audioFreqEndValue->getFloat ())
+	    );
+	if (speed == 0.0f) {
+	    return;
+	}
 
 	if (turbSpeed <= 0.0001f) {
 	    return;

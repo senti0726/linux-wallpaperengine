@@ -53,8 +53,11 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                 .preview = general.optional ("camerapreview", false),
                 .bloom = {
                     .enabled = general.user ("bloom", properties, false),
-                    .strength = general.user (hdr ? "bloomhdrstrength" : "bloomstrength", properties, hdr ? 2.0f : 0.0f),
-                    .threshold = general.user (hdr ? "bloomhdrthreshold" : "bloomthreshold", properties, hdr ? 1.0f : 0.0f),
+                    // WE's scene constructor FUN_140186c90 sets the general defaults (property table at
+                    // 0x14019a03d gives the offsets): bloomstrength +0x3bc = 2.0, bloomthreshold +0x3c0 = 0.65,
+                    // bloomhdrstrength 2.0, bloomhdrthreshold 1.0. 0/0 left `bloom: true` scenes flat (820654165)
+                    .strength = general.user (hdr ? "bloomhdrstrength" : "bloomstrength", properties, 2.0f),
+                    .threshold = general.user (hdr ? "bloomhdrthreshold" : "bloomthreshold", properties, hdr ? 1.0f : 0.65f),
                     .hdrScatter = general.optional ("bloomhdrscatter", 1.0f),
                     .hdrFeather = general.optional ("bloomhdrfeather", 0.1f),
                     .hdrIterations = general.optional ("bloomhdriterations", 8),

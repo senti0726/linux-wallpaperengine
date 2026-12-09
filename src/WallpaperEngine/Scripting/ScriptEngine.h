@@ -157,6 +157,8 @@ public:
      * Returns an empty string if the handle is invalid.
      */
     std::string layerText (ScriptLayerHandle handle);
+    /** the path a layer script assigned to thisLayer.font, empty if none */
+    std::string layerFont (ScriptLayerHandle handle);
 
     /**
      * Tear down a layer: invokes `destroy()` (if defined) and frees state.

@@ -313,6 +313,10 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
     // with the music through it; missing, every such scale script threw "not a function" at load
     static const char* audioApi = R"JS(
 globalThis.__audioBuffers = [];
+// engine.registerAsset (file): WE's IAssetHandle for a font/image in the package. Text scripts
+// register fonts at load and assign one to thisLayer.font from a user property; missing, the whole
+// layer script threw "not a function" (3351179520's five text layers)
+engine.registerAsset = function (file) { return { file: String(file) }; };
 engine.registerAudioBuffers = function (resolution) {
     var n = resolution === 32 || resolution === 64 ? resolution : 16;
     var zeros = function () { var a = new Array(n); for (var i = 0; i < n; i++) a[i] = 0; return a; };
@@ -583,6 +587,7 @@ ScriptLayerHandle ScriptEngine::createLayerScript (
 	<< "    thisScene: thisScene,\n"
 	<< "    _init:    (typeof init    === 'function') ? init    : null,\n"
 	<< "    _destroy: (typeof destroy === 'function') ? destroy : null,\n"
+	<< "    _apply:   (typeof applyUserProperties === 'function') ? applyUserProperties : null,\n"
 	<< "    _tick:    (typeof update  === 'function')\n"
 	<< "              ? function() {\n"
 	<< "                  var r = update(thisLayer.text);\n"
@@ -650,12 +655,61 @@ void ScriptEngine::tickLayer (ScriptLayerHandle handle, double time, double delt
     auto it = this->m_layerInitialized.find (handle);
     if (it != this->m_layerInitialized.end () && !it->second) {
 	callHook ("_init", "layer.init");
+	// then applyUserProperties with every user property, as for object scripts (font pickers)
+	JSValue apply = JS_GetPropertyStr (ctx, layerObj, "_apply");
+	if (JS_IsFunction (ctx, apply)) {
+	    JSValue userProps = JS_NewObject (ctx);
+	    for (const auto& [name, property] : this->getScene ().getProperties ()) {
+		if (property != nullptr) {
+		    JS_SetPropertyStr (ctx, userProps, name.c_str (), this->dynamicToJs (*property));
+		}
+	    }
+	    JSValue ret = JS_Call (ctx, apply, layerObj, 1, &userProps);
+	    if (JS_IsException (ret)) {
+		logJSException (ctx, "layer.applyUserProperties");
+	    }
+	    JS_FreeValue (ctx, ret);
+	    JS_FreeValue (ctx, userProps);
+	}
+	JS_FreeValue (ctx, apply);
 	it->second = true;
     }
     callHook ("_tick", "layer.update");
 
     JS_FreeValue (ctx, layerObj);
     JS_FreeValue (ctx, globalObj);
+}
+
+std::string ScriptEngine::layerFont (ScriptLayerHandle handle) {
+    if (!this->m_context || handle == kInvalidLayerHandle) {
+	return {};
+    }
+    JSContext* ctx = this->m_context;
+    JSValue globalObj = JS_GetGlobalObject (ctx);
+    JSValue layers = JS_GetPropertyStr (ctx, globalObj, "__textLayers");
+    JSValue layerObj = JS_GetPropertyUint32 (ctx, layers, static_cast<uint32_t> (handle));
+
+    // thisLayer.font: an engine.registerAsset handle ({file}) or a plain path string
+    std::string result;
+    if (!JS_IsUndefined (layerObj) && !JS_IsNull (layerObj)) {
+	JSValue thisLayer = JS_GetPropertyStr (ctx, layerObj, "thisLayer");
+	JSValue font = JS_GetPropertyStr (ctx, thisLayer, "font");
+	JSValue path = JS_IsObject (font) ? JS_GetPropertyStr (ctx, font, "file") : JS_DupValue (ctx, font);
+	if (JS_IsString (path)) {
+	    if (const char* cstr = JS_ToCString (ctx, path)) {
+		result.assign (cstr);
+		JS_FreeCString (ctx, cstr);
+	    }
+	}
+	JS_FreeValue (ctx, path);
+	JS_FreeValue (ctx, font);
+	JS_FreeValue (ctx, thisLayer);
+    }
+
+    JS_FreeValue (ctx, layerObj);
+    JS_FreeValue (ctx, layers);
+    JS_FreeValue (ctx, globalObj);
+    return result;
 }
 
 std::string ScriptEngine::layerText (ScriptLayerHandle handle) {

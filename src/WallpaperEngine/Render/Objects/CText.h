@@ -58,7 +58,9 @@ private:
 
     // setup() helpers (kept small to keep the setup flow linear).
     bool initFreeType ();
-    bool loadEmbeddedFont ();
+    bool loadEmbeddedFont (const std::string& path);
+    /** a script set thisLayer.font: swap m_ftFace, keep the old one if the new font can't load */
+    void switchFont (const std::string& path);
     bool loadSystemFont ();
     unsigned int computeEffectivePixelSize () const;
     void initScriptLayer ();
@@ -119,6 +121,7 @@ private:
     bool m_fallbackTried = false;
     FT_Face faceFor (char32_t cp);
     std::vector<uint8_t> m_fontData;
+    std::string m_fontPath;
 
     GLuint m_texture = 0;
     GLuint m_program = 0;

@@ -173,7 +173,8 @@ void CText::setup () {
 	return;
     }
 
-    if (!loadEmbeddedFont () && !loadSystemFont ()) {
+    m_fontPath = m_text.font;
+    if (!loadEmbeddedFont (m_text.font) && !loadSystemFont ()) {
 	return;
     }
 
@@ -202,16 +203,16 @@ bool CText::initFreeType () {
     return false;
 }
 
-bool CText::loadEmbeddedFont () {
+bool CText::loadEmbeddedFont (const std::string& path) {
     // Wallpapers packed in .pkg don't expose physical paths, so we read the font
     // into memory and use FT_New_Memory_Face. m_fontData must outlive the face.
     // `systemfont_*` references signal "use a system font"; let the fallback handle them.
-    if (m_text.font.empty () || m_text.font.rfind ("systemfont_", 0) == 0) {
+    if (path.empty () || path.rfind ("systemfont_", 0) == 0) {
 	return false;
     }
 
     try {
-	auto stream = getAssetLocator ().read (m_text.font);
+	auto stream = getAssetLocator ().read (path);
 	stream->seekg (0, std::ios::end);
 	const auto size = stream->tellg ();
 	stream->seekg (0, std::ios::beg);
@@ -225,13 +226,31 @@ bool CText::loadEmbeddedFont () {
 	    return true;
 	}
 
-	sLog.error ("CText: FT_New_Memory_Face failed for '", m_text.font, "', falling back to system font");
+	sLog.error ("CText: FT_New_Memory_Face failed for '", path, "', falling back to system font");
     } catch (const std::exception& e) {
-	sLog.error ("CText: cannot read font '", m_text.font, "': ", e.what (), ", falling back to system font");
+	sLog.error ("CText: cannot read font '", path, "': ", e.what (), ", falling back to system font");
     }
 
     m_fontData.clear ();
     return false;
+}
+
+void CText::switchFont (const std::string& path) {
+    m_fontPath = path;
+    FT_Face oldFace = m_ftFace;
+    std::vector<uint8_t> oldData;
+    oldData.swap (m_fontData);
+    m_ftFace = nullptr;
+    if (!loadEmbeddedFont (path)) {
+	m_ftFace = oldFace;
+	m_fontData.swap (oldData);
+	return;
+    }
+    if (oldFace != nullptr) {
+	FT_Done_Face (oldFace);
+    }
+    FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
+    m_lastRenderedText.clear (); // forces the rebuild below
 }
 
 bool CText::loadSystemFont () {
@@ -668,6 +687,9 @@ void CText::render () {
 	);
 	const std::string current = se.layerText (m_layerHandle);
 	renderedText = current.empty () ? std::string (" ") : current;
+	if (const std::string font = se.layerFont (m_layerHandle); !font.empty () && font != m_fontPath) {
+	    switchFont (font);
+	}
     }
 
     const unsigned int pixelSize = computeEffectivePixelSize ();

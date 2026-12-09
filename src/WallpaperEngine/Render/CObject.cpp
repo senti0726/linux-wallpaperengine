@@ -1,5 +1,7 @@
 #include "CObject.h"
 
+#include <cmath>
+
 #include <utility>
 
 #include "WallpaperEngine/Data/Model/Object.h"
@@ -44,6 +46,22 @@ CObject::ResolvedTransform CObject::localTransform (const Object& object) {
     } else {
 	scale = object.groupScale->value->getVec3 ();
 	angle = object.groupAngles->value->getVec3 ().z;
+    }
+
+    // X and Y angles tip the flat layer out of the screen plane. Seen through the orthographic 2D camera that
+    // shortens it to cos (angle) on the other axis (negative: its mirrored back), and at 90 degrees it is
+    // edge-on and gone. Dropped, 3078285611's media box (scripts turn it to 90 on X while nothing plays) sat
+    // in the corner where WE shows nothing. Exact for one tipped axis; with both it ignores the shear.
+    // Flat things only: models and particles turn in 3D themselves (CModel/CParticle rotate by x and y)
+    // OPT-IN (WPE_XY_FOLD=1) until verified: it hides 3078285611's box as WE does, but 3219908811's vinyl
+    // group (x 20 degrees) scored slightly closer to WE without it (DECISIONS 2026-12-09 "console writable")
+    static const bool kFoldOn = [] { const char* e = getenv ("WPE_XY_FOLD"); return e && *e == '1'; }();
+    if (kFoldOn && !object.is<MeshObject> () && !object.is<Particle> () && !object.is<Light> () && !object.is<SceneCamera> ()
+	&& !object.is<Sound> ()) {
+	const glm::vec3 angles = object.is<Image> () ? object.as<Image> ()->angles->value->getVec3 ()
+						     : object.groupAngles->value->getVec3 ();
+	scale.x *= std::cos (angles.y);
+	scale.y *= std::cos (angles.x);
     }
 
     return { origin, scale, angle };

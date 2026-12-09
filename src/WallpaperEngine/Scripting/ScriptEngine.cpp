@@ -139,6 +139,18 @@ static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source)
 
     if (tag == JS_TAG_STRING) {
 	const char* str = JS_ToCString (ctx, val);
+	// a string returned for a numeric property: a number string becomes the number, anything else
+	// ("[object Object]1" from 3078285611's `scriptProperties + 1` speed scripts) leaves the value as it
+	// was. Stored as a string, it zeroed the float and froze the effect
+	if (source.getType () != DynamicValue::String && source.getType () != DynamicValue::Null) {
+	    char* end = nullptr;
+	    const double number = str == nullptr ? 0.0 : strtod (str, &end);
+	    if (str != nullptr && end != str && *end == '\0') {
+		source.update (static_cast<float> (number), DynamicValue::UpdateSource::Script);
+	    }
+	    JS_FreeCString (ctx, str);
+	    return;
+	}
 	source.update (str == nullptr ? "" : str, DynamicValue::UpdateSource::Script);
 	JS_FreeCString (ctx, str);
 	return;
@@ -253,7 +265,11 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 	this->m_context, this->m_globalThis, "thisScene", this->m_sceneObject->getInstance (), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
-	this->m_context, this->m_globalThis, "console", this->m_consoleObject->getInstance (), JS_PROP_ENUMERABLE
+	this->m_context, this->m_globalThis, "console", this->m_consoleObject->getInstance (),
+	// writable + configurable as in V8: obfuscated scripts run `globalThis.console = globalThis.console || {}`
+	// in strict mode, which threw "'console' is read-only" and killed the whole script at load (3078285611's
+	// clock and media box never faded out)
+	JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_context, this->m_globalThis, "shared", JS_NewObject (this->m_context), JS_PROP_ENUMERABLE

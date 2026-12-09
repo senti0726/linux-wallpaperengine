@@ -39,7 +39,17 @@ JSValue scriptproperties_property_get (JSContext* ctx, JSValueConst obj_val, JSA
 	const auto it = properties.find (name);
 
 	if (it == properties.end ()) {
-	    return JS_UNDEFINED;
+	    // not a script property: look it up on the prototype chain like an ordinary object, so
+	    // toString/valueOf/Symbol.toPrimitive exist. `scriptProperties + 1` threw "toPrimitive" (3078285611);
+	    // V8 gives "[object Object]1"
+	    JSValue proto = JS_GetPrototype (ctx, obj_val);
+	    if (!JS_IsObject (proto)) {
+		JS_FreeValue (ctx, proto);
+		return JS_UNDEFINED;
+	    }
+	    JSValue result = JS_GetProperty (ctx, proto, atom);
+	    JS_FreeValue (ctx, proto);
+	    return result;
 	}
 
 	return container->object.getEngine ().dynamicToJs (*it->second->value);

@@ -152,6 +152,7 @@ private:
 	const glm::vec3& origin, const glm::vec2& size, const glm::vec3& scale, float sceneWidth, float sceneHeight
     );
     void uploadGeometryBuffers (const glm::vec2& size);
+    void uploadLocalScenePosition ();
     [[nodiscard]] bool shouldRenderFinalPass (bool isLastPass) const;
     bool configurePassTarget (
 	Effects::CPass* pass, std::shared_ptr<const CFBO>& drawTo,
@@ -160,6 +161,13 @@ private:
     );
 
     GLuint m_sceneSpacePosition;
+    /** The scene quad in layer-local units (origin at the layer's origin, y up), as WE feeds a_Position to an
+     * image's last effect pass; m_modelViewProjectionScreenLocal places it. A "Vertex" mode transform effect
+     * scales a_Position about local 0.5: with scene positions it scaled about the scene centre (2276724486) */
+    GLuint m_sceneLocalPosition = GL_NONE;
+    glm::mat4 m_modelViewProjectionScreenLocal = {};
+    glm::mat4 m_modelViewProjectionScreenLocalInverse = {};
+    glm::mat4 m_lightModelScreenLocal = glm::mat4 (1.0f);
     GLuint m_copySpacePosition;
     GLuint m_passSpacePosition;
     GLuint m_texcoordCopy;

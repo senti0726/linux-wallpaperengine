@@ -413,6 +413,8 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     glBindBuffer (GL_ARRAY_BUFFER, this->m_sceneSpacePosition);
     glBufferData (GL_ARRAY_BUFFER, sizeof (sceneSpacePosition), sceneSpacePosition, GL_STATIC_DRAW);
 
+    this->uploadLocalScenePosition ();
+
     glGenBuffers (1, &this->m_copySpacePosition);
     glBindBuffer (GL_ARRAY_BUFFER, this->m_copySpacePosition);
     glBufferData (GL_ARRAY_BUFFER, sizeof (copySpacePosition), copySpacePosition, GL_STATIC_DRAW);
@@ -470,6 +472,9 @@ CImage::~CImage () {
 
     // free any gl resources
     glDeleteBuffers (1, &this->m_sceneSpacePosition);
+    if (this->m_sceneLocalPosition != GL_NONE) {
+	glDeleteBuffers (1, &this->m_sceneLocalPosition);
+    }
     glDeleteBuffers (1, &this->m_copySpacePosition);
     glDeleteBuffers (1, &this->m_passSpacePosition);
     glDeleteBuffers (1, &this->m_texcoordCopy);
@@ -1586,10 +1591,10 @@ void CImage::setupPasses () {
 	// TODO: PROPERLY CHECK IF THIS IS ALL THAT'S NEEDED
 	if (!writesToTarget && this->shouldRenderFinalPass (std::next (cur) == end)) {
 	    // TODO: PROPERLY CHECK EFFECT'S VISIBILITY AND TAKE IT INTO ACCOUNT
-	    spacePosition = this->getSceneSpacePosition ();
+	    spacePosition = this->m_sceneLocalPosition;
 	    drawTo = this->getScene ().getFBO ();
-	    projection = &this->m_modelViewProjectionScreen;
-	    inverseProjection = &this->m_modelViewProjectionScreenInverse;
+	    projection = &this->m_modelViewProjectionScreenLocal;
+	    inverseProjection = &this->m_modelViewProjectionScreenLocalInverse;
 	    // the puppet's geometry callback still feeds FBO-local positions
 	    if (meshPass) {
 		projection = &this->m_puppetModelViewProjectionScreen;
@@ -1601,7 +1606,7 @@ void CImage::setupPasses () {
 	// layer ortho, which no shader output depends on, so their renders stay bit-exact)
 	if (!this->getScene ().getLightArrays ().empty ()) {
 	    // a puppet drawn straight to the screen still feeds layer-local positions
-	    const glm::mat4* model = (drawTo == this->getScene ().getFBO () && !meshPass) ? &this->m_lightModelScreen
+	    const glm::mat4* model = (drawTo == this->getScene ().getFBO () && !meshPass) ? &this->m_lightModelScreenLocal
 											  : &this->m_lightModelCopy;
 	    auto& entry = this->m_lightPassMatrices.emplace_back (LightPassMatrices { projection, model, glm::mat4 (1.0f) });
 	    entry.viewProjection = *projection * glm::inverse (*model);
@@ -1923,6 +1928,7 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 
     glBindBuffer (GL_ARRAY_BUFFER, this->m_sceneSpacePosition);
     glBufferData (GL_ARRAY_BUFFER, sizeof (sceneSpacePosition), sceneSpacePosition, GL_DYNAMIC_DRAW);
+    this->uploadLocalScenePosition ();
     glBindBuffer (GL_ARRAY_BUFFER, this->m_copySpacePosition);
     glBufferData (GL_ARRAY_BUFFER, sizeof (copySpacePosition), copySpacePosition, GL_DYNAMIC_DRAW);
     glBindBuffer (GL_ARRAY_BUFFER, this->m_texcoordCopy);
@@ -1934,6 +1940,20 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 	: glm::ortho<float> (0.0, copySize.x, 0.0, copySize.y);
     this->m_modelViewProjectionCopyInverse = glm::inverse (this->m_modelViewProjectionCopy);
     this->m_modelMatrix = glm::ortho<float> (0.0, copySize.x, 0.0, copySize.y);
+}
+
+void CImage::uploadLocalScenePosition () {
+    // fork scene space is centred and y down; WE's local space for the image's last pass has its origin at
+    // the layer's origin and y up
+    const glm::vec2 p (this->m_rotationPivot);
+    const float x0 = this->m_pos.x - p.x, x1 = this->m_pos.z - p.x;
+    const float y0 = p.y - this->m_pos.y, y1 = p.y - this->m_pos.w;
+    GLfloat local[] = { x0, y0, 0.0f, x0, y1, 0.0f, x1, y0, 0.0f, x1, y0, 0.0f, x0, y1, 0.0f, x1, y1, 0.0f };
+    if (this->m_sceneLocalPosition == GL_NONE) {
+	glGenBuffers (1, &this->m_sceneLocalPosition);
+    }
+    glBindBuffer (GL_ARRAY_BUFFER, this->m_sceneLocalPosition);
+    glBufferData (GL_ARRAY_BUFFER, sizeof (local), local, GL_DYNAMIC_DRAW);
 }
 
 CImage::ResolvedTransform CImage::updateGeometryBuffers () {
@@ -2012,6 +2032,13 @@ void CImage::updateScreenSpacePosition () {
 	    );
 	    this->m_lightModelCopy = this->m_lightModelScreen * localToScene;
 	}
+    }
+    {
+	const glm::mat4 sceneFromLocal
+	    = glm::scale (glm::translate (glm::mat4 (1.0f), this->m_rotationPivot), { 1.0f, -1.0f, 1.0f });
+	this->m_modelViewProjectionScreenLocal = mvp * sceneFromLocal;
+	this->m_modelViewProjectionScreenLocalInverse = glm::inverse (this->m_modelViewProjectionScreenLocal);
+	this->m_lightModelScreenLocal = this->m_lightModelScreen * sceneFromLocal;
     }
     if (this->m_hasPuppetMesh) {
 	// local (0, H) is the scene quad's (x, y) corner and local (0, 0) its (x, w), as the copy

@@ -412,6 +412,27 @@ void CScene::updateCamera () {
 	break;
     }
 
+    // camera shake (WE FUN_140199580): eye and centre both move by v * size on the scene clock, t = speed^2 * time,
+    // v = (cos t, sin 1.333t, sin t) with z = 0 in a flat scene, then |v| bent to |v|^(roughness^3) unless that power
+    // is 1 or tiny; size = amplitude * 0.1, times projection height * 0.1 in a flat scene.
+    // 3660962877 against WE: picture wobble fits this within 1.4 px RMS at 4K (amplitude 21.5 px, 0.81 rad/s).
+    const auto& shake = scene.camera.shake;
+    if (shake.enabled->value->getBool ()) {
+	const float speed = shake.speed->value->getFloat ();
+	const float t = speed * speed * g_Time;
+	glm::vec2 v { std::cos (t), std::sin (t * 1.333f) };
+	const float power = std::pow (shake.roughness->value->getFloat (), 3.0f);
+	if (power > 0.001f && power != 1.0f) {
+	    const float length = glm::length (v);
+	    if (length > 0.0f) {
+		v *= std::pow (length, power) / length;
+	    }
+	}
+	const float size =
+	    shake.amplitude->value->getFloat () * 0.1f * static_cast<float> (scene.camera.projection.height) * 0.1f;
+	position += v * size;
+    }
+
     this->m_camera->setView (position, angle, zoom);
 }
 

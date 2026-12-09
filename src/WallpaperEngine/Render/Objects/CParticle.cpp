@@ -150,6 +150,13 @@ void CParticle::setup () {
 	if (overbrightIt != firstPass->constants.end ()) {
 	    m_overbright = overbrightIt->second->value->getFloat ();
 	}
+
+	// REFRACT strength; without it every refracting particle used the shader default 0.05
+	// (3351179520's droplets ask for 0.01 and drew hard rings at 5x)
+	auto refractIt = firstPass->constants.find ("ui_editor_properties_refract_amount");
+	if (refractIt != firstPass->constants.end ()) {
+	    m_refractAmount = refractIt->second->value->getFloat ();
+	}
     }
 
     // Texture is resolved by CRenderable base class; read spritesheet data.

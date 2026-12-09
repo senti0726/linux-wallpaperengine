@@ -136,6 +136,7 @@ SoundUniquePtr ObjectParser::parseSound (const JSON& it, ObjectData base) {
 	SoundData {
 	    .playbackmode = it.optional<std::string> ("playbackmode"),
 	    .sounds = sounds,
+	    .startSilent = it.optional<bool> ("startsilent").value_or (false),
 	}
     );
 }

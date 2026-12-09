@@ -151,6 +151,8 @@ struct SoundData {
     // TODO: WRITE AN ENUM FOR THIS
     std::optional<std::string> playbackmode;
     std::vector<std::string> sounds;
+    /** waits for a script's play () */
+    bool startSilent = false;
 };
 
 /**

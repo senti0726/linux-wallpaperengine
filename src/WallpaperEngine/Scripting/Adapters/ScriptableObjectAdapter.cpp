@@ -9,6 +9,7 @@
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
 #include "WallpaperEngine/Render/Objects/CRenderable.h"
+#include "WallpaperEngine/Render/Objects/CSound.h"
 
 using namespace WallpaperEngine::Data::Model;
 using namespace WallpaperEngine::Data::Utils;
@@ -85,6 +86,31 @@ textureanimation_get (JSContext* ctx, JSValueConst this_val, int argc, JSValueCo
     JS_SetPropertyStr (ctx, result, "rate", JS_NewFloat64 (ctx, 1.0));
 
     return result;
+}
+
+// a sound layer's play/stop/pause/isPlaying: data[0] = the layer, as for getTextureAnimation
+enum SoundMethod { SM_Play, SM_Stop, SM_Pause, SM_IsPlaying };
+
+static JSValue sound_call (JSContext* ctx, JSValueConst, int, JSValueConst*, int magic, JSValueConst* data) {
+    int64_t address = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    auto* sound = dynamic_cast<WallpaperEngine::Render::Objects::CSound*> (
+	reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address)
+    );
+
+    if (sound == nullptr) {
+	return magic == SM_IsPlaying ? JS_FALSE : JS_UNDEFINED;
+    }
+
+    switch (magic) {
+	case SM_Play: sound->setPlaying (true); break;
+	case SM_Stop:
+	case SM_Pause: sound->setPlaying (false); break;
+	case SM_IsPlaying: return JS_NewBool (ctx, sound->isPlaying ());
+	default: break;
+    }
+
+    return JS_UNDEFINED;
 }
 
 JSValue scriptableobject_property_get (JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst receiver) {
@@ -382,6 +408,14 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	    ctx, result, "getAnimationLayerCount", JS_NewCFunctionData (ctx, animationlayercount_get, 0, 0, 1, data)
 	);
 	JS_SetPropertyStr (ctx, result, "getTransformMatrix", JS_NewCFunctionData (ctx, transformmatrix_get, 0, 0, 1, data));
+	if (dynamic_cast<WallpaperEngine::Render::Objects::CSound*> (&object) != nullptr) {
+	    static const std::pair<const char*, int> methods[] = {
+		{ "play", SM_Play }, { "stop", SM_Stop }, { "pause", SM_Pause }, { "isPlaying", SM_IsPlaying },
+	    };
+	    for (const auto& [name, method] : methods) {
+		JS_SetPropertyStr (ctx, result, name, JS_NewCFunctionData (ctx, sound_call, 0, method, 1, data));
+	    }
+	}
     }
 
     // the layer's own properties (origin, scale, angles, visible, alpha, color...) as accessors: without them

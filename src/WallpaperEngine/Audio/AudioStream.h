@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 
 extern "C" {
@@ -83,6 +84,8 @@ public:
      * @return If the stream is to be repeated at the end or not
      */
     [[nodiscard]] bool isRepeat () const;
+    void setPaused (bool paused) { this->m_paused = paused; }
+    [[nodiscard]] bool isPaused () const { return this->m_paused; }
     /**
      * Stops decoding and playback of the stream
      */
@@ -165,6 +168,8 @@ private:
     bool m_initialized = false;
     /** Repeat enabled? */
     bool m_repeat = false;
+    /** a script's sound.pause ()/stop (), or the layer's startsilent: the mixer skips the stream */
+    std::atomic<bool> m_paused = false;
     /** The codec context that contains the original audio format information */
     AVCodecContext* m_context = nullptr;
     /** The format context that controls how data is read off the file */

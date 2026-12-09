@@ -2049,12 +2049,15 @@ glm::vec2 CImage::getSize () const {
     if (this->getImage ().model->solidlayer && this->getImage ().size.x > 0.0f && this->getImage ().size.y > 0.0f) {
 	return this->getImage ().size;
     }
-    // A video texture can be encoded smaller than the layer: 3448877775's left curtain is a 960x1008 MP4
-    // on a 1920x2018 layer, and WE draws it at the layer size. The only such layer in the workshop
-    // folder; every other size/texture mismatch is a sprite sheet, which keeps the texture's size.
-    if ((this->m_texture->getFlags () & TextureFlags_Video) && this->getImage ().size.x > 0.0f
-	&& this->getImage ().size.y > 0.0f) {
-	return this->getImage ().size;
+    // A still texture draws at its model's declared width/height: WE reads the layer size from the model
+    // and swaps in the texture's only for fullscreen/autosize (WE-FUNCTIONS 0x140209360). 1339930969's BMO
+    // is a 1024 texture on a 2048 model and came out half size; 3448877775's left curtain is a 960x1008 MP4
+    // on a 1920x2018 layer. The only two in the library (survey 2026-12-09): every other mismatch is a
+    // sprite sheet, whose model declares one frame, as the animated texture already reports
+    const auto& model = *this->getImage ().model;
+    if (!this->m_texture->isAnimated () && !model.fullscreen && !model.autosize && model.width.value_or (0) > 0
+	&& model.height.value_or (0) > 0) {
+	return { static_cast<float> (*model.width), static_cast<float> (*model.height) };
     }
 
     return { this->m_texture->getRealWidth (), this->m_texture->getRealHeight () };

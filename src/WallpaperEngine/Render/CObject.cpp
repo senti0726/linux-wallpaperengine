@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <utility>
 
 #include "WallpaperEngine/Data/Model/Object.h"
@@ -22,6 +24,27 @@ glm::vec2 rotateVec2 (const glm::vec2& value, const float angle) {
     const float cosAngle = std::cos (angle);
     const float sinAngle = std::sin (angle);
     return { value.x * cosAngle - value.y * sinAngle, value.x * sinAngle + value.y * cosAngle };
+}
+
+glm::vec3 nodeAngles (const Object& object) {
+    if (object.is<Image> ()) {
+	return object.as<Image> ()->angles->value->getVec3 ();
+    }
+    return object.groupAngles->value->getVec3 ();
+}
+
+// things that turn in 3D themselves (CModel/CParticle rotate by their own x and y)
+bool isFlat (const Object& object) {
+    return !object.is<MeshObject> () && !object.is<Particle> () && !object.is<Light> () && !object.is<SceneCamera> ()
+	&& !object.is<Sound> ();
+}
+
+// WE world (y up, z toward the camera): turn x first, then y, then z, as CModel does
+glm::mat3 linearOf (const glm::vec3& angles, const glm::vec3& scale) {
+    glm::mat4 m = glm::rotate (glm::mat4 (1.0f), angles.z, glm::vec3 (0.0f, 0.0f, 1.0f));
+    m = glm::rotate (m, angles.y, glm::vec3 (0.0f, 1.0f, 0.0f));
+    m = glm::rotate (m, angles.x, glm::vec3 (1.0f, 0.0f, 0.0f));
+    return glm::mat3 (m) * glm::mat3 (glm::scale (glm::mat4 (1.0f), scale));
 }
 } // namespace
 
@@ -46,22 +69,6 @@ CObject::ResolvedTransform CObject::localTransform (const Object& object) {
     } else {
 	scale = object.groupScale->value->getVec3 ();
 	angle = object.groupAngles->value->getVec3 ().z;
-    }
-
-    // X and Y angles tip the flat layer out of the screen plane. Seen through the orthographic 2D camera that
-    // shortens it to cos (angle) on the other axis (negative: its mirrored back), and at 90 degrees it is
-    // edge-on and gone. Dropped, 3078285611's media box (scripts turn it to 90 on X while nothing plays) sat
-    // in the corner where WE shows nothing. Exact for one tipped axis; with both it ignores the shear.
-    // Flat things only: models and particles turn in 3D themselves (CModel/CParticle rotate by x and y)
-    // OPT-IN (WPE_XY_FOLD=1) until verified: it hides 3078285611's box as WE does, but 3219908811's vinyl
-    // group (x 20 degrees) scored slightly closer to WE without it (DECISIONS 2026-12-09 "console writable")
-    static const bool kFoldOn = [] { const char* e = getenv ("WPE_XY_FOLD"); return e && *e == '1'; }();
-    if (kFoldOn && !object.is<MeshObject> () && !object.is<Particle> () && !object.is<Light> () && !object.is<SceneCamera> ()
-	&& !object.is<Sound> ()) {
-	const glm::vec3 angles = object.is<Image> () ? object.as<Image> ()->angles->value->getVec3 ()
-						     : object.groupAngles->value->getVec3 ();
-	scale.x *= std::cos (angles.y);
-	scale.y *= std::cos (angles.x);
     }
 
     return { origin, scale, angle };
@@ -111,6 +118,26 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
 	resolved.origin.x = centre.x + (resolved.origin.x - centre.x) * (1.0f + depth.x * amount);
 	resolved.origin.y = centre.y + (resolved.origin.y - centre.y) * (1.0f + depth.y * amount);
     }
+    // X and Y angles tip a flat layer out of the screen plane; through the orthographic 2D camera that
+    // shortens it, and at 90 degrees it is edge-on and gone (3078285611's media box: its scripts turn it
+    // to 90 on X while nothing plays, and WE shows nothing there). The 2D walk below can't hold a tilt, so
+    // when one is in the chain the whole chain is composed as 3D matrices and the layer takes the 2D
+    // scale and turn the camera sees (shear dropped). A tilt is undone by a child turning back:
+    // 3219908811's 554 has x -20 under 386's +20 and is flat again; per-node cos squashed it twice.
+    // Models and particles turn in 3D themselves and keep the 2D walk.
+    // WPE_TILT3D=0 keeps the 2D walk (for A/B)
+    static const bool kTilt3D = [] { const char* e = getenv ("WPE_TILT3D"); return !(e && *e == '0'); }();
+    bool tilted = false;
+    if (kTilt3D && isFlat (object)) {
+	for (int i = 0; i < count; ++i) {
+	    const glm::vec3 a = nodeAngles (*chain[i]);
+	    tilted = tilted || a.x != 0.0f || a.y != 0.0f;
+	}
+    }
+    glm::mat3 linear (1.0f);
+    if (tilted) {
+	linear = linearOf (glm::vec3 (glm::vec2 (nodeAngles (*chain[count - 1])), resolved.angle), resolved.scale);
+    }
     for (int i = count - 2; i >= 0; --i) {
 	ResolvedTransform local = localTransform (*chain[i]);
 	// "attachment": the parent puppet's MDAT point acts as one more parent between the puppet and
@@ -126,12 +153,27 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
 		local.angle += point->second;
 	    }
 	}
+	if (tilted) {
+	    resolved.origin += linear * local.origin;
+	    linear = linear * linearOf (glm::vec3 (glm::vec2 (nodeAngles (*chain[i])), local.angle), local.scale);
+	    continue;
+	}
 	const glm::vec2 offset
 	    = rotateVec2 ({ local.origin.x * resolved.scale.x, local.origin.y * resolved.scale.y }, resolved.angle);
 	local.origin.x = resolved.origin.x + offset.x;
 	local.origin.y = resolved.origin.y + offset.y;
 	local.origin.z = resolved.origin.z + local.origin.z * resolved.scale.z;
 	resolved = { local.origin, local.scale * resolved.scale, local.angle + resolved.angle };
+    }
+
+    if (tilted) {
+	const glm::vec2 col0 (linear[0]);
+	const glm::vec2 col1 (linear[1]);
+	const float sx = glm::length (col0);
+	resolved.angle = std::atan2 (col0.y, col0.x);
+	resolved.scale.x = sx;
+	resolved.scale.y = sx > 0.0f ? (col0.x * col1.y - col0.y * col1.x) / sx : 0.0f;
+	resolved.scale.z = glm::length (linear[2]);
     }
 
     return resolved;

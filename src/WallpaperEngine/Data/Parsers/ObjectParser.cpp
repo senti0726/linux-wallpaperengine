@@ -219,8 +219,10 @@ ObjectParser::parseImage (const JSON& it, const Project& project, ObjectData bas
 	const auto instanceTextures = instance->optional ("textures");
 
 	if (instanceTextures.has_value ()) {
-	    const auto parsed = TextureParser::parseTextureMap (*instanceTextures);
-	    firstPass.textures.insert (parsed.begin (), parsed.end ());
+	    // the instance's textures replace the shared material's (solidlayer_instance_4 is util/white)
+	    for (const auto& [index, texture] : TextureParser::parseTextureMap (*instanceTextures)) {
+		firstPass.textures.insert_or_assign (index, texture);
+	    }
 	}
 
 	const auto instanceUserTextures = instance->optional ("usertextures");

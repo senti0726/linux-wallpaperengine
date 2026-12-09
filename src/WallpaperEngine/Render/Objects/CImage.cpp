@@ -90,20 +90,25 @@ struct PuppetVertexLayout {
  * indices + weights (0x01800000, 16 + 16), then uv (0x8, 8). Checked on every puppet in the
  * workshop folder (MDLV0013/16/17/19/21/23): 0x0180000f = 80 bytes, 0x01800009 = 52, static
  * meshes 0x9 = 20 and 0xf = 48. MDLV0013 writes 0 and means the 52-byte skinned layout.
+ * 0x10000 is a 16-byte position (xyz + one unused float) in place of 0x1: 0x0181000e = 84
+ * bytes (3577990983's sl_puppet.mdl, MDLV0023).
  */
 std::optional<PuppetVertexLayout> puppetVertexLayout (const uint32_t mask) {
     constexpr uint32_t position = 0x1, normal = 0x2, tangent = 0x4, uv = 0x8, skin = 0x01800000;
+    constexpr uint32_t position4 = 0x10000;
 
     if (mask == 0) {
 	return PuppetVertexLayout { .stride = 52, .boneIndexOffset = 12, .uvOffset = 44 };
     }
-    if ((mask & ~(position | normal | tangent | uv | skin)) != 0 || (mask & (position | uv)) != (position | uv)
+    const uint32_t positionBits = mask & (position | position4);
+    if ((mask & ~(position | position4 | normal | tangent | uv | skin)) != 0 || (mask & uv) == 0
+	|| (positionBits != position && positionBits != position4)
 	|| ((mask & skin) != 0 && (mask & skin) != skin)) {
 	return std::nullopt;
     }
 
     PuppetVertexLayout layout;
-    layout.stride = 12 + ((mask & normal) ? 12 : 0) + ((mask & tangent) ? 16 : 0);
+    layout.stride = (positionBits == position4 ? 16 : 12) + ((mask & normal) ? 12 : 0) + ((mask & tangent) ? 16 : 0);
     if (mask & skin) {
 	layout.boneIndexOffset = layout.stride;
 	layout.stride += 32;

@@ -14,8 +14,12 @@ using namespace WallpaperEngine::Data::Parsers;
 TextureUniquePtr TextureParser::parse (const BinaryReader& file) {
     auto result = std::make_unique<Texture> ();
 
-    parseTextureHeader (*result, file);
-    parseContainer (*result, file);
+    if (parseTextureHeader (*result, file)) {
+	parseContainer (*result, file);
+    } else {
+	result->containerVersion = ContainerVersion_TEXB0001;
+	result->imageCount = 1;
+    }
 
     for (uint32_t image = 0; image < result->imageCount; image++) {
 	const uint32_t mipmapCount = file.nextUInt32 ();
@@ -177,10 +181,22 @@ TextureFormat TextureParser::parseTextureFormat (uint32_t value) {
     }
 }
 
-void TextureParser::parseTextureHeader (Texture& header, const BinaryReader& file) {
+bool TextureParser::parseTextureHeader (Texture& header, const BinaryReader& file) {
     char magic[9] = { 0 };
 
     file.next (magic, 9);
+
+    // TEXV0004 (2016-17 scenes, 764162681's Jake): format, flags, texture and image sizes, then straight into
+    // one image's mip count and TEXB0001-style mips (width, height, byte size, data); no TEXI0001, no TEXB block
+    if (strncmp (magic, "TEXV0004", 9) == 0) {
+	header.format = parseTextureFormat (file.nextUInt32 ());
+	header.flags = parseTextureFlags (file.nextUInt32 ());
+	header.textureWidth = file.nextUInt32 ();
+	header.textureHeight = file.nextUInt32 ();
+	header.width = file.nextUInt32 ();
+	header.height = file.nextUInt32 ();
+	return false;
+    }
 
     if (strncmp (magic, "TEXV0005", 9) != 0) {
 	sLog.exception ("unexpected texture container type: ", std::string_view (magic, 9));
@@ -201,6 +217,7 @@ void TextureParser::parseTextureHeader (Texture& header, const BinaryReader& fil
 
     // ignore some more bytes
     std::ignore = file.nextUInt32 ();
+    return true;
 }
 
 void TextureParser::parseContainer (Texture& header, const BinaryReader& file) {

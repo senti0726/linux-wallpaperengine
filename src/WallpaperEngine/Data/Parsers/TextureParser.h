@@ -28,7 +28,8 @@ public:
     static TextureMap parseTextureMap (const JSON& it);
 
 private:
-    static void parseTextureHeader (Texture& header, const BinaryReader& file);
+    /** false for a pre-2018 TEXV0004 file: one image follows the header directly, no TEXI/TEXB blocks */
+    static bool parseTextureHeader (Texture& header, const BinaryReader& file);
     static void parseContainer (Texture& header, const BinaryReader& file);
     static void parseAnimations (Texture& header, const BinaryReader& file);
     static void parseSpritesheetMetadata (

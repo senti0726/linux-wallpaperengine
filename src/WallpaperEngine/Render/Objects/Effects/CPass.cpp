@@ -855,6 +855,14 @@ void CPass::setupTextureUniforms () {
 
     // override any texture
     for (const auto& [index, textureName] : this->m_override.textures) {
+	// the editor saves slot 0 as the layer's own ping-pong buffer it saw at save time
+	// (_rt_imageLayerComposite_<id>_a/_b); WE reads the previous output there whatever that name says
+	// (3152793212: a hidden tint before crt_scan_line left _b empty, the reaper drew black)
+	if (index == 0
+	    && textureName.starts_with ("_rt_imageLayerComposite_" + std::to_string (this->m_renderable.getId ()) + "_")) {
+	    continue;
+	}
+
 	try {
 	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
 		? this->resolveFBO (textureName)

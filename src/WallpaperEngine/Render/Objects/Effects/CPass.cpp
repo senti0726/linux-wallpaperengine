@@ -912,6 +912,16 @@ void CPass::setupTextureUniforms () {
 
     // resolve the main texture
     std::shared_ptr<const TextureProvider> texture = this->resolveTexture (this->m_renderable.getTexture (), 0);
+    // no texture of its own ("textures": [null], 3379996991's vapor0 rope particle): slot 0 falls back
+    // down its chain to the shader default (util/white) at draw time, so take the resolution from there
+    if (const auto it = this->m_textures.find (0); texture == nullptr && it != this->m_textures.end ()) {
+	for (auto chain = it->second; chain != nullptr && texture == nullptr; chain = chain->next) {
+	    texture = chain->texture;
+	}
+    }
+    if (texture == nullptr) {
+	sLog.exception ("No texture 0 for pass of ", this->m_renderable.getId ());
+    }
     // register all the texture uniforms with correct values
     this->addUniform ("g_Texture0", 0);
     this->addUniform ("g_Texture1", 1);

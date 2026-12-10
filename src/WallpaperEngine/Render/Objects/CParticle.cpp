@@ -2384,7 +2384,9 @@ void CParticle::setupPass () {
 
     // Set destination to scene FBO and input to particle texture
     m_pass->setDestination (getScene ().getFBO ());
-    m_pass->setInput (getTexture ());
+    // a material with no texture ("textures": [null], 3379996991's vapor0 rope) samples the shader
+    // default util/white, as in WE; a null input made CPass skip the draw
+    m_pass->setInput (getTexture () ?: getScene ().getContext ().resolveTexture ("util/white"));
 
     // Set matrix pointers - CPass will dereference these each frame
     m_pass->setModelViewProjectionMatrix (&m_drawMvpMatrix);

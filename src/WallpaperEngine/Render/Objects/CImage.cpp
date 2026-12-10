@@ -1293,8 +1293,11 @@ void CImage::setup () {
     // COMPOSITE_B
     // TODO: SUPPORT PASSTHROUGH (IT'S A SHADER)
     if (this->m_image.model->passthrough) {
-	// passthrough images without effects are bad, do not draw them
-	if (this->m_image.effects.empty ()) {
+	// passthrough images without effects are bad, do not draw them. Unless another layer samples this one's
+	// composite: then it still copies the scene into _rt_imageLayerComposite_<id>_a, offscreen (2983846453's
+	// clipping mask filled the switch's frame from compose layer 89 and showed black around it)
+	const bool feedsOthers = this->getScene ().isDependency (this->getId ());
+	if (this->m_image.effects.empty () && !feedsOthers) {
 	    return;
 	}
 
@@ -1307,7 +1310,7 @@ void CImage::setup () {
 	    }
 	}
 
-	if (allEffectsInvisible) {
+	if (allEffectsInvisible && !feedsOthers) {
 	    return;
 	}
     }
@@ -1640,6 +1643,11 @@ bool CImage::shouldRenderFinalPass (bool isLastPass) const {
     if (!isLastPass || !this->getImage ().visible->value->getBool ()) {
 	return false;
     }
+    // a passthrough layer with no effect shown only fills its composite for the layers that depend on it
+    if (this->m_image.model->passthrough
+	&& std::ranges::none_of (this->m_image.effects, [] (const auto& e) { return e->visible->value->getBool (); })) {
+	return false;
+    }
 
     const auto& debug = this->getScene ().getContext ().getApp ().getContext ().settings.render.debug;
     return !(debug.noSolidFinal && this->getImage ().model->solidlayer);
@@ -1710,6 +1718,9 @@ void CImage::render () {
     // a passthrough layer with no effect shown draws nothing (same rule as in setup)
     if (this->m_image.model->passthrough
 	&& std::ranges::none_of (this->m_image.effects, [] (const auto& e) { return e->visible->value->getBool (); })) {
+	if (this->getScene ().isDependency (this->getId ())) {
+	    this->renderHiddenDependency ();
+	}
 	return;
     }
 

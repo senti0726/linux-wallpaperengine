@@ -86,6 +86,10 @@ public:
     [[nodiscard]] bool isFilteredOut (const Object& object) const;
     /** true when some object names this id in its "dependencies" */
     [[nodiscard]] bool isDependency (int id) const;
+    /** image layers a compose (passthrough) layer draws into its own buffer, in render order, or nullptr */
+    [[nodiscard]] const std::vector<CObject*>* getComposeChildren (int id) const;
+    /** the scene loop's skip rules (debug filters, hidden parents), for objects a compose layer draws */
+    [[nodiscard]] bool shouldDraw (const CObject& object) const;
 
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
@@ -98,6 +102,9 @@ protected:
 private:
     mutable std::map<int, bool> m_filteredOut;
     std::set<int> m_dependencyIds;
+    /** compose layer id -> the image layers it draws into its buffer; child id -> that compose layer's id */
+    std::map<int, std::vector<CObject*>> m_composeChildren;
+    std::map<int, int> m_composeOwner;
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);

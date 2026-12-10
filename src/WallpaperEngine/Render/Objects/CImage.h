@@ -46,6 +46,8 @@ public:
 
     void setup () override;
     void render () override;
+    /** a visible compose layer with a visible effect: the scene leaves its image children to it */
+    [[nodiscard]] bool drawsChildren () const;
 
     [[nodiscard]] const Image& getImage () const;
     [[nodiscard]] glm::vec2 getSize () const;
@@ -167,6 +169,14 @@ private:
     GLuint m_sceneLocalPosition = GL_NONE;
     glm::mat4 m_modelViewProjectionScreenLocal = {};
     glm::mat4 m_modelViewProjectionScreenLocalInverse = {};
+    /** set while a compose layer draws this layer into its buffer (renderInto) */
+    std::shared_ptr<const CFBO> m_redirectFBO = nullptr;
+    glm::mat4 m_redirectToTarget = glm::mat4 (1.0f);
+    glm::mat4 m_redirectMVP = glm::mat4 (1.0f);
+    glm::mat4 m_redirectMVPInverse = glm::mat4 (1.0f);
+    bool m_redirectAlpha = false;
+    void renderInto (const std::shared_ptr<const CFBO>& fbo, const glm::mat4& toTarget, bool writeAlpha);
+    void renderComposeChildren (const std::shared_ptr<const CFBO>& fbo);
     glm::mat4 m_lightModelScreenLocal = glm::mat4 (1.0f);
     GLuint m_copySpacePosition;
     GLuint m_passSpacePosition;

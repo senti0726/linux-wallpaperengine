@@ -1750,15 +1750,89 @@ void CImage::render () {
 	    glBindFramebuffer (GL_FRAMEBUFFER, (*cur)->getDestination ()->getFramebuffer ());
 	    glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
 	    glClear (GL_COLOR_BUFFER_BIT);
+	    this->renderComposeChildren ((*cur)->getDestination ());
+	    continue;
+	}
+
+	// drawn into a compose layer's buffer: the last pass goes there instead of the scene
+	if (std::next (cur) == this->m_passes.end () && this->m_redirectFBO != nullptr
+	    && (*cur)->getDestination () == this->getScene ().getFBO ()) {
+	    const auto dest = (*cur)->getDestination ();
+	    const glm::mat4* mvp = (*cur)->getModelViewProjectionMatrix ();
+	    const glm::mat4* inv = (*cur)->getModelViewProjectionMatrixInverse ();
+	    this->m_redirectMVP = this->m_redirectToTarget * *mvp;
+	    this->m_redirectMVPInverse = glm::inverse (this->m_redirectMVP);
+	    (*cur)->setDestination (this->m_redirectFBO);
+	    (*cur)->setModelViewProjectionMatrix (&this->m_redirectMVP);
+	    (*cur)->setModelViewProjectionMatrixInverse (&this->m_redirectMVPInverse);
+	    glColorMask (true, true, true, this->m_redirectAlpha);
+	    (*cur)->render ();
+	    (*cur)->setDestination (dest);
+	    (*cur)->setModelViewProjectionMatrix (mvp);
+	    (*cur)->setModelViewProjectionMatrixInverse (inv);
 	    continue;
 	}
 
 	(*cur)->render ();
+
+	if (cur == this->m_passes.begin () && this->m_image.model->passthrough) {
+	    this->renderComposeChildren ((*cur)->getDestination ());
+	}
     }
 
 #if !NDEBUG
     glPopDebugGroup ();
 #endif /* DEBUG */
+}
+
+bool CImage::drawsChildren () const {
+    return this->m_initialized && !this->m_zeroSize && this->m_image.model->passthrough
+	&& this->getImage ().visible->value->getBool ()
+	&& std::ranges::any_of (this->m_image.effects, [] (const auto& e) { return e->visible->value->getBool (); });
+}
+
+void CImage::renderInto (const std::shared_ptr<const CFBO>& fbo, const glm::mat4& toTarget, const bool writeAlpha) {
+    this->m_redirectFBO = fbo;
+    this->m_redirectToTarget = toTarget;
+    this->m_redirectAlpha = writeAlpha;
+    this->render ();
+    this->m_redirectFBO = nullptr;
+}
+
+void CImage::renderComposeChildren (const std::shared_ptr<const CFBO>& fbo) {
+    const auto* children = this->getScene ().getComposeChildren (this->getId ());
+    if (children == nullptr) {
+	return;
+    }
+
+    // screen clip space -> this layer's buffer, the mapping the copy pass uses: texcoord u 0..1 is scene x
+    // m_pos.x..m_pos.z, v 0..1 is scene y m_pos.w..m_pos.y (uploadGeometryBuffers), in clip space -1..1.
+    // WE: view = inverse of the layer's world matrix, ortho +-size/2 (FUN_1401ecb20); fullscreen keeps the screen
+    glm::mat4 toTarget (1.0f);
+    if (!this->getImage ().model->fullscreen) {
+	const float w = this->m_pos.z - this->m_pos.x;
+	const float h = this->m_pos.y - this->m_pos.w;
+	glm::mat4 local = glm::translate (glm::mat4 (1.0f), { -1.0f, -1.0f, 0.0f });
+	local = glm::scale (local, { 2.0f / w, 2.0f / h, 0.0f });
+	local = glm::translate (local, { -this->m_pos.x, -this->m_pos.w, 0.0f });
+	toTarget = local * this->m_modelViewProjectionScreenInverse;
+    }
+
+    // copybackground false: WE draws the children with alpha MAX blending and alpha written (renderer +0xe8),
+    // so they cover the cleared (0, 0, 0, 0) buffer; with the copied scene underneath alpha stays as copied
+    const bool writeAlpha = !this->m_image.copyBackground;
+    if (writeAlpha) {
+	glBlendEquationSeparate (GL_FUNC_ADD, GL_MAX);
+    }
+    for (CObject* child : *children) {
+	if (this->getScene ().shouldDraw (*child)) {
+	    child->as<CImage> ()->renderInto (fbo, toTarget, writeAlpha);
+	}
+    }
+    if (writeAlpha) {
+	glBlendEquation (GL_FUNC_ADD);
+    }
+    glColorMask (true, true, true, true);
 }
 
 void CImage::renderHiddenDependency () {

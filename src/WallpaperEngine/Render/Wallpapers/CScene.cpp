@@ -142,6 +142,35 @@ CScene::CScene (
 	this->addObjectToRenderOrder (*object);
     }
 
+    // WE draws a compose (passthrough) layer's children into the layer's own buffer, in its local space, before
+    // its effects run (FUN_140207b50 -> the child loop of FUN_1401ecb20, gated on +0x120 bit 4, which the model
+    // loader sets for every passthrough layer). Only image children for now: they go to the nearest compose
+    // ancestor (WE also draws a non-compose child's own children there)
+    for (CObject* cur : this->m_objectsByRenderOrder) {
+	if (!cur->is<Objects::CImage> () || cur->getId () == -1) {
+	    continue;
+	}
+
+	const Object* current = &cur->getObject ();
+
+	// bounded walk, a malformed scene could have a parent cycle
+	for (int depth = 0; depth < 32 && current->parent.has_value (); depth++) {
+	    const CObject* parent = this->getObject (current->parent.value ());
+
+	    if (parent == nullptr) {
+		break;
+	    }
+
+	    if (parent->is<Objects::CImage> () && parent->as<Objects::CImage> ()->getImage ().model->passthrough) {
+		this->m_composeChildren [parent->getId ()].push_back (cur);
+		this->m_composeOwner.emplace (cur->getId (), parent->getId ());
+		break;
+	    }
+
+	    current = &parent->getObject ();
+	}
+    }
+
     // scripts start once every layer exists, so thisScene.getLayer () finds layers later in the file
     this->getScriptEngine ().loadPendingScripts ();
 
@@ -625,6 +654,13 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	if (this->isFilteredOut (cur->getObject ())) {
 	    continue;
 	}
+	// drawn by its compose layer, unless that layer draws nothing this frame (then it draws itself)
+	if (const auto owner = this->m_composeOwner.find (cur->getId ()); owner != this->m_composeOwner.end ()) {
+	    const CObject* compose = this->getObject (owner->second);
+	    if (compose != nullptr && compose->as<Objects::CImage> ()->drawsChildren ()) {
+		continue;
+	    }
+	}
 
 	cur->render ();
     }
@@ -903,6 +939,22 @@ bool CScene::isHiddenByParent (const CObject& object) const {
 }
 
 bool CScene::isDependency (const int id) const { return this->m_dependencyIds.contains (id); }
+
+const std::vector<CObject*>* CScene::getComposeChildren (const int id) const {
+    const auto it = this->m_composeChildren.find (id);
+    return it == this->m_composeChildren.end () ? nullptr : &it->second;
+}
+
+bool CScene::shouldDraw (const CObject& object) const {
+    const auto& debug = this->getContext ().getApp ().getContext ().settings.render.debug;
+    if (debug.objectFilter.has_value () && object.getId () != debug.objectFilter.value ()) {
+	return false;
+    }
+    if (std::ranges::find (debug.skipObjects, object.getId ()) != debug.skipObjects.end ()) {
+	return false;
+    }
+    return !this->isHiddenByParent (object) && !this->isFilteredOut (object.getObject ());
+}
 
 bool CScene::isFilteredOut (const Object& object) const {
     const auto& only = this->getContext ().getApp ().getContext ().settings.render.onlyObjects;

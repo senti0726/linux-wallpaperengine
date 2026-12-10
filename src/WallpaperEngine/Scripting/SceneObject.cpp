@@ -5,6 +5,7 @@
 #include "ScriptableObject.h"
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
+#include "WallpaperEngine/Logging/Log.h"
 
 using namespace WallpaperEngine::Scripting;
 
@@ -232,6 +233,23 @@ JSValue get_layer_index (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     return JS_NewInt32 (ctx, -1);
 }
 
+// thisScene.createLayer / sortLayer / destroyLayer: the fork can't add layers at run time yet. createLayer hands back a
+// detached object the script can write to, so the rest of its init still runs: 3118949804's audio-visualizer placeholder
+// (a 500x1800 grey quad) hides itself with thisLayer.visible = false after creating its bars, and the throw left it on screen
+JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    static bool logged = false;
+    if (!logged) {
+	logged = true;
+	sLog.error ("thisScene.createLayer: not supported yet, the created layers are not drawn");
+    }
+    JSValue layer = JS_NewObject (ctx);
+    JS_SetPropertyStr (ctx, layer, "visible", JS_FALSE);
+    JS_SetPropertyStr (ctx, layer, "name", JS_NewString (ctx, ""));
+    return layer;
+}
+
+JSValue layer_noop (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_UNDEFINED; }
+
 JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__); }
 
 SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scene) :
@@ -356,6 +374,18 @@ SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scen
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "getLayerIndex",
 	JS_NewCFunction (this->m_engine.getContext (), get_layer_index, "getLayerIndex", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "createLayer",
+	JS_NewCFunction (this->m_engine.getContext (), create_layer, "createLayer", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "sortLayer",
+	JS_NewCFunction (this->m_engine.getContext (), layer_noop, "sortLayer", 2), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "destroyLayer",
+	JS_NewCFunction (this->m_engine.getContext (), layer_noop, "destroyLayer", 1), JS_PROP_ENUMERABLE
     );
     // TODO: ADD REST OF THE METHODS
 }

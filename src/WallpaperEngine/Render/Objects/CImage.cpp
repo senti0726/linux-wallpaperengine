@@ -2166,9 +2166,11 @@ glm::vec2 CImage::getSize () const {
     // and swaps in the texture's only for fullscreen/autosize (WE-FUNCTIONS 0x140209360). 1339930969's BMO
     // is a 1024 texture on a 2048 model and came out half size; 3448877775's left curtain is a 960x1008 MP4
     // on a 1920x2018 layer. The only two in the library (survey 2026-12-09): every other mismatch is a
-    // sprite sheet, whose model declares one frame, as the animated texture already reports
+    // sprite sheet, whose model declares one frame, as the animated texture already reports. Not always:
+    // 3096582889's red_leaves is 400x400 frames on an 800x800 model, and sized from the frame its effect
+    // FBOs held a quarter of the layer (ground drawn half size in one corner). Sprite sheets follow the model too
     const auto& model = *this->getImage ().model;
-    if (!this->m_texture->isAnimated () && !model.fullscreen && !model.autosize && model.width.value_or (0) > 0
+    if (!model.fullscreen && !model.autosize && model.width.value_or (0) > 0
 	&& model.height.value_or (0) > 0) {
 	return { static_cast<float> (*model.width), static_cast<float> (*model.height) };
     }

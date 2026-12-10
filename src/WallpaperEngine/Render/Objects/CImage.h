@@ -88,6 +88,7 @@ protected:
     void refreshRouting ();
     /** runs a hidden layer's passes into its composite target for the objects that depend on it */
     void renderHiddenDependency ();
+    void renderDependencyComposite ();
 
     void updateScreenSpacePosition ();
 
@@ -171,6 +172,8 @@ private:
     glm::mat4 m_modelViewProjectionScreenLocalInverse = {};
     /** set while a compose layer draws this layer into its buffer (renderInto) */
     std::shared_ptr<const CFBO> m_redirectFBO = nullptr;
+    // the buffer the final pass would draw to were it not the last; see renderDependencyComposite
+    std::shared_ptr<const CFBO> m_finalOffscreenFBO = nullptr;
     glm::mat4 m_redirectToTarget = glm::mat4 (1.0f);
     glm::mat4 m_redirectMVP = glm::mat4 (1.0f);
     glm::mat4 m_redirectMVPInverse = glm::mat4 (1.0f);

@@ -1561,6 +1561,7 @@ void CImage::setupPasses () {
     bool first = true;
     bool inTargetEffectSequence = false;
     std::shared_ptr<const TextureProvider> effectInput = nullptr;
+    this->m_finalOffscreenFBO = nullptr;
 
     for (; cur != end; ++cur) {
 	// TODO: PROPERLY CHECK EFFECT'S VISIBILITY AND TAKE IT INTO ACCOUNT
@@ -1594,6 +1595,10 @@ void CImage::setupPasses () {
 	// determine if it's the last element in the list as this is a screen-copy-like process
 	// TODO: PROPERLY CHECK IF THIS IS ALL THAT'S NEEDED
 	if (!writesToTarget && this->shouldRenderFinalPass (std::next (cur) == end)) {
+	    // where the final pass would land were it not the last (renderDependencyComposite)
+	    if (!isFirstPass && !meshPass) {
+		this->m_finalOffscreenFBO = drawTo;
+	    }
 	    // TODO: PROPERLY CHECK EFFECT'S VISIBILITY AND TAKE IT INTO ACCOUNT
 	    spacePosition = this->m_sceneLocalPosition;
 	    drawTo = this->getScene ().getFBO ();
@@ -1792,6 +1797,10 @@ void CImage::render () {
 	}
     }
 
+    if (this->m_redirectFBO == nullptr && this->getScene ().isDependency (this->getId ())) {
+	this->renderDependencyComposite ();
+    }
+
 #if !NDEBUG
     glPopDebugGroup ();
 #endif /* DEBUG */
@@ -1845,6 +1854,63 @@ void CImage::renderComposeChildren (const std::shared_ptr<const CFBO>& fbo) {
 	glBlendEquation (GL_FUNC_ADD);
     }
     glColorMask (true, true, true, true);
+}
+
+// a visible layer whose composite another layer samples by name: WE leaves the layer's whole result in
+// _rt_imageLayerComposite_<id>_a, the final pass included, while our final pass only reaches the scene.
+// 2745810856's xray read c2 at the copy, before its tint: the tattoo glow came out cyan, not blue.
+// Draw the final pass once more into the ping-pong buffer it would use were it not last, then into _a
+void CImage::renderDependencyComposite () {
+    if (this->m_finalOffscreenFBO == nullptr || this->m_passes.empty ()) {
+	return;
+    }
+    Effects::CPass* pass = this->m_passes.back ();
+    if (pass->getDestination () != this->getScene ().getFBO ()) {
+	return;
+    }
+
+    const auto dest = pass->getDestination ();
+    const glm::mat4* mvp = pass->getModelViewProjectionMatrix ();
+    const glm::mat4* inv = pass->getModelViewProjectionMatrixInverse ();
+    const BlendingMode blending = pass->getBlendingMode ();
+    const bool lit = !this->m_lightPassMatrices.empty () && this->m_lightPassMatrices.size () == this->m_passes.size ();
+    glm::mat4 litViewProjection (1.0f);
+
+    pass->setDestination (this->m_finalOffscreenFBO);
+    pass->setPosition (this->getPassSpacePosition ());
+    pass->setModelViewProjectionMatrix (&this->m_modelViewProjectionPass);
+    pass->setModelViewProjectionMatrixInverse (&this->m_modelViewProjectionPassInverse);
+    // the layer's buffers hold what the pass writes, as between effect passes
+    pass->setBlendingMode (BlendingMode_Normal);
+    if (lit) {
+	litViewProjection = this->m_modelViewProjectionPass * glm::inverse (this->m_lightModelCopy);
+	pass->setModelMatrix (&this->m_lightModelCopy);
+	pass->setViewProjectionMatrix (&litViewProjection);
+    }
+    glColorMask (true, true, true, true);
+    pass->render ();
+
+    pass->setDestination (dest);
+    pass->setPosition (this->m_sceneLocalPosition);
+    pass->setModelViewProjectionMatrix (mvp);
+    pass->setModelViewProjectionMatrixInverse (inv);
+    pass->setBlendingMode (blending);
+    if (lit) {
+	auto& entry = this->m_lightPassMatrices.back ();
+	pass->setModelMatrix (entry.model);
+	pass->setViewProjectionMatrix (&entry.viewProjection);
+    } else {
+	pass->setModelMatrix (&this->m_modelMatrix);
+	pass->setViewProjectionMatrix (&this->m_viewProjectionMatrix);
+    }
+
+    if (this->m_finalOffscreenFBO == this->m_subFBO) {
+	const auto w = static_cast<GLint> (this->m_subFBO->getRealWidth ());
+	const auto h = static_cast<GLint> (this->m_subFBO->getRealHeight ());
+	glBindFramebuffer (GL_READ_FRAMEBUFFER, this->m_subFBO->getFramebuffer ());
+	glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_mainFBO->getFramebuffer ());
+	glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
 }
 
 void CImage::renderHiddenDependency () {

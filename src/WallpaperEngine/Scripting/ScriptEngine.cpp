@@ -123,6 +123,20 @@ static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source)
 	return;
     }
 
+    // a number returned for a vector property fills every component and the property stays a vector. Stored as a
+    // float, the next update (value) got a number: 3521337568's clock scale script returns `value.x + …`, which
+    // read undefined on the second frame, and the NaN scale hid the clock
+    if (tag == JS_TAG_INT || JS_TAG_IS_FLOAT64 (tag)) {
+	const float number = tag == JS_TAG_INT ? static_cast<float> (JS_VALUE_GET_INT (val))
+					       : static_cast<float> (JS_VALUE_GET_FLOAT64 (val));
+	switch (source.getType ()) {
+	    case DynamicValue::Vec2: source.update (glm::vec2 (number), DynamicValue::UpdateSource::Script); return;
+	    case DynamicValue::Vec3: source.update (glm::vec3 (number), DynamicValue::UpdateSource::Script); return;
+	    case DynamicValue::Vec4: source.update (glm::vec4 (number), DynamicValue::UpdateSource::Script); return;
+	    default: break;
+	}
+    }
+
     if (tag == JS_TAG_INT) {
 	source.update (JS_VALUE_GET_INT (val), DynamicValue::UpdateSource::Script);
 	return;
@@ -383,6 +397,7 @@ ScriptEngine::~ScriptEngine () {
     for (const auto& module : this->m_scriptModules | std::views::values) {
 	JS_FreeValue (this->m_context, module.module);
 	JS_FreeValue (this->m_context, module.layer);
+	JS_FreeValue (this->m_context, module.object);
     }
 
     JS_FreeValue (this->m_context, this->m_globalThis);
@@ -874,6 +889,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	JSValue animationLayer = JS_Call (this->m_context, getter, inserted.first->second.layer, 1, &argument);
 	JS_FreeValue (this->m_context, getter);
 	if (JS_IsObject (animationLayer)) {
+	    inserted.first->second.object = JS_DupValue (this->m_context, animationLayer);
 	    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", animationLayer);
 	} else {
 	    JS_FreeValue (this->m_context, animationLayer);
@@ -914,9 +930,34 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 
     inserted.first->second.module = module;
 
+    // WE runs every script's top level before any init (): a script library's module body (3521337568's NSL, an
+    // untyped object late in the list) fills `shared` for layers listed before it, whose init () calls
+    // shared.offsetedStartAni. Run one by one, Lucy's three puppet layers threw "not a function" and stayed at frame 0
+    if (this->m_splitInit) {
+	this->m_initQueue.push_back (key);
+	return;
+    }
+    this->startScript (key);
+}
+
+void ScriptEngine::startScript (const std::string& key) {
+    const auto found = this->m_scriptModules.find (key);
+    if (found == this->m_scriptModules.end ()) {
+	return;
+    }
+    auto& loaded = found->second;
+    DynamicValue& currentValue = loaded.value;
+    JSValue module = loaded.module;
+    this->m_runningModule = &loaded;
+    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, loaded.layer));
+    JS_SetPropertyStr (
+	this->m_context, this->m_globalThis, "thisObject",
+	JS_DupValue (this->m_context, JS_IsUndefined (loaded.object) ? loaded.layer : loaded.object)
+    );
+
     // WE calls init (value) with the property's own value before the first update; the audio scale
     // scripts keep it as the size to scale (initialValue), which stayed undefined and made the scale NaN
-    const bool degrees = inserted.first->second.degrees;
+    const bool degrees = loaded.degrees;
     JSValue initArgs[] = { this->propertyToJs (currentValue, degrees) };
     JSValue initResult = this->call (module, 1, initArgs, "init");
     if (JS_IsException (initResult)) {
@@ -1017,8 +1058,15 @@ void ScriptEngine::loadPendingScripts () {
     this->m_deferLoads = false;
     auto pending = std::move (this->m_pendingScripts);
     this->m_pendingScripts.clear ();
+    this->m_splitInit = true;
     for (const auto& script : pending) {
 	this->queueScript (script.key, *script.value, *script.object);
+    }
+    this->m_splitInit = false;
+    auto starts = std::move (this->m_initQueue);
+    this->m_initQueue.clear ();
+    for (const auto& key : starts) {
+	this->startScript (key);
     }
 }
 
@@ -1034,7 +1082,10 @@ void ScriptEngine::tick () {
     for (auto& [key, module] : this->m_scriptModules) {
 	this->m_runningModule = &module;
 	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, module.layer));
-	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", JS_DupValue (this->m_context, module.layer));
+	JS_SetPropertyStr (
+	    this->m_context, this->m_globalThis, "thisObject",
+	    JS_DupValue (this->m_context, JS_IsUndefined (module.object) ? module.layer : module.object)
+	);
 
 	JSValue args[] = { this->propertyToJs (module.value, module.degrees) };
 	JSValue result = this->call (module.module, 1, args, "update");

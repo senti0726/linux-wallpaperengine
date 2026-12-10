@@ -49,6 +49,8 @@ public:
 	JSValue module;
 	/** this script's `thisLayer`: the global is set to it before each update () */
 	JSValue layer = JS_UNDEFINED;
+	/** this script's `thisObject` when it isn't the layer: a puppet animation layer's visible script gets its IAnimationLayer */
+	JSValue object = JS_UNDEFINED;
 	/** update () threw once already: later throws stay quiet (one log line per script, not per frame) */
 	bool updateFailed = false;
 	/** the property is `angles`: scripts see and return degrees, the scene keeps radians */
@@ -183,6 +185,12 @@ private:
     };
     bool m_deferLoads = true;
     std::vector<PendingScript> m_pendingScripts;
+    /** loadPendingScripts () runs every module's top level first, then their init (): these wait for the second pass */
+    bool m_splitInit = false;
+    std::vector<std::string> m_initQueue;
+
+    /** init (), applyUserProperties, applyGeneralSettings and the first update () of a loaded script */
+    void startScript (const std::string& key);
 
     JSValue call (JSValue module, int argc, JSValueConst argv[], const char* name);
 

@@ -945,6 +945,24 @@ ParticleChild ObjectParser::parseParticleChild (const JSON& it, const Project& p
 }
 
 ParticleInstanceOverride ObjectParser::parseParticleInstanceOverride (const JSON& it, const Properties& properties) {
+    // WE's particle loader (FUN_14022af30) rewrites a legacy 0-255 "color" into "colorn" as "%.5f %.5f %.5f" of
+    // color / 255, replacing any colorn already there; the override then counts as set (1457581889's light shafts)
+    if (it.find ("color") != it.end ()) {
+	const glm::vec3 legacy = it.user ("color", properties, glm::vec3 (1.0f))->value->getVec3 ();
+	auto override = ParticleInstanceOverride {
+	    .enabled = it.user ("enabled", properties, true),
+	    .alpha = it.user ("alpha", properties, 1.0f),
+	    .size = it.user ("size", properties, 1.0f),
+	    .lifetime = it.user ("lifetime", properties, 1.0f),
+	    .rate = it.user ("rate", properties, 1.0f),
+	    .speed = it.user ("speed", properties, 1.0f),
+	    .count = it.user ("count", properties, 1.0f),
+	    .color = it.user ("color", properties, glm::vec3 (1.0f)),
+	    .colorn = Builders::UserSettingBuilder::fromValue (glm::round (legacy / 255.0f * 100000.0f) / 100000.0f),
+	    .colornSet = true,
+	};
+	return override;
+    }
     return ParticleInstanceOverride {
 	.enabled = it.user ("enabled", properties, true),
 	.alpha = it.user ("alpha", properties, 1.0f),

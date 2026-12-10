@@ -201,6 +201,15 @@ CScene::CScene (
     const auto bloomSize = glm::vec2 { pixelWidth, pixelHeight };
     const float bloomScale = 1.0f / this->m_renderScale;
 
+    // bloomstrength can be a script: 2134765860 ties it to audio (0 with nothing playing, WE draws no glow).
+    // Passed as {value, script}, each bloom pass runs it like any scripted effect constant (CImage registers
+    // those); a plain number froze it at the editor value
+    const auto& strengthValue = *this->getScene ().camera.bloom.strength->value;
+    JSON strength = strengthValue.getFloat ();
+    if (strengthValue.getScriptSource ().has_value ()) {
+	strength = JSON { { "value", strengthValue.getFloat () }, { "script", *strengthValue.getScriptSource () } };
+    }
+
     const JSON bloom
 	= { { "image", "models/wpenginelinux.json" },
 	    { "name", "bloomimagewpenginelinux" },
@@ -221,15 +230,15 @@ CScene::CScene (
 		      { "passes",
 			JSON::array (
 			    { { { "constantshadervalues",
-				  { { "bloomstrength", this->getScene ().camera.bloom.strength->value->getFloat () },
+				  { { "bloomstrength", strength },
 				    { "bloomthreshold",
 				      this->getScene ().camera.bloom.threshold->value->getFloat () } } } },
 			      { { "constantshadervalues",
-				  { { "bloomstrength", this->getScene ().camera.bloom.strength->value->getFloat () },
+				  { { "bloomstrength", strength },
 				    { "bloomthreshold",
 				      this->getScene ().camera.bloom.threshold->value->getFloat () } } } },
 			      { { "constantshadervalues",
-				  { { "bloomstrength", this->getScene ().camera.bloom.strength->value->getFloat () },
+				  { { "bloomstrength", strength },
 				    { "bloomthreshold",
 				      this->getScene ().camera.bloom.threshold->value->getFloat () } } } } }
 			) } } }

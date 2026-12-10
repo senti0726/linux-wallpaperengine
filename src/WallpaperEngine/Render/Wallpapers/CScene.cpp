@@ -1016,7 +1016,13 @@ bool CScene::isFilteredOut (const Object& object) const {
 
 void CScene::updateMouse (const glm::ivec4& viewport) {
     // update virtual mouse position first
-    const glm::dvec2 position = this->getContext ().getInputContext ().getMouseInput ().position ();
+    glm::dvec2 position = this->getContext ().getInputContext ().getMouseInput ().position ();
+    // With the mouse off (--disable-mouse) the pointer rests at the viewport centre, where WE's own cursor
+    // rests in the weclock rig, not at the input driver's (0,0) corner. 2745810856's tattoo glow is an xray
+    // reveal around g_PointerPosition: from the corner it never lit up (sweep 1.81 -> 1.32 with the centre).
+    if (!this->getContext ().getApp ().getContext ().settings.mouse.enabled) {
+	position = glm::dvec2 (viewport.x + viewport.z * 0.5, viewport.y + viewport.w * 0.5);
+    }
 
     // rollover the position to the last
     this->m_mousePositionLast = this->m_mousePosition;

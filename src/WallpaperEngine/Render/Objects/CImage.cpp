@@ -1056,9 +1056,10 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
 		= poseMatrix (mixFrames (track[frame], track[next], frames[index] - static_cast<float> (frame)));
 
 	    if (layer.additive) {
-		// an additive track holds absolute poses too; it adds its change from its own
-		// first frame (bones it leaves alone may sit away from the bind pose)
-		const glm::mat4 delta = glm::inverse (poseMatrix (track.front ())) * sampled;
+		// an additive track holds absolute poses too; it adds its change from the bind pose, as WE does.
+		// Taken from the track's first frame (upstream PR #625), 3521337568's "动画 6", whose first frame
+		// is far from bind but later frames are near it, drew Lucy ~1.3x too large and shifted left
+		const glm::mat4 delta = glm::inverse (this->m_puppetBones[bone].bindLocal) * sampled;
 		local = local * (layer.weight >= 1.0f ? delta : glm::mat4 (1.0f) + layer.weight * (delta - glm::mat4 (1.0f)));
 	    } else {
 		local = layer.weight >= 1.0f ? sampled : local + layer.weight * (sampled - local);

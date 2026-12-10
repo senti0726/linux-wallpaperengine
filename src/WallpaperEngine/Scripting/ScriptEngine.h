@@ -53,6 +53,8 @@ public:
 	bool updateFailed = false;
 	/** the property is `angles`: scripts see and return degrees, the scene keeps radians */
 	bool degrees = false;
+	/** a text property's authored value: WE shows it on a frame whose update () returns nothing */
+	std::optional<std::string> authoredText = std::nullopt;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
@@ -159,6 +161,10 @@ public:
     std::string layerText (ScriptLayerHandle handle);
     /** the path a layer script assigned to thisLayer.font, empty if none */
     std::string layerFont (ScriptLayerHandle handle);
+    /** thisLayer.font a property script of this layer set (an engine.registerAsset handle or a path), or "" */
+    std::string objectFont (ScriptableObject& object);
+    /** the module exports a function by this name */
+    bool hasFunction (JSValue module, const char* name);
 
     /**
      * Tear down a layer: invokes `destroy()` (if defined) and frees state.

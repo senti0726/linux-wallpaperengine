@@ -194,6 +194,60 @@ static JSValue layerproperty_set (JSContext* ctx, JSValueConst, int argc, JSValu
     return JS_UNDEFINED;
 }
 
+// thisLayer.getEffect (index or name): WE's IEffect, here its name and a live `visible` (3122339805's album art
+// switches its tint with `thisLayer.getEffect (0).visible = …`). data[0] = the layer, data[1] = the adapter
+static JSValue effect_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+    int64_t address = 0, adapter = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    JS_ToInt64 (ctx, &adapter, data [1]);
+    const auto& object = reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address)->getObject ();
+    const std::vector<ImageEffectUniquePtr>* effects = nullptr;
+    if (const auto* image = dynamic_cast<const Image*> (&object)) {
+	effects = &image->effects;
+    } else if (const auto* text = dynamic_cast<const Text*> (&object)) {
+	effects = &text->effects;
+    }
+    if (effects == nullptr || argc < 1) {
+	return JS_NULL;
+    }
+
+    const ImageEffect* effect = nullptr;
+    if (JS_IsString (argv [0])) {
+	const char* name = JS_ToCString (ctx, argv [0]);
+	for (const auto& candidate : *effects) {
+	    if (name != nullptr && candidate->name == name) {
+		effect = candidate.get ();
+		break;
+	    }
+	}
+	JS_FreeCString (ctx, name);
+    } else {
+	int32_t index = -1;
+	JS_ToInt32 (ctx, &index, argv [0]);
+	if (index >= 0 && static_cast<size_t> (index) < effects->size ()) {
+	    effect = (*effects) [index].get ();
+	}
+    }
+    if (effect == nullptr) {
+	return JS_NULL;
+    }
+
+    JSValue result = JS_NewObject (ctx);
+    JSValue accessor[] = {
+	JS_NewInt64 (ctx, reinterpret_cast<int64_t> (&*effect->visible->value)),
+	JS_DupValue (ctx, data [1]),
+    };
+    JSAtom atom = JS_NewAtom (ctx, "visible");
+    JS_DefinePropertyGetSet (
+	ctx, result, atom, JS_NewCFunctionData (ctx, layerproperty_get, 0, 0, 2, accessor),
+	JS_NewCFunctionData (ctx, layerproperty_set, 1, 0, 2, accessor), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE
+    );
+    JS_FreeAtom (ctx, atom);
+    JS_FreeValue (ctx, accessor [1]);
+    JS_SetPropertyStr (ctx, result, "name", JS_NewString (ctx, effect->name.c_str ()));
+    return result;
+}
+
 ScriptableObjectAdapter::~ScriptableObjectAdapter () {
     for (auto& [object, value] : this->m_instances) {
 	JS_FreeValue (this->getEngine ().getContext (), value);
@@ -402,6 +456,7 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	JS_SetPropertyStr (ctx, result, "getParent", JS_NewCFunctionData (ctx, layer_graph, 0, 0, 2, graph));
 	JS_SetPropertyStr (ctx, result, "getChildren", JS_NewCFunctionData (ctx, layer_graph, 0, 1, 2, graph));
 	JS_SetPropertyStr (ctx, result, "getVideoTexture", JS_NewCFunction (ctx, videotexture_get, "getVideoTexture", 0));
+	JS_SetPropertyStr (ctx, result, "getEffect", JS_NewCFunctionData (ctx, effect_get, 1, 0, 2, graph));
 	JS_SetPropertyStr (ctx, result, "getAnimation", JS_NewCFunction (ctx, animation_get, "getAnimation", 0));
 	JS_SetPropertyStr (ctx, result, "getAnimationLayer", JS_NewCFunctionData (ctx, animationlayer_get, 1, 0, 1, data));
 	JS_SetPropertyStr (

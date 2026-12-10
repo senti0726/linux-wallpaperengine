@@ -188,9 +188,6 @@ void CText::setup () {
     // glyph texture has non-zero dimensions until the script produces a value.
     rebuildTextureFrom (text.empty () ? std::string (" ") : text);
 
-    if (scripted) {
-	initScriptLayer ();
-    }
 
     m_valid = m_texture != 0 && m_program != 0 && m_vao != 0;
 }
@@ -678,16 +675,17 @@ void CText::render () {
     std::string str = "Text " + this->getObject ().name + " (" + std::to_string (this->getObject ().id) + ")";
     glPushDebugGroup (GL_DEBUG_SOURCE_APPLICATION, 0, -1, str.c_str ());
 #endif /* DEBUG */
-    std::string renderedText = m_lastRenderedText;
-    if (m_layerHandle != Scripting::kInvalidLayerHandle) {
-	auto& se = this->getScene ().getScriptEngine ();
-	se.tickLayer (
-	    m_layerHandle, static_cast<double> (getScene ().getTime ()),
-	    static_cast<double> (getScene ().getDeltaTime ()), static_cast<double> (getScene ().getFps ())
-	);
-	const std::string current = se.layerText (m_layerHandle);
-	renderedText = current.empty () ? std::string (" ") : current;
-	if (const std::string font = se.layerFont (m_layerHandle); !font.empty () && font != m_fontPath) {
+    // the text is whatever the `text` property holds now: its own script runs on the property-script path
+    // (ScriptEngine::queueScript, full thisLayer/thisScene API) and other layers' scripts write it through
+    // `thisScene.getLayer (name).text`. A separate text-only sandbox with no getLayer/getEffect threw every frame
+    // in 3122339805, so its clocks read 00:00:00 and its pop-up windows never opened
+    std::string renderedText = m_text.text->value->getString ();
+    if (renderedText.empty ()) {
+	renderedText = " ";
+    }
+    if (m_text.text->value->getScriptSource ().has_value ()) {
+	if (const std::string font = this->getScene ().getScriptEngine ().objectFont (*this);
+	    !font.empty () && font != m_fontPath) {
 	    switchFont (font);
 	}
     }

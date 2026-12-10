@@ -151,7 +151,9 @@ static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source)
 	    JS_FreeCString (ctx, str);
 	    return;
 	}
-	source.update (str == nullptr ? "" : str, DynamicValue::UpdateSource::Script);
+	// as a std::string: a bare const char* picks update (bool), so every string a script returned or assigned
+	// (`getLayer (name).text = …`) was stored as `true`
+	source.update (std::string (str == nullptr ? "" : str), DynamicValue::UpdateSource::Script);
 	JS_FreeCString (ctx, str);
 	return;
     }
@@ -712,6 +714,27 @@ std::string ScriptEngine::layerFont (ScriptLayerHandle handle) {
     return result;
 }
 
+std::string ScriptEngine::objectFont (ScriptableObject& object) {
+    if (!this->m_context) {
+	return {};
+    }
+    JSContext* ctx = this->m_context;
+    JSValue layer = this->m_adapters.object->instantiate (object);
+    JSValue font = JS_GetPropertyStr (ctx, layer, "font");
+    JSValue path = JS_IsObject (font) ? JS_GetPropertyStr (ctx, font, "file") : JS_DupValue (ctx, font);
+    std::string result;
+    if (JS_IsString (path)) {
+	if (const char* cstr = JS_ToCString (ctx, path)) {
+	    result.assign (cstr);
+	    JS_FreeCString (ctx, cstr);
+	}
+    }
+    JS_FreeValue (ctx, path);
+    JS_FreeValue (ctx, font);
+    JS_FreeValue (ctx, layer);
+    return result;
+}
+
 std::string ScriptEngine::layerText (ScriptLayerHandle handle) {
     if (!this->m_context || handle == kInvalidLayerHandle) {
 	return {};
@@ -831,6 +854,9 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     // one global `thisLayer`, set per script: set once at load, every script's update () saw the layer
     // loaded last (3363252053's fireworks called getTextureAnimation on a layer without one)
     inserted.first->second.layer = this->m_adapters.object->instantiate (object);
+    if (key.starts_with ("text_")) {
+	inserted.first->second.authoredText = currentValue.getString ();
+    }
     JS_SetPropertyStr (
 	this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, inserted.first->second.layer)
     );
@@ -947,7 +973,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	logJSException (this->m_context, key.c_str ());
 	return;
     }
-    // no update (), or one that returns nothing: the value stays as it is
+    // no update (), or one that returns nothing: the value stays as it is (a text shows its authored value, tick ())
     if (JS_IsUndefined (result)) {
 	return;
     }
@@ -1029,11 +1055,27 @@ void ScriptEngine::tick () {
 	    continue;
 	}
 	if (JS_IsUndefined (result)) {
+	    // WE shows a text's authored value on a frame its update () returns nothing: 3122339805's log and
+	    // number columns return a new list once a second and read their authored "null" / "00000000" in WE.
+	    // Other properties keep their value
+	    if (module.authoredText.has_value () && this->hasFunction (module.module, "update")) {
+		module.value.update (*module.authoredText, DynamicValue::UpdateSource::Script);
+	    }
 	    continue;
 	}
 
 	this->jsToProperty (result, module.value, module.degrees);
     }
+}
+
+bool ScriptEngine::hasFunction (JSValue module, const char* name) {
+    if (!JS_IsObject (module)) {
+	return false;
+    }
+    JSValue function = JS_GetPropertyStr (this->m_context, module, name);
+    const bool result = JS_IsFunction (this->m_context, function);
+    JS_FreeValue (this->m_context, function);
+    return result;
 }
 
 void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media) {

@@ -929,6 +929,19 @@ bool CScene::isHiddenByParent (const CObject& object) const {
 
 	current = &parent->getObject ();
 
+	// the parent's "visible" as its scripts see it: for an image or particle that is its own visible, not
+	// groupVisible (ScriptableObject). 3122339805's windows bind visible to "hide…window" (false) and a script
+	// inverts it; the frame showed and every child stayed hidden behind the unscripted copy
+	if (parent->is<Scripting::ScriptableObject> ()) {
+	    const auto& properties = parent->as<Scripting::ScriptableObject> ()->getProperties ();
+	    if (const auto it = properties.find ("visible"); it != properties.end ()) {
+		if (!it->second.value.getBool ()) {
+		    return true;
+		}
+		continue;
+	    }
+	}
+
 	// groupVisible is the parent's own "visible", user property bindings included, whatever its type
 	if (current->groupVisible != nullptr && !current->groupVisible->value->getBool ()) {
 	    return true;

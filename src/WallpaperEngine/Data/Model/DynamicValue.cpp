@@ -330,6 +330,7 @@ void DynamicValue::update (const Model::Color& newValue, UpdateSource source) {
 }
 
 void DynamicValue::update (const DynamicValue& other, UpdateSource source) {
+    const auto previousType = this->m_type;
     this->m_vec2 = other.getVec2 ();
     this->m_vec3 = other.getVec3 ();
     this->m_vec4 = other.getVec4 ();
@@ -338,6 +339,13 @@ void DynamicValue::update (const DynamicValue& other, UpdateSource source) {
     this->m_bool = other.getBool ();
     this->m_string = other.getString ();
     this->m_type = other.getType ();
+    // a vector property bound to a number (a slider) stays a vector with every component set: 3096582889's
+    // "userProperties" scale is "1 1 1" bound to the slider "scale"; typed Float, a script reading its
+    // scale.x got a bare number, so every layer scaled by it went NaN and the scene drew black
+    if ((previousType == Vec2 || previousType == Vec3 || previousType == Vec4)
+	&& (this->m_type == Float || this->m_type == Int)) {
+	this->m_type = previousType;
+    }
 
     // A combo's value can arrive as a number: 3460798524's "blink" is 0 in project.json, so the
     // blink effect's {"condition": "0"} never matched and the eye never blinked. Compare its text.

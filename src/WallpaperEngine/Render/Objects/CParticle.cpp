@@ -370,6 +370,14 @@ void CParticle::update (float dt) {
 	m_particles[i].age += dt;
     }
 
+    // WE's step copies every particle's spawn alpha back before the operators run (memcpy +0x310 <- +0x330 in
+    // FUN_14023fbc0), then each alpha operator multiplies it (alphafade op 3: alpha *= fade). So stacked alpha
+    // operators compound: 2250845956's smoke1 (oscillatealpha, alphafade 2/2, alphafade 0.5/0.5, alphachange)
+    // was drawn at the last operator's alpha alone, a bright plume WE barely shows
+    for (uint32_t i = 0; i < m_particleCount; i++) {
+	m_particles[i].alpha = m_particles[i].initial.alpha;
+    }
+
     // Apply operators to living particles (including alphafade)
     for (auto& op : m_operators) {
 	op (m_particles, m_particleCount, m_controlPoints, static_cast<float> (m_simTime), dt);
@@ -1748,17 +1756,10 @@ OperatorFunc CParticle::createAlphaFadeOperator (const AlphaFadeOperator& op) {
 		float life = p.getLifetimePos ();
 
 		if (life <= fadeInTime) {
-		    float fade = WallpaperEngine::Maths::fadeValue (life, 0.0f, fadeInTime, 0.0f, 1.0f);
-		    p.alpha = p.initial.alpha * fade;
+		    p.alpha *= WallpaperEngine::Maths::fadeValue (life, 0.0f, fadeInTime, 0.0f, 1.0f);
 		} else if (life > fadeOutTime) {
-		    float fade = 1.0f - WallpaperEngine::Maths::fadeValue (life, fadeOutTime, 1.0f, 0.0f, 1.0f);
-		    p.alpha = p.initial.alpha * fade;
-		} else {
-		    p.alpha = p.initial.alpha;
+		    p.alpha *= 1.0f - WallpaperEngine::Maths::fadeValue (life, fadeOutTime, 1.0f, 0.0f, 1.0f);
 		}
-
-		// Update oscillator base so oscillateAlpha combines properly
-		p.oscillateAlpha.base = p.alpha;
 	    }
 	};
 }
@@ -1824,11 +1825,7 @@ OperatorFunc CParticle::createAlphaChangeOperator (const AlphaChangeOperator& op
 		}
 
 		float life = p.getLifetimePos ();
-		float multiplier = WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue, endValue);
-		p.alpha = p.initial.alpha * multiplier;
-
-		// Update oscillator base so oscillateAlpha combines properly
-		p.oscillateAlpha.base = p.alpha;
+		p.alpha *= WallpaperEngine::Maths::fadeValue (life, startTime, endTime, startValue, endValue);
 	    }
 	};
 }
@@ -2187,7 +2184,6 @@ OperatorFunc CParticle::createOscillateAlphaOperator (const OscillateAlphaOperat
 		    p.oscillateAlpha.scale = WallpaperEngine::Maths::randomFloat (m_rng, scaleMin, scaleMax);
 		    p.oscillateAlpha.phase
 			= WallpaperEngine::Maths::randomFloat (m_rng, phaseMin, phaseMax + 2.0f * glm::pi<float> ());
-		    p.oscillateAlpha.base = p.alpha; // Capture initial base
 		    p.oscillateAlpha.initialized = true;
 		}
 
@@ -2197,8 +2193,7 @@ OperatorFunc CParticle::createOscillateAlphaOperator (const OscillateAlphaOperat
 		float cosVal = (std::cos (w * t + p.oscillateAlpha.phase) + 1.0f) * 0.5f;
 		float multiplier = glm::mix (scaleMin, scaleMax, cosVal);
 
-		// Apply to base value (alphafade updates base each frame if present)
-		p.alpha = p.oscillateAlpha.base * multiplier;
+		p.alpha *= multiplier;
 	    }
 	};
 }

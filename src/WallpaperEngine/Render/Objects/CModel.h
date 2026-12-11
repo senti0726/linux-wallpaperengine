@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <GL/glew.h>
 #include <glm/vec3.hpp>
@@ -28,7 +29,12 @@ using namespace WallpaperEngine::Data::Model;
  * No skinning, morphing or several meshes per file. The scene buffer has no depth attachment, so
  * depthtest does nothing here: cullmode normal leaves one layer of a closed mesh, which is what a
  * thin ring needs (3354366708's orbit rings, the only ortho scene in the workshop folder with these).
+ *
+ * In a perspective scene every mesh of the file is a CModelPart instead: WE's own material shader (lights,
+ * emissive mask) through CPass, with depth test and write as the material says.
  */
+class CModelPart;
+
 class CModel final : public CObject {
 public:
     CModel (Wallpapers::CScene& scene, const MeshObject& mesh);
@@ -39,6 +45,7 @@ public:
 
 private:
     bool loadMesh ();
+    void setupPerspective ();
     void buildShader ();
 
     const MeshObject& m_mesh;
@@ -46,6 +53,7 @@ private:
     const MaterialPass* m_pass = nullptr;
     std::shared_ptr<const TextureProvider> m_texture;
 
+    std::vector<std::unique_ptr<CModelPart>> m_parts;
     bool m_valid = false;
     GLuint m_program = 0;
     GLuint m_vao = 0;

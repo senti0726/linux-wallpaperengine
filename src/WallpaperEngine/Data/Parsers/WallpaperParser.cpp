@@ -27,6 +27,9 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
     const auto general = scene.require ("general", "Scenes must have a general section");
     const auto projectionOpt = general.optional ("orthogonalprojection");
     const bool projectionIsAuto = !projectionOpt.has_value () || projectionOpt->optional ("auto", false);
+    // a perspective scene ("orthogonalprojection": null) keeps its near, far and fov in "general"
+    const bool perspective = general.contains ("orthogonalprojection") && general["orthogonalprojection"].is_null ();
+    const auto& lens = perspective ? general : camera;
     const auto objects = scene.require ("objects", "Scenes must have an objects section");
     const auto& properties = project.properties;
     // An "hdr" scene: WE renders it in float and blooms with the bloomhdr* values (threshold 1.0
@@ -84,14 +87,15 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                     .width  = projectionIsAuto ? 0 : projectionOpt->require <int> ("width",  "Projection must have a width"),
                     .height = projectionIsAuto ? 0 : projectionOpt->require <int> ("height", "Projection must have a height"),
                     .isAuto = projectionIsAuto,
-                    .nearz = camera.user ("nearz", properties, 0.0f),
-                    .farz = camera.user ("farz", properties, 1000.0f),
-                    .fov = camera.user ("fov", properties, 50.0f),
+                    .nearz = lens.user ("nearz", properties, perspective ? 0.01f : 0.0f),
+                    .farz = lens.user ("farz", properties, perspective ? 10000.0f : 1000.0f),
+                    .fov = lens.user ("fov", properties, 50.0f),
                     // the fov WE gives flags-4 (perspective) particle systems in an orthographic scene;
                     // absent means 95 (WE decompile, session 32: 1444077782 has none and draws at 95)
                     .perspectiveOverrideFov = general.user ("perspectiveoverridefov", properties, 95.0f),
                     .zoom = general.user ("zoom", properties, 1.0f),
-                    .isOrthogonal = projectionOpt.has_value () && !projectionOpt->is_null ()
+                    .isOrthogonal = projectionOpt.has_value () && !projectionOpt->is_null (),
+                    .isPerspective = perspective
                 }
             },
             .objects = parseObjects (objects, project),

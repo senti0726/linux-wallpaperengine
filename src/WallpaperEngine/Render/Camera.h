@@ -21,6 +21,13 @@ public:
 
     void setOrthogonalProjection (const float width, const float height);
     /**
+     * A 3D scene ("orthogonalprojection": null): the canvas is the output, its fork space is WE's world with y
+     * turned down (no centring) and setPerspectiveView gives the projection every frame
+     */
+    void setPerspectiveCanvas (float width, float height);
+    /** view: WE world (y up) to eye space; fov: vertical, degrees */
+    void setPerspectiveView (const glm::mat4& view, float fov, float zoom);
+    /**
      * Moves the view: WE draws a flat scene's point p (0..W, 0..H, y up) at c + zoom * (R(-angle) * (p - position) - c),
      * c the canvas centre. position and angle are the active camera object's, zoom its zoom times general.zoom
      */
@@ -38,6 +45,9 @@ public:
     [[nodiscard]] float getViewAngle () const;
     [[nodiscard]] float getZoom () const;
     [[nodiscard]] const glm::mat4& getLookAt () const;
+    /** perspective scenes: WE world to clip space (y down on screen, as the scene buffer is), and the eye in it */
+    [[nodiscard]] const glm::mat4& getWorldViewProjection () const { return this->m_worldViewProjection; }
+    [[nodiscard]] const glm::vec3& getWorldEye () const { return this->m_worldEye; }
     [[nodiscard]] Wallpapers::CScene& getScene () const;
     [[nodiscard]] bool isOrthogonal () const;
     [[nodiscard]] float getWidth () const;
@@ -57,6 +67,8 @@ private:
     float m_viewAngle = 0.0f;
     float m_zoom = 1.0f;
     glm::mat4 m_lookat = {};
+    glm::mat4 m_worldViewProjection = glm::mat4 (1.0f);
+    glm::vec3 m_worldEye = glm::vec3 (0.0f);
     const SceneData::Camera& m_camera;
     Wallpapers::CScene& m_scene;
 };

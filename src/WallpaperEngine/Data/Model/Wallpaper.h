@@ -112,6 +112,8 @@ struct SceneData {
 	    UserSettingUniquePtr zoom;
 	    /** false: a perspective scene ("orthogonalprojection" null), where WE's zoom does nothing */
 	    bool isOrthogonal;
+	    /** "orthogonalprojection": null, a real 3D scene (a missing key stays flat and auto-sized) */
+	    bool isPerspective;
 	} projection;
     } camera;
 

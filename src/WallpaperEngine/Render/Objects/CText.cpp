@@ -732,6 +732,11 @@ void CText::render () {
 	model = glm::rotate (model, transform.angle, glm::vec3 (0.0f, 0.0f, 1.0f));
     }
     model = glm::scale (model, scale);
+    if (getScene ().getScene ().camera.projection.isPerspective) {
+	model = this->worldMatrixYDown (m_text);
+	glDisable (GL_DEPTH_TEST);
+	glDisable (GL_CULL_FACE);
+    }
     // horizontalalign also anchors the text at its origin: left = the text starts there, right = it
     // ends there (centre = centred, as before). 3804906814's clock/date/day sit at x=60 left-aligned and
     // came out centred on x=60, half off the screen. Shifted by the ink width, not the blur padding.

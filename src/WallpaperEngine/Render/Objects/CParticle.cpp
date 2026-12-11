@@ -138,6 +138,10 @@ void CParticle::setup () {
     glm::vec3 origin = this->resolveTransform (m_particle).origin;
     origin.x -= m_lastScreenWidth / 2.0f;
     origin.y = m_lastScreenHeight / 2.0f - origin.y;
+    // a 3D scene's world isn't centred on the canvas
+    if (getScene ().getScene ().camera.projection.isPerspective) {
+	origin = glm::vec3 (this->worldMatrixYDown (m_particle)[3]);
+    }
     m_transformedOrigin = origin;
     m_parentScale = this->resolveParentScale ();
 
@@ -301,6 +305,9 @@ void CParticle::update (float dt) {
 	glm::vec3 origin = this->resolveTransform (m_particle).origin;
 	origin.x -= screenWidth / 2.0f;
 	origin.y = screenHeight / 2.0f - origin.y;
+	if (getScene ().getScene ().camera.projection.isPerspective) {
+	    origin = glm::vec3 (this->worldMatrixYDown (m_particle)[3]);
+	}
 	m_transformedOrigin = origin;
 
 	// Update world-space control points that aren't mouse-linked
@@ -2559,6 +2566,8 @@ void CParticle::updateMatrices () {
     } else if (m_eventParent != nullptr) {
 	m_modelMatrix
 	    = m_eventParent->isWorldSpace () ? m_childLocal : m_eventParent->m_modelMatrix * m_childLocal;
+    } else if (getScene ().getScene ().camera.projection.isPerspective) {
+	m_modelMatrix = this->worldMatrixYDown (m_particle);
     } else {
 	// the parent chain's scale too, as image layers get it: 3354366708's star trails (Circular
 	// Particles, sphererandom 1600) sit under background 145 at scale 2 and drew half size without it
@@ -2643,7 +2652,11 @@ void CParticle::applyParallaxToModelMatrix () {
 }
 
 void CParticle::updateParticleViewProjection () {
-    if ((m_particle.flags & 4) != 0) {
+    if (getScene ().getScene ().camera.projection.isPerspective) {
+	const auto& camera = getScene ().getCamera ();
+	m_viewProjectionMatrix = camera.getProjection ();
+	m_eyePosition = camera.getWorldEye () * glm::vec3 (1.0f, -1.0f, 1.0f);
+    } else if ((m_particle.flags & 4) != 0) {
 	// Perspective particles use a dedicated perspective projection
 	const auto& camera = getScene ().getCamera ();
 	float width = camera.getWidth ();

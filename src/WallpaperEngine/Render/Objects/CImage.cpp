@@ -2158,7 +2158,11 @@ void CImage::uploadLocalScenePosition () {
 CImage::ResolvedTransform CImage::updateGeometryBuffers () {
     auto sceneWidth = static_cast<float> (this->getScene ().getWidth ());
     auto sceneHeight = static_cast<float> (this->getScene ().getHeight ());
-    const auto transform = this->resolveTransform (this->getImage ());
+    auto transform = this->resolveTransform (this->getImage ());
+    if (this->isInPerspective ()) {
+	// the quad stays at its own origin, updateScreenSpacePosition places it with the 3D matrix
+	transform = { { sceneWidth / 2.0f, sceneHeight / 2.0f, 0.0f }, glm::vec3 (1.0f), 0.0f };
+    }
     glm::vec3 origin = transform.origin;
     const glm::vec3 scale = transform.scale;
     const glm::vec2 size = this->resolveGeometrySize (sceneWidth, sceneHeight, origin);
@@ -2180,6 +2184,11 @@ void CImage::updateLightPassMatrices () {
     }
 }
 
+bool CImage::isInPerspective () const {
+    return this->getScene ().getScene ().camera.projection.isPerspective && this->getId () != -1
+	&& !this->getImage ().model->fullscreen;
+}
+
 void CImage::updateScreenSpacePosition () {
     const ResolvedTransform transform = this->updateGeometryBuffers ();
 
@@ -2196,6 +2205,9 @@ void CImage::updateScreenSpacePosition () {
     // the bloom pass and fullscreen layers redraw the finished picture: the view is already in it
     const bool coversScreen = this->getId () == -1 || this->getImage ().model->fullscreen;
     const Camera& camera = this->getScene ().getCamera ();
+    if (this->isInPerspective ()) {
+	rotModel = this->worldMatrixYDown (this->getImage ());
+    }
     glm::mat4 mvp = (coversScreen ? camera.getCanvasProjection () : camera.getProjection ()) * camera.getLookAt () * rotModel;
 
     // Apply parallax displacement if enabled
@@ -2217,6 +2229,9 @@ void CImage::updateScreenSpacePosition () {
 	const float sceneWidth = static_cast<float> (this->getScene ().getWidth ());
 	const float sceneHeight = static_cast<float> (this->getScene ().getHeight ());
 	glm::mat4 worldFromFork = glm::translate (glm::mat4 (1.0f), { sceneWidth / 2.0f, sceneHeight / 2.0f, 0.0f });
+	if (this->isInPerspective ()) {
+	    worldFromFork = glm::mat4 (1.0f);
+	}
 	worldFromFork = glm::scale (worldFromFork, { 1.0f, -1.0f, 1.0f });
 	this->m_lightModelScreen = worldFromFork * rotModel;
 	if (this->getImage ().model->passthrough) {

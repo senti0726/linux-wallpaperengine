@@ -81,7 +81,10 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
 	return parseLight (it, project, std::move (basedata));
     } else if (it.find ("camera") != it.end ()) {
 	return std::make_unique<SceneCamera> (
-	    std::move (basedata), SceneCameraData { .zoom = it.user ("zoom", project.properties, 1.0f) }
+	    std::move (basedata), SceneCameraData {
+				       .zoom = it.user ("zoom", project.properties, 1.0f),
+				       .fov = it.user ("fov", project.properties, 50.0f),
+				   }
 	);
     } else if (shapeIt != it.end () && shapeIt->is_string () && shapeIt->get<std::string> () == "quad") {
 	// WE "shape": "quad" objects (the lightshafts preset) carry no image and usually no size: drawn

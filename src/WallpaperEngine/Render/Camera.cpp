@@ -67,6 +67,30 @@ void Camera::setOrthogonalProjection (const float width, const float height) {
     this->m_isOrthogonal = true;
 }
 
+void Camera::setPerspectiveCanvas (const float width, const float height) {
+    this->m_width = width;
+    this->m_height = height;
+    this->m_isOrthogonal = false;
+    this->m_lookat = glm::mat4 (1.0f);
+    this->m_canvasProjection
+	= glm::ortho<float> (-width / 2.0f, width / 2.0f, -height / 2.0f, height / 2.0f, -1000.0f, 1000.0f);
+    this->setPerspectiveView (
+	glm::lookAt (this->getEye (), this->getCenter (), this->getUp ()), this->getFov (), 1.0f
+    );
+}
+
+void Camera::setPerspectiveView (const glm::mat4& view, const float fov, const float zoom) {
+    const glm::mat4 flip = glm::scale (glm::mat4 (1.0f), { 1.0f, -1.0f, 1.0f });
+    glm::mat4 projection = glm::perspective (
+	glm::radians (fov), this->m_width / this->m_height, this->getNearZ (), this->getFarZ ()
+    );
+    projection[0][0] *= zoom;
+    projection[1][1] *= zoom;
+    this->m_worldViewProjection = flip * projection * view;
+    this->m_worldEye = glm::vec3 (glm::inverse (view)[3]);
+    this->m_projection = this->m_worldViewProjection * flip;
+}
+
 void Camera::setView (const glm::vec2& position, const float angle, const float zoom) {
     if (position == this->m_viewPosition && angle == this->m_viewAngle && zoom == this->m_zoom) {
 	return;

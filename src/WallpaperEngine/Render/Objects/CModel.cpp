@@ -16,6 +16,8 @@
 #include "WallpaperEngine/Data/Parsers/MaterialParser.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/Camera.h"
+#include "WallpaperEngine/Render/Objects/CRenderable.h"
+#include "WallpaperEngine/Render/Objects/Effects/CPass.h"
 #include "WallpaperEngine/Render/RenderContext.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 
@@ -92,6 +94,204 @@ const DynamicValue* constant (const MaterialPass& pass, const char* name) {
     return it != pass.constants.end () && it->second ? it->second->value.get () : nullptr;
 }
 } // namespace
+
+namespace WallpaperEngine::Render::Objects {
+/** one mesh of a .mdl in a perspective scene, drawn with its material's own shader */
+class CModelPart final : public CRenderable {
+public:
+    CModelPart (Wallpapers::CScene& scene, const MeshObject& mesh, MaterialUniquePtr material) :
+	CObject (scene, mesh), CRenderable (scene, mesh, *material), m_ownedMaterial (std::move (material)) { }
+
+    ~CModelPart () override {
+	m_pass.reset ();
+	glDeleteBuffers (1, &m_ebo);
+	glDeleteBuffers (1, &m_vbo);
+	glDeleteVertexArrays (1, &m_vao);
+    }
+
+    void upload (
+	const char* vertices, size_t vertexBytes, size_t stride, size_t uvOffset, uint32_t mask, const char* indices,
+	size_t indexBytes, bool wideIndices
+    ) {
+	if (!m_material.passes.front ()->textures.empty ()) {
+	    this->detectTexture ();
+	}
+	if (m_texture == nullptr) {
+	    m_texture = this->getContext ().resolveTexture ("util/white");
+	}
+	this->CRenderable::setup ();
+
+	m_pass = std::make_unique<Effects::CPass> (
+	    *this, std::make_shared<FBOProvider> (this), *m_material.passes.front (), std::nullopt, std::nullopt,
+	    std::nullopt
+	);
+	m_pass->setDestination (this->getScene ().getFBO ());
+	m_pass->setInput (m_texture);
+	m_pass->setBlendingMode (m_material.passes.front ()->blending);
+	m_pass->setModelMatrix (&m_world);
+	m_pass->setViewProjectionMatrix (&m_viewProjection);
+	m_pass->setModelViewProjectionMatrix (&m_mvp);
+	m_pass->setModelViewProjectionMatrixInverse (&m_mvpInverse);
+	m_pass->addUniform ("g_NormalModelMatrix", &m_normalMatrix);
+	m_pass->addUniform ("g_EyePosition", &m_eye);
+
+	GLint previous = 0;
+	glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &previous);
+	glGenVertexArrays (1, &m_vao);
+	glGenBuffers (1, &m_vbo);
+	glGenBuffers (1, &m_ebo);
+	glBindVertexArray (m_vao);
+	glBindBuffer (GL_ARRAY_BUFFER, m_vbo);
+	glBufferData (GL_ARRAY_BUFFER, static_cast<GLsizeiptr> (vertexBytes), vertices, GL_STATIC_DRAW);
+	glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, m_ebo);
+	glBufferData (GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr> (indexBytes), indices, GL_STATIC_DRAW);
+	m_indexType = wideIndices ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
+	m_indexCount = static_cast<GLsizei> (indexBytes / (wideIndices ? 4 : 2));
+
+	const auto attribute = [&] (const char* name, GLint size, size_t offset) {
+	    const GLint location = glGetAttribLocation (m_pass->getProgramID (), name);
+	    if (location >= 0) {
+		glEnableVertexAttribArray (location);
+		glVertexAttribPointer (
+		    location, size, GL_FLOAT, GL_FALSE, static_cast<GLsizei> (stride), reinterpret_cast<void*> (offset)
+		);
+	    }
+	};
+	attribute ("a_Position", 3, 0);
+	attribute ("a_TexCoord", 2, uvOffset);
+	if (mask == 0 || (mask & 0x2) != 0) {
+	    attribute ("a_Normal", 3, 12);
+	}
+	if ((mask & 0x6) == 0x6) {
+	    attribute ("a_Tangent4", 4, 24);
+	}
+	glBindVertexArray (previous);
+
+	m_pass->setGeometryCallback (
+	    [this] () {
+		glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &m_previousVao);
+		glBindVertexArray (m_vao);
+	    },
+	    [this] () { glDrawElements (GL_TRIANGLES, m_indexCount, m_indexType, nullptr); },
+	    [this] () { glBindVertexArray (m_previousVao); }
+	);
+    }
+
+    void draw (const glm::mat4& world) {
+	const Camera& camera = this->getScene ().getCamera ();
+	m_world = world;
+	m_viewProjection = camera.getWorldViewProjection ();
+	m_mvp = m_viewProjection * m_world;
+	m_mvpInverse = glm::inverse (m_mvp);
+	m_normalMatrix = glm::transpose (glm::inverse (glm::mat3 (m_world)));
+	m_eye = camera.getWorldEye ();
+
+	// the scene buffer is upside down, which turns the winding over (as in CModel::render)
+	glFrontFace (GL_CW);
+	glCullFace (GL_BACK);
+	glColorMask (true, true, true, false);
+	m_pass->render ();
+	glColorMask (true, true, true, true);
+	glFrontFace (GL_CCW);
+	glDisable (GL_CULL_FACE);
+	glDisable (GL_DEPTH_TEST);
+    }
+
+    [[nodiscard]] const float& getBrightness () const override { return m_one; }
+    [[nodiscard]] const float& getUserAlpha () const override { return m_one; }
+    [[nodiscard]] const float& getAlpha () const override { return m_one; }
+    [[nodiscard]] const glm::vec3& getColor () const override { return m_white; }
+    [[nodiscard]] const glm::vec4& getColor4 () const override { return m_white4; }
+    [[nodiscard]] const glm::vec3& getCompositeColor () const override { return m_white; }
+
+private:
+    MaterialUniquePtr m_ownedMaterial;
+    std::unique_ptr<Effects::CPass> m_pass;
+    glm::mat4 m_world = glm::mat4 (1.0f);
+    glm::mat4 m_viewProjection = glm::mat4 (1.0f);
+    glm::mat4 m_mvp = glm::mat4 (1.0f);
+    glm::mat4 m_mvpInverse = glm::mat4 (1.0f);
+    glm::mat3 m_normalMatrix = glm::mat3 (1.0f);
+    glm::vec3 m_eye = glm::vec3 (0.0f);
+    float m_one = 1.0f;
+    glm::vec3 m_white = glm::vec3 (1.0f);
+    glm::vec4 m_white4 = glm::vec4 (1.0f);
+    GLuint m_vao = 0;
+    GLuint m_vbo = 0;
+    GLuint m_ebo = 0;
+    GLint m_previousVao = 0;
+    GLsizei m_indexCount = 0;
+    GLenum m_indexType = GL_UNSIGNED_SHORT;
+};
+} // namespace WallpaperEngine::Render::Objects
+
+void CModel::setupPerspective () {
+    const auto& project = this->getScene ().getScene ().project;
+    const auto stream = project.assetLocator->read (m_mesh.model);
+    const std::vector<char> data { std::istreambuf_iterator<char> (*stream), std::istreambuf_iterator<char> () };
+
+    // "MDLV00nn\0", three uint32s (the third is the mesh count), then per mesh: the material path as a C string,
+    // a uint32 (1 = 32-bit indices), bounds in newer versions, format mask, vertex bytes, vertices, index bytes,
+    // indices, and a few zero bytes before the next one
+    size_t offset = 9 + 3 * sizeof (uint32_t);
+    if (data.size () < offset + 1 || std::strncmp (data.data (), "MDLV00", 6) != 0) {
+	sLog.error ("Unsupported model file ", m_mesh.model);
+	return;
+    }
+    const uint32_t meshes = readU32 (data, 9 + 2 * sizeof (uint32_t));
+    for (uint32_t mesh = 0; mesh < meshes; mesh++) {
+	for (int skipped = 0; skipped < 16 && offset < data.size () && data[offset] == '\0'; skipped++) {
+	    offset++;
+	}
+	const std::string materialPath (data.data () + offset, strnlen (data.data () + offset, data.size () - offset));
+	offset += materialPath.size () + 1;
+	if (materialPath.empty () || offset + 4 > data.size ()) {
+	    break;
+	}
+	const bool wide = readU32 (data, offset) == 1;
+	const size_t indexSize = wide ? 4 : 2;
+
+	bool found = false;
+	for (size_t at = offset + 4; at < offset + 64 && at + 12 < data.size (); at++) {
+	    const uint32_t mask = readU32 (data, at);
+	    const auto layout = meshLayout (mask);
+	    // mask 0 (an old fixed layout) can't be told from the zero bytes around the block here
+	    if (mask == 0 || !layout.has_value ()) {
+		continue;
+	    }
+	    const auto [stride, uvOffset] = *layout;
+	    const size_t vertexBytes = readU32 (data, at + 4);
+	    const size_t indicesAt = at + 8 + vertexBytes + 4;
+	    if (vertexBytes == 0 || vertexBytes % stride != 0 || indicesAt > data.size ()) {
+		continue;
+	    }
+	    const size_t indexBytes = readU32 (data, indicesAt - 4);
+	    if (indexBytes == 0 || indexBytes % (3 * indexSize) != 0 || indicesAt + indexBytes > data.size ()) {
+		continue;
+	    }
+	    found = true;
+	    try {
+		auto material = Data::Parsers::MaterialParser::load (project, materialPath);
+		if (material && !material->passes.empty ()) {
+		    auto part = std::make_unique<CModelPart> (this->getScene (), m_mesh, std::move (material));
+		    part->upload (
+			data.data () + at + 8, vertexBytes, stride, uvOffset, mask, data.data () + indicesAt, indexBytes, wide
+		    );
+		    m_parts.push_back (std::move (part));
+		}
+	    } catch (const std::exception& e) {
+		sLog.error ("Model ", m_mesh.model, " mesh ", mesh, " (", materialPath, "): ", e.what ());
+	    }
+	    offset = indicesAt + indexBytes;
+	    break;
+	}
+	if (!found) {
+	    sLog.error ("Could not find mesh ", mesh, " of ", meshes, " in model ", m_mesh.model);
+	    break;
+	}
+    }
+    sLog.out ("Loaded model ", m_mesh.model, " (", m_mesh.id, ") meshes=", m_parts.size (), " of ", meshes);
+}
 
 CModel::CModel (Wallpapers::CScene& scene, const MeshObject& mesh) : CObject (scene, mesh), m_mesh (mesh) { }
 
@@ -238,6 +438,10 @@ void CModel::buildShader () {
 
 void CModel::setup () {
     try {
+	if (this->getScene ().getScene ().camera.projection.isPerspective) {
+	    this->setupPerspective ();
+	    return;
+	}
 	if (!this->loadMesh ()) {
 	    return;
 	}
@@ -267,6 +471,15 @@ void CModel::setup () {
 }
 
 void CModel::render () {
+    if (!m_parts.empty ()) {
+	if (m_mesh.groupVisible->value->getBool ()) {
+	    const glm::mat4 world = this->worldMatrix (m_mesh);
+	    for (const auto& part : m_parts) {
+		part->draw (world);
+	    }
+	}
+	return;
+    }
     if (!m_valid || !m_mesh.groupVisible->value->getBool ()) {
 	return;
     }

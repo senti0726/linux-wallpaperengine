@@ -43,7 +43,10 @@ CScene::CScene (
     float height = scene->camera.projection.height;
 
     // detect size if the orthogonal project is auto
-    if (scene->camera.projection.isAuto) {
+    if (scene->camera.projection.isPerspective) {
+	width = this->getContext ().getOutput ().getFullWidth ();
+	height = this->getContext ().getOutput ().getFullHeight ();
+    } else if (scene->camera.projection.isAuto) {
 	glm::vec2 maxExtent = { 0.0f, 0.0f };
 
 	for (const auto& object : scene->objects) {
@@ -76,7 +79,11 @@ CScene::CScene (
     this->m_parallaxDisplacement = { 0, 0 };
 
     // TODO: CONVERSION
-    this->m_camera->setOrthogonalProjection (width, height);
+    if (scene->camera.projection.isPerspective) {
+	this->m_camera->setPerspectiveCanvas (width, height);
+    } else {
+	this->m_camera->setOrthogonalProjection (width, height);
+    }
 
     // The projection is the scene's coordinate space, not its resolution: WE draws a 1200x680
     // scene (3263183365) at the screen's size. Rendering the framebuffer at the projection size
@@ -99,6 +106,16 @@ CScene::CScene (
     this->m_floatFramebuffers = scene->hdr;
     // setup framebuffers here as they're required for the scene setup
     this->setupFramebuffers ();
+    if (scene->camera.projection.isPerspective) {
+	// a 32-bit float depth: near and far are 0.01 and 10000 in the scenes seen
+	glGenRenderbuffers (1, &this->m_depthBuffer);
+	glBindRenderbuffer (GL_RENDERBUFFER, this->m_depthBuffer);
+	glRenderbufferStorage (
+	    GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, this->m_sceneFBO->getRealWidth (), this->m_sceneFBO->getRealHeight ()
+	);
+	glBindFramebuffer (GL_FRAMEBUFFER, this->m_sceneFBO->getFramebuffer ());
+	glFramebufferRenderbuffer (GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, this->m_depthBuffer);
+    }
 
     const uint32_t sceneWidth = this->m_camera->getWidth ();
     const uint32_t sceneHeight = this->m_camera->getHeight ();
@@ -263,6 +280,10 @@ CScene::~CScene () {
     // bloom object is in the objects list, so no need to explicitly delete it
     this->m_bloomObject = nullptr;
 
+    if (this->m_depthBuffer != GL_NONE) {
+	glDeleteRenderbuffers (1, &this->m_depthBuffer);
+    }
+
     for (const GLuint program :
 	 { this->m_hdrBloomProgram, this->m_hdrDownProgram, this->m_hdrUpProgram, this->m_hdrCombineProgram }) {
 	if (program != GL_NONE) {
@@ -426,7 +447,28 @@ void CScene::setupLightSlots () {
 void CScene::updateCamera () {
     const auto& scene = this->getScene ();
 
-    // a perspective scene is drawn flat here, WE's zoom and camera position mean something else in it
+    if (scene.camera.projection.isPerspective) {
+	for (const auto& object : scene.objects | std::views::reverse) {
+	    if (!object->is<SceneCamera> () || !object->groupVisible->value->getBool ()) {
+		continue;
+	    }
+	    const CObject* camera = this->getObject (object->id);
+	    if (camera == nullptr || this->isHiddenByParent (*camera)) {
+		continue;
+	    }
+	    // the camera looks down its own -z; its scale (0.5 in 3589454154) is the editor icon's
+	    glm::mat4 world = camera->worldMatrix (*object);
+	    for (int i = 0; i < 3; i++) {
+		world[i] = glm::normalize (world[i]);
+	    }
+	    const auto* data = object->as<SceneCamera> ();
+	    this->m_camera->setPerspectiveView (
+		glm::inverse (world), data->fov->value->getFloat (), data->zoom->value->getFloat ()
+	    );
+	    break;
+	}
+	return;
+    }
     if (!scene.camera.projection.isOrthogonal) {
 	return;
     }
@@ -647,6 +689,10 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     // ensure we render over the whole framebuffer
     glViewport (0, 0, this->m_sceneFBO->getRealWidth (), this->m_sceneFBO->getRealHeight ());
 
+    // the last pass of the frame before may have left depth writes off, and the clear obeys the mask
+    if (this->m_depthBuffer != GL_NONE) {
+	glDepthMask (true);
+    }
     glClear (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     for (const auto& cur : this->m_objectsByRenderOrder) {

@@ -119,6 +119,8 @@ private:
 
     std::unique_ptr<Scripting::ScriptEngine> m_scriptEngine;
     std::unique_ptr<Camera> m_camera;
+    /** perspective scenes only: depth of the scene buffer */
+    GLuint m_depthBuffer = GL_NONE;
     ObjectUniquePtr m_bloomObjectData;
     CObject* m_bloomObject = nullptr;
     std::map<int, CObject*> m_objects = {};

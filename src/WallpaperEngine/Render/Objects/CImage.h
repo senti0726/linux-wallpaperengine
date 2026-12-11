@@ -93,6 +93,8 @@ protected:
     void renderDependencyComposite ();
 
     void updateScreenSpacePosition ();
+    /** a layer placed by the 3D camera; fullscreen layers and the bloom cover the screen whatever the view */
+    [[nodiscard]] bool isInPerspective () const;
 
 private:
     struct PuppetBone {

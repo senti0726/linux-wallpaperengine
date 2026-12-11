@@ -36,6 +36,16 @@ public:
     [[nodiscard]] ResolvedTransform resolveTransform (const Object& object) const;
 
     /**
+     * Perspective scenes: object space to WE world (y up), the whole parent chain in 3D
+     */
+    [[nodiscard]] glm::mat4 worldMatrix (const Object& object) const;
+    /**
+     * Perspective scenes: worldMatrix for what is built y down around its own origin (text, quads, particles),
+     * into the fork's y-down world
+     */
+    [[nodiscard]] glm::mat4 worldMatrixYDown (const Object& object) const;
+
+    /**
      * Computes the object's own transform (origin/scale/angle) without walking the
      * parent chain. Used as the per-node step of resolveTransform.
      */

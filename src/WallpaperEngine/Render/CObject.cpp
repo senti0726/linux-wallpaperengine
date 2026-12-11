@@ -179,6 +179,25 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
     return resolved;
 }
 
+glm::mat4 CObject::worldMatrix (const Object& object) const {
+    glm::mat4 world (1.0f);
+    const Object* current = &object;
+    for (int depth = 0; current != nullptr && depth <= 32; depth++) {
+	const ResolvedTransform local = localTransform (*current);
+	glm::mat4 node = glm::mat4 (linearOf (nodeAngles (*current), local.scale));
+	node[3] = glm::vec4 (local.origin, 1.0f);
+	world = node * world;
+	const CObject* parent = current->parent.has_value () ? this->getScene ().getObject (*current->parent) : nullptr;
+	current = parent != nullptr ? &parent->getObject () : nullptr;
+    }
+    return world;
+}
+
+glm::mat4 CObject::worldMatrixYDown (const Object& object) const {
+    const glm::mat4 flip = glm::scale (glm::mat4 (1.0f), { 1.0f, -1.0f, 1.0f });
+    return flip * this->worldMatrix (object) * flip;
+}
+
 void CObject::setup () { }
 void CObject::render () { }
 

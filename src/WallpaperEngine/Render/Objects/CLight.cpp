@@ -59,6 +59,9 @@ bool CLight::isVisible () const {
 }
 
 glm::vec3 CLight::getWorldOrigin () const {
+    if (this->getScene ().getScene ().camera.projection.isPerspective) {
+	return glm::vec3 (this->worldMatrix (this->m_light)[3]);
+    }
     // parent chain the way images take it (2D: origin, scale, z rotation); z (height above the image plane)
     // stays the light's own
     const glm::vec3 own = this->m_light.origin->value->getVec3 ();
@@ -83,9 +86,13 @@ glm::vec3 CLight::getWorldDirection () const {
 	angles += current->groupAngles->value->getVec3 ();
     }
     glm::mat4 rot (1.0f);
-    rot = glm::rotate (rot, angles.z, glm::vec3 (0, 0, 1));
-    rot = glm::rotate (rot, angles.y, glm::vec3 (0, 1, 0));
-    rot = glm::rotate (rot, angles.x, glm::vec3 (1, 0, 0));
+    if (this->getScene ().getScene ().camera.projection.isPerspective) {
+	rot = this->worldMatrix (this->m_light);
+    } else {
+	rot = glm::rotate (rot, angles.z, glm::vec3 (0, 0, 1));
+	rot = glm::rotate (rot, angles.y, glm::vec3 (0, 1, 0));
+	rot = glm::rotate (rot, angles.x, glm::vec3 (1, 0, 0));
+    }
     static const int fwd = static_cast<int> (envFloat ("WPE_LIGHT_FWD", 0));
     const glm::vec4 forward = fwd == 1 ? glm::vec4 (0, 1, 0, 0) : fwd == 2 ? glm::vec4 (0, 0, -1, 0) : glm::vec4 (1, 0, 0, 0);
     return glm::normalize (glm::vec3 (rot * forward));

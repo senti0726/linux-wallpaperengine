@@ -723,6 +723,8 @@ public:
  */
 struct SceneCameraData {
     UserSettingUniquePtr zoom;
+    /** vertical field of view in degrees, perspective scenes only */
+    UserSettingUniquePtr fov;
 };
 
 class SceneCamera : public Object, public SceneCameraData {

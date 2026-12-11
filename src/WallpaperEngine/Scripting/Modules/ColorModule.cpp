@@ -4,8 +4,8 @@
 
 using namespace WallpaperEngine::Scripting::Modules;
 
-#define min_f(a, b, c) (fminf (a, fminf (b, c)))
-#define max_f(a, b, c) (fmaxf (a, fmaxf (b, c)))
+#include <algorithm>
+#include <cmath>
 
 static uint32_t ColorModuleInstanceId = 0;
 std::map<uint32_t, ColorModule&> colorModules;
@@ -31,34 +31,25 @@ JSValue wecolor_rgb2hsv (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     JS_ToFloat64 (ctx, &yVal, y);
     JS_ToFloat64 (ctx, &zVal, z);
 
-    // conversion code from https://gist.github.com/yoggy/8999625
-    float h, s, v; // h:0-360.0, s:0.0-1.0, v:0.0-1.0
+    // WE's own assets/scripts/jsmodules/wecolor.js: hue is 0..1, not degrees. In degrees a script cycling
+    // hsv2rgb ({x: Date.now () / 10000 % 10, ...}) moved 1/36 of the wheel per WE cycle (1888636115's rainbow
+    // tint stood still on pink while WE went round once every 10 s)
+    double h = 0.0, s, v;
+    const double max = std::max ({xVal, yVal, zVal});
+    const double min = std::min ({xVal, yVal, zVal});
+    const double d = max - min;
 
-    float max = max_f (xVal, yVal, zVal);
-    float min = min_f (xVal, yVal, zVal);
-
+    s = max == 0.0 ? 0.0 : d / max;
     v = max;
 
-    if (max == 0.0f) {
-	s = 0;
-	h = 0;
-    } else if (max - min == 0.0f) {
-	s = 0;
-	h = 0;
+    if (max == min) {
+	h = 0.0;
+    } else if (max == xVal) {
+	h = ((yVal - zVal) + d * (yVal < zVal ? 6.0 : 0.0)) / (6.0 * d);
+    } else if (max == yVal) {
+	h = ((zVal - xVal) + d * 2.0) / (6.0 * d);
     } else {
-	s = (max - min) / max;
-
-	if (max == xVal) {
-	    h = 60 * ((yVal - zVal) / (max - min)) + 0;
-	} else if (max == yVal) {
-	    h = 60 * ((zVal - xVal) / (max - min)) + 120;
-	} else {
-	    h = 60 * ((xVal - yVal) / (max - min)) + 240;
-	}
-    }
-
-    if (h < 0) {
-	h += 360.0f;
+	h = ((xVal - yVal) + d * 4.0) / (6.0 * d);
     }
 
     const auto it = colorModules.find (magic);
@@ -95,14 +86,15 @@ JSValue wecolor_hsv2rgb (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     JS_ToFloat64 (ctx, &yVal, y);
     JS_ToFloat64 (ctx, &zVal, z);
 
-    // conversion code from https://gist.github.com/yoggy/8999625
-    float r, g, b; // 0.0-1.0
+    // WE's wecolor.js: hue 0..1, wrapping both ways (see rgb2hsv above)
+    double r, g, b;
 
-    int hi = (int)(xVal / 60.0f) % 6;
-    float f = (xVal / 60.0f) - hi;
-    float p = zVal * (1.0f - yVal);
-    float q = zVal * (1.0f - yVal * f);
-    float t = zVal * (1.0f - yVal * (1.0f - f));
+    const double i = std::floor (xVal * 6.0);
+    const double f = xVal * 6.0 - i;
+    const double p = zVal * (1.0 - yVal);
+    const double q = zVal * (1.0 - f * yVal);
+    const double t = zVal * (1.0 - (1.0 - f) * yVal);
+    const int hi = ((static_cast<int> (std::fmod (i, 6.0)) % 6) + 6) % 6;
 
     switch (hi) {
 	case 0:

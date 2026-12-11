@@ -4,20 +4,19 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
-#include <map>
 #include <vector>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_GLYPH_H
+#include <hb-ft.h>
+#include <hb.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
-#include "WallpaperEngine/Audio/AudioContext.h"
-#include "WallpaperEngine/Audio/Drivers/Recorders/PlaybackRecorder.h"
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
 #include "WallpaperEngine/Data/Model/Effect.h"
-#include "WallpaperEngine/Data/Model/Material.h"
 #include "WallpaperEngine/Data/Model/Object.h"
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -55,7 +54,7 @@ void main() {
 }
 )glsl";
 
-// the text colour; BLENDED() turns it into the colour GL's src-alpha blend should mix in
+// the text colour and alpha; BLENDED() turns them into what GL's src-alpha blend should mix in
 const char* kFragmentShader = R"glsl(
 in vec2 vUV;
 uniform sampler2D uTexture;
@@ -65,20 +64,20 @@ out vec4 FragColor;
 void main() {
     vec2 cov = texture(uTexture, vUV).rg;
     if (uShadowColor.a <= 0.0) {
-        FragColor = vec4(BLENDED(uColor.rgb), uColor.a * cov.r);
+        FragColor = BLENDED(uColor.rgb, uColor.a * cov.r);
         return;
     }
     float fgAlpha = uColor.a * cov.r;
     float shAlpha = clamp(uShadowColor.a * cov.g, 0.0, 1.0) * uColor.a;
     float outAlpha = fgAlpha + shAlpha * (1.0 - fgAlpha);
     vec3 outRGB = (uColor.rgb * fgAlpha + uShadowColor.rgb * shAlpha * (1.0 - fgAlpha)) / max(outAlpha, 1e-6);
-    FragColor = vec4(BLENDED(outRGB), outAlpha);
+    FragColor = BLENDED(outRGB, outAlpha);
 }
 )glsl";
 
-// colorBlendMode on text (3351179520's title: 11, overlay). WE blends like an image layer:
-// mix (screen, Blend (screen, text), alpha). The fragment returns Blend (backdrop, text) and GL's
-// src-alpha blend does the mix, so coverage edges and alpha behave as in normal mode
+// colorBlendMode on text (3351179520's title: 11, overlay). WE draws such a text into a buffer first (see
+// renderThroughEffects), which holds mix (screen, text, alpha) with alpha², and blends that like an image
+// layer: mix (screen, Blend (screen, buffer), alpha²). GL's src-alpha blend does the outer mix
 const char* kBlendPrelude = R"glsl(
 #define CAST3(x) vec3(x)
 #define saturate(x) clamp(x, 0.0, 1.0)
@@ -86,11 +85,33 @@ const char* kBlendPrelude = R"glsl(
 const char* kBlendTail = R"glsl(
 uniform sampler2D uBackdrop;
 uniform vec4 uViewport;
-vec3 blendedText (vec3 text) {
+vec4 blendedText (vec3 text, float alpha) {
     vec3 screen = texture(uBackdrop, (gl_FragCoord.xy - uViewport.xy) / uViewport.zw).rgb;
-    return ApplyBlending(BLENDMODE, screen, text, 1.0);
+    return vec4(ApplyBlending(BLENDMODE, screen, mix(screen, text, alpha), 1.0), alpha * alpha);
 }
-#define BLENDED(c) blendedText(c)
+#define BLENDED(c, a) blendedText(c, a)
+)glsl";
+
+// the screen behind the text with alpha 0, into the text's buffer (WE's composelayer_clearalpha material)
+const char* kBackdropVertexShader = R"glsl(
+#version 330 core
+uniform mat4 uScreen;
+uniform vec2 uHalf;
+out vec3 vScreen;
+void main() {
+    vec2 corner = vec2((gl_VertexID & 1) * 2 - 1, (gl_VertexID >> 1) * 2 - 1);
+    vScreen = (uScreen * vec4(corner * uHalf, 0.0, 1.0)).xyw;
+    gl_Position = vec4(corner, 0.0, 1.0);
+}
+)glsl";
+const char* kBackdropFragmentShader = R"glsl(
+#version 330 core
+in vec3 vScreen;
+uniform sampler2D uBackdrop;
+out vec4 FragColor;
+void main() {
+    FragColor = vec4(texture(uBackdrop, vScreen.xy / vScreen.z * 0.5 + 0.5).rgb, 0.0);
+}
 )glsl";
 
 GLuint compileShader (GLenum type, const char* source) {
@@ -169,6 +190,9 @@ CText::~CText () {
     if (m_texture != 0) {
 	glDeleteTextures (1, &m_texture);
     }
+    if (m_backdropProgram != 0) {
+	glDeleteProgram (m_backdropProgram);
+    }
     if (m_backdrop != 0) {
 	glDeleteTextures (1, &m_backdrop);
     }
@@ -201,10 +225,14 @@ void CText::setup () {
 	return;
     }
 
-    loadEffects ();
+    m_effectPasses = m_text.effectLayer != nullptr
+	&& std::ranges::any_of (m_text.effectLayer->effects, [] (const auto& effect) {
+	       return effect->effect != nullptr
+		   && (effect->visible->value->getBool () || effect->visible->value->getScriptSource ().has_value ());
+	   });
 
-    m_lastPixelSize = computeEffectivePixelSize ();
-    FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
+    m_lastPointSize = pointSize ();
+    applyFontSize (m_ftFace);
 
     // with effect passes the layer's own last pass does the blending
     buildShader (m_effectPasses ? 0 : m_text.colorBlendMode->value->getInt ());
@@ -280,7 +308,7 @@ void CText::switchFont (const std::string& path) {
     if (oldFace != nullptr) {
 	FT_Done_Face (oldFace);
     }
-    FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
+    applyFontSize (m_ftFace);
     m_lastRenderedText.clear (); // forces the rebuild below
 }
 
@@ -303,14 +331,19 @@ bool CText::loadSystemFont () {
     return true;
 }
 
-unsigned int CText::computeEffectivePixelSize () const {
+float CText::pointSize () const {
+    // WE's own limits (FUN_1401b0410)
+    return std::clamp (m_text.pointSize->value->getFloat (), 1.0f, 256.0f);
+}
+
+void CText::applyFontSize (FT_Face face) const {
     // WE rasterizes text at 300 dpi: its text buffer is pointsize * 300/72 texels per em, and the
     // object's scale chain sizes that buffer on screen. Measured against WE on 3326873240 (2026-10-29):
     // six texts with scale chains 0.11-0.52 all land at pointsize * 4.13 * chain. This used to cancel
     // the scale instead (raster at pointsize / scale), so every text came out pointsize pixels tall:
-    // the date 2.2x too big, the weekday half size. Blur offsets are in these texels too
-    constexpr float kTextDpi = 300.0f / 72.0f;
-    return std::max<unsigned int> (1u, static_cast<unsigned int> (std::lround (m_text.pointSize->value->getFloat () * kTextDpi)));
+    // the date 2.2x too big, the weekday half size. Blur offsets are in these texels too.
+    // The size isn't rounded to whole pixels: FT_Set_Char_Size (face, 0, pt * 64, 300, 300) as WE does
+    FT_Set_Char_Size (face, 0, static_cast<FT_F26Dot6> (m_lastPointSize * 64.0f), 300, 300);
 }
 
 void CText::initScriptLayer () {
@@ -407,20 +440,95 @@ FT_Face CText::faceFor (char32_t cp) {
 	return m_ftFace;
     }
 
-    FT_Set_Pixel_Sizes (m_fallbackFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
+    applyFontSize (m_fallbackFace);
     return m_fallbackFace;
 }
 
-void CText::rebuildTextureFrom (const std::string& text) {
-    // Two-pass rasterization: first measure each line's box, then rasterize every glyph into a single
-    // grayscale bitmap. Lines ("\n") stack one font line-height apart and are aligned left, centre or right
-    // (horizontalalign) within the widest.
-    //
-    // Safe to call repeatedly: GL handles (texture, VAO, VBO) are reused when
-    // already allocated, so dynamic/scripted text can regenerate the glyph
-    // bitmap every time the rendered string changes without leaking.
-    std::vector<std::vector<char32_t>> lines (1);
+namespace {
+bool isBlank (char32_t cp) {
+    return cp == U' ' || cp == U'\t' || cp == U'\r' || cp == U'\n';
+}
 
+void trimEnd (std::u32string& line) {
+    while (!line.empty () && isBlank (line.back ())) {
+	line.pop_back ();
+    }
+}
+
+constexpr char32_t kEllipsis = U'\u2026';
+
+void endWithEllipsis (std::u32string& line, bool ellipsis) {
+    trimEnd (line);
+    if (ellipsis && (line.empty () || line.back () != kEllipsis)) {
+	line.push_back (kEllipsis);
+    }
+}
+} // namespace
+
+CText::ShapedLine CText::shapeLine (const std::u32string& line) {
+    ShapedLine result;
+    int pen = 0;
+
+    for (size_t start = 0; start < line.size ();) {
+	// one run per font: code points the scene's font lacks come from the fallback
+	FT_Face face = this->faceFor (line[start]);
+	size_t end = start + 1;
+	while (end < line.size () && (isBlank (line[end]) || this->faceFor (line[end]) == face)) {
+	    end++;
+	}
+
+	// WE shapes with harfbuzz: kerning and ligatures apply, advances are unhinted (hb-ft's default)
+	hb_font_t* font = hb_ft_font_create_referenced (face);
+	hb_buffer_t* buffer = hb_buffer_create ();
+	hb_buffer_add_utf32 (
+	    buffer, reinterpret_cast<const uint32_t*> (line.data ()), static_cast<int> (line.size ()),
+	    static_cast<unsigned int> (start), static_cast<int> (end - start)
+	);
+	hb_buffer_guess_segment_properties (buffer);
+	hb_shape (font, buffer, nullptr, 0);
+
+	unsigned int count = 0;
+	const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos (buffer, &count);
+	const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions (buffer, &count);
+	for (unsigned int i = 0; i < count; i++) {
+	    ShapedGlyph glyph { .face = face, .index = infos[i].codepoint, .cluster = infos[i].cluster };
+	    FT_Glyph outline = nullptr;
+	    if (FT_Load_Glyph (face, glyph.index, FT_LOAD_NO_BITMAP) == 0 && FT_Get_Glyph (face->glyph, &outline) == 0) {
+		FT_BBox box;
+		FT_Glyph_Get_CBox (outline, FT_GLYPH_BBOX_PIXELS, &box);
+		FT_Done_Glyph (outline);
+		glyph.min = { static_cast<int> (box.xMin), static_cast<int> (box.yMin) };
+		glyph.max = { static_cast<int> (box.xMax), static_cast<int> (box.yMax) };
+	    }
+	    const glm::ivec2 offset (positions[i].x_offset >> 6, positions[i].y_offset >> 6);
+	    glyph.min += offset;
+	    glyph.max += offset;
+	    glyph.offset = offset;
+	    glyph.pen = pen;
+	    // every advance is cut to whole texels, so the rounding never adds up to a wider line
+	    pen += (positions[i].x_advance >> 6) + static_cast<int> (m_text.spacing.x);
+	    result.glyphs.push_back (glyph);
+	}
+	hb_buffer_destroy (buffer);
+	hb_font_destroy (font);
+	start = end;
+    }
+
+    for (const auto& glyph : result.glyphs) {
+	result.min = glm::min (result.min, glyph.min + glm::ivec2 (glyph.pen, 0));
+	result.max = glm::max (result.max, glyph.max + glm::ivec2 (glyph.pen, 0));
+    }
+    return result;
+}
+
+std::vector<CText::ShapedLine> CText::layoutLines (const std::string& text) {
+    // FUN_1401b0410: lines break at "\n" and, with limitwidth, at the last blank before the glyph that
+    // crosses maxwidth (inside the word if it has none). limitrows cuts the rest, with an ellipsis if asked
+    const size_t maxRows = m_text.limitRows ? static_cast<size_t> (std::max (m_text.maxRows, 0)) : 0;
+    const int maxWidth = m_text.limitWidth ? static_cast<int> (m_text.maxWidth->value->getFloat ()) : 0;
+    m_lastMaxWidth = m_text.maxWidth->value->getFloat ();
+
+    std::vector<std::u32string> lines (1);
     for (const char32_t cp : decodeUtf8 (text)) {
 	if (cp == U'\n') {
 	    lines.emplace_back ();
@@ -428,56 +536,116 @@ void CText::rebuildTextureFrom (const std::string& text) {
 	    lines.back ().push_back (cp);
 	}
     }
-
-    struct LineBox {
-	int width = 0;
-	int ascent = 0;
-	int descent = 0;
-    };
-    std::vector<LineBox> boxes (lines.size ());
-
-    for (size_t l = 0; l < lines.size (); l++) {
-	for (const char32_t cp : lines[l]) {
-	    FT_Face face = this->faceFor (cp);
-	    if (FT_Load_Char (face, cp, FT_LOAD_RENDER) != 0) {
-		continue;
-	    }
-	    boxes[l].width += face->glyph->advance.x >> 6;
-	    boxes[l].ascent = std::max (boxes[l].ascent, face->glyph->bitmap_top);
-	    boxes[l].descent
-		= std::max (boxes[l].descent, static_cast<int> (face->glyph->bitmap.rows) - face->glyph->bitmap_top);
+    const auto limitRows = [&] {
+	if (maxRows != 0 && lines.size () > maxRows) {
+	    lines.resize (maxRows);
+	    endWithEllipsis (lines.back (), m_text.ellipsis);
 	}
+    };
+    // a "\n" at the very end starts no new line
+    if (lines.size () > 1 && lines.back ().empty ()) {
+	lines.pop_back ();
     }
+    limitRows ();
 
-    // one line keeps its tight box; more stack a font line-height apart
-    const int lineHeight = std::max (1, static_cast<int> (m_ftFace->size->metrics.height >> 6));
-    int maxWidth = 1;
-    for (const auto& box : boxes) {
-	maxWidth = std::max (maxWidth, box.width);
+    std::vector<ShapedLine> result;
+    for (size_t l = 0; l < lines.size (); l++) {
+	ShapedLine shaped = this->shapeLine (lines[l]);
+	size_t over = 0;
+	if (maxWidth > 0) {
+	    for (over = 1; over < shaped.glyphs.size (); over++) {
+		const auto& glyph = shaped.glyphs[over];
+		if (glyph.pen + glyph.max.x > maxWidth && !isBlank (lines[l][glyph.cluster])) {
+		    break;
+		}
+	    }
+	}
+	if (over == 0 || over >= shaped.glyphs.size ()) {
+	    result.push_back (std::move (shaped));
+	    continue;
+	}
+
+	const size_t cluster = std::max<size_t> (shaped.glyphs[over].cluster, 1);
+	if (maxRows == 0 || l + 1 < maxRows) {
+	    size_t cutAt = cluster;
+	    for (size_t i = cluster; i-- > 0;) {
+		if (isBlank (lines[l][i])) {
+		    cutAt = i;
+		    break;
+		}
+	    }
+	    std::u32string rest = lines[l].substr (cutAt);
+	    rest.erase (0, rest.find_first_not_of (U" \t\r\n"));
+	    lines[l].resize (cutAt);
+	    trimEnd (lines[l]);
+	    lines.insert (lines.begin () + static_cast<std::ptrdiff_t> (l) + 1, rest);
+	    limitRows ();
+	    result.push_back (this->shapeLine (lines[l]));
+	    continue;
+	}
+
+	// the last row allowed is too long
+	std::u32string cut = lines[l].substr (0, cluster);
+	if (m_text.ellipsis) {
+	    for (size_t keep = cluster;; keep--) {
+		cut = lines[l].substr (0, keep);
+		endWithEllipsis (cut, true);
+		shaped = this->shapeLine (cut);
+		if (keep == 0 || shaped.max.x <= maxWidth) {
+		    break;
+		}
+	    }
+	} else {
+	    shaped = this->shapeLine (cut);
+	}
+	result.push_back (std::move (shaped));
+	break;
     }
-    const int glyphWidth = maxWidth;
-    int height = std::max (
-	1, lines.size () == 1 ? boxes[0].ascent + boxes[0].descent
-			      : boxes.front ().ascent + lineHeight * static_cast<int> (lines.size () - 1)
-		+ boxes.back ().descent
-    );
+    return result;
+}
+
+void CText::rebuildTextureFrom (const std::string& text) {
+    // Lays the lines out, then rasterizes every glyph into a single grayscale bitmap. Lines stack one font
+    // line-height apart and are aligned left, centre or right (horizontalalign) within the widest.
+    //
+    // Safe to call repeatedly: GL handles (texture, VAO, VBO) are reused when
+    // already allocated, so dynamic/scripted text can regenerate the glyph
+    // bitmap every time the rendered string changes without leaking.
+    const std::vector<ShapedLine> lines = this->layoutLines (text);
+
+    const int fontAscender = static_cast<int> (m_ftFace->size->metrics.ascender >> 6);
+    const int fontDescender = static_cast<int> (m_ftFace->size->metrics.descender >> 6);
+    const int lineStep
+	= std::max (1, static_cast<int> (m_ftFace->size->metrics.height >> 6) + static_cast<int> (m_text.spacing.y));
+    const int trailing = lineStep * (static_cast<int> (lines.size ()) - 1);
+
+    // the glyphs' box, y up from line 0's baseline; the width is the glyphs' too, not the pen's
+    int minX = 0, maxX = 1, widest = 0, top = 0, bottom = 0;
+    for (size_t l = 0; l < lines.size (); l++) {
+	const int drop = lineStep * static_cast<int> (l);
+	minX = std::min (minX, lines[l].min.x);
+	maxX = std::max (maxX, lines[l].max.x);
+	widest = std::max (widest, lines[l].max.x - lines[l].min.x);
+	top = std::max (top, lines[l].max.y - drop);
+	bottom = std::min (bottom, lines[l].min.y - drop);
+    }
+    const int glyphWidth = maxX - minX;
+    int height = std::max (1, top - bottom);
     std::vector<uint8_t> pixels (static_cast<size_t> (glyphWidth) * height, 0);
 
-    int baseline = boxes.front ().ascent;
-    for (size_t l = 0; l < lines.size (); l++, baseline += lineHeight) {
-	int penX = m_text.alignment == "left" ? 0
-	    : m_text.alignment == "right"     ? glyphWidth - boxes[l].width
-					      : (glyphWidth - boxes[l].width) / 2;
+    for (size_t l = 0; l < lines.size (); l++) {
+	const int baseline = top + lineStep * static_cast<int> (l);
+	const int slack = widest - (lines[l].max.x - lines[l].min.x);
+	const int lineX = (m_text.alignment == "left" ? 0 : m_text.alignment == "right" ? slack : slack / 2) - minX;
 
-	for (const char32_t cp : lines[l]) {
-	    FT_Face face = this->faceFor (cp);
-	    if (FT_Load_Char (face, cp, FT_LOAD_RENDER) != 0) {
+	for (const auto& glyph : lines[l].glyphs) {
+	    if (FT_Load_Glyph (glyph.face, glyph.index, FT_LOAD_RENDER) != 0) {
 		continue;
 	    }
 
-	    const auto& bmp = face->glyph->bitmap;
-	    const int originX = penX + face->glyph->bitmap_left;
-	    const int originY = baseline - face->glyph->bitmap_top;
+	    const auto& bmp = glyph.face->glyph->bitmap;
+	    const int originX = lineX + glyph.pen + glyph.offset.x + glyph.face->glyph->bitmap_left;
+	    const int originY = baseline - glyph.offset.y - glyph.face->glyph->bitmap_top;
 
 	    for (unsigned int row = 0; row < bmp.rows; ++row) {
 		for (unsigned int col = 0; col < bmp.width; ++col) {
@@ -490,8 +658,6 @@ void CText::rebuildTextureFrom (const std::string& text) {
 		    dst = std::max (dst, bmp.buffer[row * bmp.pitch + col]);
 		}
 	    }
-
-	    penX += face->glyph->advance.x >> 6;
 	}
     }
 
@@ -500,23 +666,21 @@ void CText::rebuildTextureFrom (const std::string& text) {
     // Match WE's vertical text anchoring (wallpaper64.exe FUN_140256f20 + FUN_140258050):
     // WE positions line 0's baseline from the primary face's metrics (ascender, descender,
     // height) rather than the string's tight glyph box, so strings without descenders or
-    // tall glyphs keep the font's baseline. blurCoverage/applyTextStyle pad symmetrically.
-    const float fontAscender = static_cast<float> (m_ftFace->size->metrics.ascender >> 6);
-    const float fontDescender = static_cast<float> (m_ftFace->size->metrics.descender >> 6);
-    const float lineStep = static_cast<float> (lineHeight);
-    const float trailingLines = static_cast<float> (lines.size () - 1);
-    float weBaselineY = (fontAscender - trailingLines * lineStep) * 0.5f;
+    // tall glyphs keep the font's baseline. applyTextStyle pads symmetrically.
+    float weBaselineY = static_cast<float> (fontAscender - trailing) * 0.5f;
     if (m_text.verticalalign == "top") {
-	weBaselineY = fontAscender;
+	weBaselineY = static_cast<float> (fontAscender);
     } else if (m_text.verticalalign == "bottom") {
-	weBaselineY = fontDescender - trailingLines * lineStep;
+	weBaselineY = static_cast<float> (fontDescender - trailing);
     }
-    const float ctextBaselineY = static_cast<float> (boxes.front ().ascent) - static_cast<float> (height) * 0.5f;
+    const float ctextBaselineY = static_cast<float> (top) - static_cast<float> (height) * 0.5f;
     m_verticalOffset = weBaselineY - ctextBaselineY;
-    m_weBufferHeight = (fontAscender - fontDescender) + trailingLines * lineStep;
-    m_bufferOffset = weBaselineY - (fontAscender - trailingLines * lineStep) * 0.5f;
-    perspectiveCoverage (pixels, width, height);
-    blurCoverage (pixels, width, height);
+    // WE's buffer runs from the ascender down one line height per line (the line gap is below the last
+    // descender), and further where a glyph sticks out
+    const int bufferTop = std::max (fontAscender, top);
+    const int bufferBottom = std::min (fontAscender - trailing - lineStep, bottom);
+    m_weBufferHeight = static_cast<float> (bufferTop - bufferBottom);
+    m_bufferOffset = weBaselineY - static_cast<float> (bufferTop + bufferBottom) * 0.5f;
 
     const bool useBlur = m_text.blur->value->getBool ();
     const bool useShadow = m_text.dropShadow->value->getBool ();
@@ -547,7 +711,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
     } else {
 	glTexImage2D (GL_TEXTURE_2D, 0, GL_RED, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, pixels.data ());
     }
-    // the raster is several times the size it is drawn at (computeEffectivePixelSize), and an audio
+    // the raster is several times the size it is drawn at (applyFontSize), and an audio
     // scale script now changes that size every frame: without mipmaps the minified glyphs shimmer
     glGenerateMipmap (GL_TEXTURE_2D);
     if (firstUpload) {
@@ -559,8 +723,14 @@ void CText::rebuildTextureFrom (const std::string& text) {
 
     m_textureSize = { width, height };
     m_quadSize = { static_cast<float> (width), static_cast<float> (height) };
-    // scripts' "size": the rendered text block, before scale (they fit backgrounds to it)
-    m_scriptSize.update (m_quadSize, DynamicValue::UpdateSource::Initialization);
+    // scripts' "size": WE's buffer, before scale (they fit backgrounds to it); the padding counts only for a
+    // text that needs the buffer (FUN_140258900)
+    m_scriptSize.update (
+	m_text.effectLayer != nullptr || m_text.colorBlendMode->value->getInt () != 0
+	    ? glm::vec2 (layerBufferSize ())
+	    : glm::vec2 (m_inkWidth, m_weBufferHeight),
+	DynamicValue::UpdateSource::Initialization
+    );
     m_lastRenderedText = text;
 
     uploadQuadVertices ();
@@ -586,12 +756,12 @@ void CText::buildShader (int blendMode) {
 	}
 	sLog.error ("CText '", m_text.name, "': colorBlendMode ", blendMode, " not available, drawn as normal");
     }
-    buildProgram (std::string ("#version 330 core\n#define BLENDED(c) (c)\n") + kFragmentShader);
+    buildProgram (std::string ("#version 330 core\n#define BLENDED(c, a) vec4(c, a)\n") + kFragmentShader);
 }
 
-bool CText::buildProgram (const std::string& fragment) {
-    GLuint vs = compileShader (GL_VERTEX_SHADER, kVertexShader);
-    GLuint fs = compileShader (GL_FRAGMENT_SHADER, fragment.c_str ());
+GLuint CText::linkProgram (const char* vertex, const char* fragment) {
+    GLuint vs = compileShader (GL_VERTEX_SHADER, vertex);
+    GLuint fs = compileShader (GL_FRAGMENT_SHADER, fragment);
     if (vs == 0 || fs == 0) {
 	if (vs) {
 	    glDeleteShader (vs);
@@ -599,24 +769,31 @@ bool CText::buildProgram (const std::string& fragment) {
 	if (fs) {
 	    glDeleteShader (fs);
 	}
-	return false;
+	return 0;
     }
 
-    m_program = glCreateProgram ();
-    glAttachShader (m_program, vs);
-    glAttachShader (m_program, fs);
-    glLinkProgram (m_program);
+    GLuint program = glCreateProgram ();
+    glAttachShader (program, vs);
+    glAttachShader (program, fs);
+    glLinkProgram (program);
     glDeleteShader (vs);
     glDeleteShader (fs);
 
     GLint status = GL_FALSE;
-    glGetProgramiv (m_program, GL_LINK_STATUS, &status);
+    glGetProgramiv (program, GL_LINK_STATUS, &status);
     if (status != GL_TRUE) {
 	char log[1024];
-	glGetProgramInfoLog (m_program, sizeof (log), nullptr, log);
+	glGetProgramInfoLog (program, sizeof (log), nullptr, log);
 	sLog.error ("CText program link failed: ", log);
-	glDeleteProgram (m_program);
-	m_program = 0;
+	glDeleteProgram (program);
+	return 0;
+    }
+    return program;
+}
+
+bool CText::buildProgram (const std::string& fragment) {
+    m_program = linkProgram (kVertexShader, fragment.c_str ());
+    if (m_program == 0) {
 	return false;
     }
 
@@ -629,9 +806,27 @@ bool CText::buildProgram (const std::string& fragment) {
     return true;
 }
 
-void CText::snapshotBackdrop () {
+glm::ivec4 CText::snapshotBackdrop (const glm::mat4& screen, const glm::vec2& half) {
     GLint viewport[4] = { 0, 0, 0, 0 };
     glGetIntegerv (GL_VIEWPORT, viewport);
+
+    // only the part of the screen under the text (the whole of it if a corner is behind the camera)
+    glm::vec2 low (1.0f), high (-1.0f);
+    for (const glm::vec2 corner : { glm::vec2 (-1, -1), glm::vec2 (1, -1), glm::vec2 (-1, 1), glm::vec2 (1, 1) }) {
+	const glm::vec4 clip = screen * glm::vec4 (corner * half, 0.0f, 1.0f);
+	if (clip.w <= 0.0f) {
+	    low = glm::vec2 (-1.0f);
+	    high = glm::vec2 (1.0f);
+	    break;
+	}
+	low = glm::min (low, glm::vec2 (clip) / clip.w);
+	high = glm::max (high, glm::vec2 (clip) / clip.w);
+    }
+    const glm::vec2 full (viewport[2], viewport[3]);
+    const glm::ivec2 from = glm::clamp (glm::floor ((low * 0.5f + 0.5f) * full) - 1.0f, glm::vec2 (0.0f), full);
+    const glm::ivec2 to = glm::clamp (glm::ceil ((high * 0.5f + 0.5f) * full) + 1.0f, glm::vec2 (0.0f), full);
+    const glm::ivec4 result (viewport[0], viewport[1], viewport[2], viewport[3]);
+
     GLint drawFbo = 0;
     glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
     GLint readFbo = 0;
@@ -642,8 +837,8 @@ void CText::snapshotBackdrop () {
     if (m_backdrop == 0) {
 	glGenTextures (1, &m_backdrop);
 	glBindTexture (GL_TEXTURE_2D, m_backdrop);
-	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     } else {
@@ -653,14 +848,13 @@ void CText::snapshotBackdrop () {
 	m_backdropSize = { viewport[2], viewport[3] };
 	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, viewport[2], viewport[3], 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
-    glCopyTexSubImage2D (GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], viewport[2], viewport[3]);
+    if (to.x > from.x && to.y > from.y) {
+	glCopyTexSubImage2D (
+	    GL_TEXTURE_2D, 0, from.x, from.y, viewport[0] + from.x, viewport[1] + from.y, to.x - from.x, to.y - from.y
+	);
+    }
     glBindFramebuffer (GL_READ_FRAMEBUFFER, readFbo);
-
-    glUniform1i (m_uBackdrop, 1);
-    glUniform4f (
-	m_uViewport, static_cast<float> (viewport[0]), static_cast<float> (viewport[1]),
-	static_cast<float> (viewport[2]), static_cast<float> (viewport[3])
-    );
+    return result;
 }
 
 void CText::uploadQuadVertices () {
@@ -725,22 +919,23 @@ void CText::render () {
 	}
     }
 
-    const unsigned int pixelSize = computeEffectivePixelSize ();
-    const bool styleDirty = m_lastBlur != m_text.blur->value->getBool ()
+    const float points = pointSize ();
+    const bool styleDirty = (m_text.limitWidth && m_lastMaxWidth != m_text.maxWidth->value->getFloat ())
+	|| m_lastBlur != m_text.blur->value->getBool ()
 	|| (m_lastBlur && m_lastBlurSize != m_text.blurSize->value->getFloat ())
 	|| m_lastDropShadow != m_text.dropShadow->value->getBool ()
 	|| (m_lastDropShadow
 	    && (m_lastDropShadowSize != m_text.dropShadowSize->value->getFloat ()
 		|| m_lastDropShadowOffset != m_text.dropShadowOffset->value->getVec2 ()));
-    if (pixelSize != m_lastPixelSize) {
-	m_lastPixelSize = pixelSize;
-	FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
+    if (points != m_lastPointSize) {
+	m_lastPointSize = points;
+	applyFontSize (m_ftFace);
 	rebuildTextureFrom (renderedText);
     } else if (renderedText != m_lastRenderedText || styleDirty) {
 	rebuildTextureFrom (renderedText);
     }
 
-    const glm::vec4 color = pulsed (m_text.color->value->getVec4 ());
+    const glm::vec4 color = m_text.color->value->getVec4 ();
     const float alpha = m_text.alpha->value->getFloat ();
     // text inside a group (clock widgets) takes the group's origin and scale
     const auto transform = this->resolveTransform (m_text);
@@ -763,8 +958,9 @@ void CText::render () {
 
     glm::mat4 model = glm::translate (glm::mat4 (1.0f), gl_origin);
     if (transform.angle != 0.0f) {
-	// CText's quad uses vflip=+y down on screen, so +angle tilts CCW on screen to match WE's angles.z
-	model = glm::rotate (model, transform.angle, glm::vec3 (0.0f, 0.0f, 1.0f));
+	// WE's angles.z turns counter-clockwise on screen; this space is y-down, so the sign flips, as in CImage
+	// (3195212886's title, 2734266359's handwriting)
+	model = glm::rotate (model, -transform.angle, glm::vec3 (0.0f, 0.0f, 1.0f));
     }
     model = glm::scale (model, scale);
     if (getScene ().getScene ().camera.projection.isPerspective) {
@@ -778,11 +974,14 @@ void CText::render () {
     const float shiftX = (m_text.alignment == "left" || m_text.alignment == "right")
 	? m_inkWidth * 0.5f * (m_text.alignment == "left" ? 1.0f : -1.0f)
 	: 0.0f;
+    const glm::mat4 view = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();
+    // where the centre of WE's text buffer lands on the screen
+    const glm::mat4 bufferToScreen = view * glm::translate (model, glm::vec3 (shiftX, m_bufferOffset, 0.0f));
     if (shiftX != 0.0f || m_verticalOffset != 0.0f) {
 	model = glm::translate (model, glm::vec3 (shiftX, m_verticalOffset, 0.0f));
     }
 
-    const glm::mat4 mvp = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt () * model;
+    const glm::mat4 mvp = view * model;
 
     glEnable (GL_BLEND);
     // a transparent overlay keeps premultiplied coverage (CPass::setupRenderFramebuffer)
@@ -797,7 +996,7 @@ void CText::render () {
 	: glm::vec4 (0.0f);
 
     if (m_effectLayer != nullptr) {
-	renderThroughEffects (glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor, shiftX);
+	renderThroughEffects (glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor, shiftX, bufferToScreen);
 #if !NDEBUG
 	glPopDebugGroup ();
 #endif /* DEBUG */
@@ -811,7 +1010,9 @@ void CText::render () {
     }
     glUseProgram (m_program);
     if (m_blendActive) {
-	snapshotBackdrop ();
+	const glm::vec4 viewport (snapshotBackdrop (mvp, m_quadSize * 0.5f));
+	glUniform1i (m_uBackdrop, 1);
+	glUniform4f (m_uViewport, viewport.x, viewport.y, viewport.z, viewport.w);
     }
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
     glUniform4f (m_uColor, color.r, color.g, color.b, color.a * alpha);
@@ -829,96 +1030,16 @@ void CText::render () {
 #endif /* DEBUG */
 }
 
-namespace {
-// a material pass's combo, the effect's override winning
-int comboOf (const MaterialPass& pass, const ImageEffectPassOverride* override, const char* name, int fallback) {
-    if (override != nullptr) {
-	if (const auto it = override->combos.find (name); it != override->combos.end ()) {
-	    return it->second;
-	}
-    }
-    const auto it = pass.combos.find (name);
-    return it != pass.combos.end () ? it->second : fallback;
-}
-
-const DynamicValue* constantOf (const ImageEffectPassOverride* override, const char* name) {
-    if (override == nullptr) {
-	return nullptr;
-    }
-    const auto it = override->constants.find (name);
-    return it != override->constants.end () && it->second ? it->second->value.get () : nullptr;
-}
-
-float floatOf (const ImageEffectPassOverride* override, const char* name, float fallback) {
-    const auto* value = constantOf (override, name);
-    return value != nullptr ? value->getFloat () : fallback;
-}
-
-glm::vec2 vec2Of (const ImageEffectPassOverride* override, const char* name, glm::vec2 fallback) {
-    const auto* value = constantOf (override, name);
-    return value != nullptr ? value->getVec2 () : fallback;
-}
-
-glm::vec3 vec3Of (const ImageEffectPassOverride* override, const char* name, glm::vec3 fallback) {
-    const auto* value = constantOf (override, name);
-    return value != nullptr ? value->getVec3 () : fallback;
-}
-
-float smoothstep (float edge0, float edge1, float x) {
-    const float t = std::clamp ((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-} // namespace
-
-bool CText::needsPasses (const ImageEffect& effect) {
-    const bool scriptedVisible = effect.visible->value->getScriptSource ().has_value ();
-    if ((!effect.visible->value->getBool () && !scriptedVisible) || effect.effect == nullptr) {
-	return false;
-    }
-    if (scriptedVisible) {
-	return true;
-    }
-    for (const auto& override : effect.passOverrides) {
-	for (const auto& [name, setting] : override->constants) {
-	    if (setting != nullptr && setting->value->getScriptSource ().has_value ()) {
-		return true;
-	    }
-	}
-    }
-
-    std::vector<const MaterialPass*> passes;
-    for (const auto& pass : effect.effect->passes) {
-	if (pass->material.has_value ()) {
-	    for (const auto& materialPass : (*pass->material)->passes) {
-		passes.push_back (materialPass.get ());
-	    }
-	}
-    }
-    if (passes.empty ()) {
-	return false;
-    }
-
-    const std::string& shader = passes.front ()->shader;
-    const auto* o = effect.passOverrides.empty () ? nullptr : effect.passOverrides.front ().get ();
-    if (shader.find ("blur_precise_gaussian") != std::string::npos) {
-	return passes.size () != 2;
-    }
-    if (shader == "effects/perspective") {
-	// vertex mode, or the older perspective.vert (3151551777's assets) with corner points, not edge insets
-	return passes.size () != 1 || comboOf (*passes.front (), o, "MODE", 0) != 0 || constantOf (o, "point0")
-	    || constantOf (o, "point1") || constantOf (o, "point2") || constantOf (o, "point3");
-    }
-    return shader != "effects/pulse";
-}
-
 glm::ivec2 CText::layerBufferSize () const {
     GLint limit = 8192;
     glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
-    const glm::ivec2 size (glm::round (glm::vec2 (m_inkWidth, m_weBufferHeight) + 2.0f * m_text.padding));
+    const glm::ivec2 size (glm::round (glm::vec2 (m_inkWidth, m_weBufferHeight) + 2.0f * glm::min (m_text.padding, 512.0f)));
     return glm::clamp (size, glm::ivec2 (1), glm::ivec2 (limit));
 }
 
-void CText::renderThroughEffects (const glm::vec4& color, const glm::vec4& shadowColor, const float shiftX) {
+void CText::renderThroughEffects (
+    const glm::vec4& color, const glm::vec4& shadowColor, const float shiftX, const glm::mat4& bufferToScreen
+) {
     const glm::ivec2 size = layerBufferSize ();
     if (size != glm::ivec2 (m_layerSource->getRealWidth (), m_layerSource->getRealHeight ())) {
 	m_layerSource->resize (size.x, size.y);
@@ -940,19 +1061,31 @@ void CText::renderThroughEffects (const glm::vec4& color, const glm::vec4& shado
 	glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f / half.x, 1.0f / half.y, 1.0f)), glm::vec3 (centre, 0.0f)
     );
 
+    if (m_backdropProgram == 0) {
+	m_backdropProgram = linkProgram (kBackdropVertexShader, kBackdropFragmentShader);
+    }
+    snapshotBackdrop (bufferToScreen, half);
+
     glBindFramebuffer (GL_FRAMEBUFFER, m_layerSource->getFramebuffer ());
     glViewport (0, 0, size.x, size.y);
     glColorMask (true, true, true, true);
-    GLfloat previousClearColor[4] = {};
-    glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
-    // the text's colour with no alpha around the glyphs, so an effect that filters rgb finds no dark rim
-    glClearColor (color.r, color.g, color.b, 0.0f);
-    glClear (GL_COLOR_BUFFER_BIT);
-    glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
     glDisable (GL_BLEND);
     glDisable (GL_DEPTH_TEST);
     glDisable (GL_CULL_FACE);
 
+    // WE starts the buffer as the screen behind the text with alpha 0 (FUN_140257c30), so what an effect
+    // spreads past the glyphs takes the background's colour, then blends the glyphs in, alpha included
+    glBindVertexArray (m_vao);
+    glUseProgram (m_backdropProgram);
+    glUniformMatrix4fv (
+	glGetUniformLocation (m_backdropProgram, "uScreen"), 1, GL_FALSE, glm::value_ptr (bufferToScreen)
+    );
+    glUniform2f (glGetUniformLocation (m_backdropProgram, "uHalf"), half.x, half.y);
+    glUniform1i (glGetUniformLocation (m_backdropProgram, "uBackdrop"), 1);
+    glDrawArrays (GL_TRIANGLE_STRIP, 0, 4);
+
+    glEnable (GL_BLEND);
+    glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram (m_program);
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
     glUniform4f (m_uColor, color.r, color.g, color.b, color.a);
@@ -960,273 +1093,11 @@ void CText::renderThroughEffects (const glm::vec4& color, const glm::vec4& shado
     glActiveTexture (GL_TEXTURE0);
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glUniform1i (m_uTexture, 0);
-    glBindVertexArray (m_vao);
     glDrawArrays (GL_TRIANGLES, 0, 6);
     glBindVertexArray (0);
+    glDisable (GL_BLEND);
 
     m_effectLayer->render ();
-}
-
-void CText::loadEffects () {
-    if (m_text.effectLayer == nullptr) {
-	return;
-    }
-    const auto& effects = m_text.effectLayer->effects;
-    m_effectPasses = std::ranges::any_of (effects, [] (const auto& effect) { return needsPasses (*effect); });
-    if (m_effectPasses) {
-	return;
-    }
-
-    for (const auto& effect : effects) {
-	if (!effect->visible->value->getBool () || !effect->effect) {
-	    continue;
-	}
-
-	// the material passes of the effect, each with the scene's override for it (in order)
-	std::vector<std::pair<const MaterialPass*, const ImageEffectPassOverride*>> passes;
-	size_t index = 0;
-	for (const auto& pass : effect->effect->passes) {
-	    if (!pass->material.has_value ()) {
-		continue;
-	    }
-	    for (const auto& materialPass : (*pass->material)->passes) {
-		const auto* override = index < effect->passOverrides.size () ? effect->passOverrides[index].get () : nullptr;
-		passes.emplace_back (materialPass.get (), override);
-		index++;
-	    }
-	}
-
-	if (passes.empty ()) {
-	    continue;
-	}
-
-	const std::string& shader = passes.front ().first->shader;
-
-	if (shader.find ("blur_precise_gaussian") != std::string::npos && passes.size () == 2) {
-	    // blur_precise: horizontal into a buffer, then vertical; g_Scale is in texels of the text's buffer
-	    const auto& [x, xOverride] = passes[0];
-	    const auto& [y, yOverride] = passes[1];
-	    m_blurs.push_back (Blur {
-		.kernel = comboOf (*x, xOverride, "KERNEL", 0),
-		.scale = { vec2Of (xOverride, "scale", glm::vec2 (1.0f)).x, vec2Of (yOverride, "scale", glm::vec2 (1.0f)).y },
-		.alpha = comboOf (*y, yOverride, "BLURALPHA", 1) != 0,
-	    });
-	} else if (shader == "effects/perspective" && passes.size () == 1) {
-	    const auto& [pass, o] = passes.front ();
-	    if (!m_blurs.empty ()) {
-		sLog.out ("CText '", m_text.name, "': perspective after a blur is drawn before it");
-	    }
-	    m_perspectives.push_back (Perspective {
-		.top = floatOf (o, "top", 0.0f),
-		.bottom = floatOf (o, "bottom", 0.0f),
-		.left = floatOf (o, "left", 0.0f),
-		.right = floatOf (o, "right", 0.0f),
-		.repeat = comboOf (*pass, o, "REPEAT", 1) != 0,
-	    });
-	} else if (shader == "effects/pulse") {
-	    const auto& [pass, o] = passes.front ();
-	    m_pulses.push_back (Pulse {
-		.audio = comboOf (*pass, o, "AUDIOPROCESSING", 0),
-		.blendMode = comboOf (*pass, o, "BLENDMODE", 9),
-		.color = comboOf (*pass, o, "PULSECOLOR", 1) != 0,
-		.alpha = comboOf (*pass, o, "PULSEALPHA", 0) != 0,
-		.speed = floatOf (o, "speed", 3.0f),
-		.phase = floatOf (o, "phase", 0.0f),
-		.amount = floatOf (o, "amount", 1.0f),
-		.power = floatOf (o, "power", 1.0f),
-		.bounds = vec2Of (o, "bounds", { 0.0f, 1.0f }),
-		.frequencyMin = floatOf (o, "frequencymin", 0.0f),
-		.frequencyMax = floatOf (o, "frequencymax", 1.0f),
-		.audioPower = floatOf (o, "audioexponent", 1.0f),
-		.audioAmount = floatOf (o, "audioamount", 1.0f),
-		.audioBounds = vec2Of (o, "audiobounds", { 0.5f, 1.0f }),
-		.tintLow = vec3Of (o, "tintlow", glm::vec3 (1.0f)),
-		.tintHigh = vec3Of (o, "tinthigh", glm::vec3 (1.0f)),
-	    });
-	    if (m_pulses.back ().blendMode != 9 && m_pulses.back ().blendMode != 0) {
-		sLog.out ("CText '", m_text.name, "': pulse blend mode ", m_pulses.back ().blendMode, " drawn as normal");
-	    }
-	}
-    }
-}
-
-void CText::perspectiveCoverage (std::vector<uint8_t>& pixels, int& width, int& height) {
-    if (m_perspectives.empty ()) {
-	return;
-    }
-
-    // WE draws the effect on its text buffer: advance width x font height, plus the padding on each side,
-    // centred on the object (m_verticalOffset is where this coverage sits inside it). The result replaces
-    // the coverage, so it is that buffer from here on, centred, with no extra offset
-    const int W = width + 2 * static_cast<int> (std::lround (m_text.padding.x));
-    const int H = std::max (1, static_cast<int> (std::lround (m_weBufferHeight)) + 2 * static_cast<int> (std::lround (m_text.padding.y)));
-    // the coverage's texel (x, y) is at buffer texel (x + ox, y + oy)
-    const float ox = (static_cast<float> (W) - static_cast<float> (width)) * 0.5f;
-    const float oy = (static_cast<float> (H) - static_cast<float> (height)) * 0.5f + m_verticalOffset;
-
-    std::vector<float> src (static_cast<size_t> (W) * H, 0.0f);
-    const auto sample = [&] (const std::vector<float>& in, float x, float y) -> float {
-	// linear filtering, texel centres at +0.5, zero outside (the buffer is cleared to transparent)
-	x -= 0.5f;
-	y -= 0.5f;
-	const int x0 = static_cast<int> (std::floor (x)), y0 = static_cast<int> (std::floor (y));
-	const float fx = x - x0, fy = y - y0;
-	const auto at = [&] (int px, int py) -> float {
-	    return px < 0 || py < 0 || px >= W || py >= H ? 0.0f : in[static_cast<size_t> (py) * W + px];
-	};
-	return (at (x0, y0) * (1 - fx) + at (x0 + 1, y0) * fx) * (1 - fy)
-	    + (at (x0, y0 + 1) * (1 - fx) + at (x0 + 1, y0 + 1) * fx) * fy;
-    };
-    for (int y = 0; y < height; y++) {
-	for (int x = 0; x < width; x++) {
-	    // whole-texel placement keeps the glyphs as sharp as before; a half texel goes to the sampler
-	    const float v = pixels[static_cast<size_t> (y) * width + x] / 255.0f;
-	    const float bx = x + ox, by = y + oy;
-	    const int ix = static_cast<int> (std::floor (bx)), iy = static_cast<int> (std::floor (by));
-	    const float fx = bx - ix, fy = by - iy;
-	    const auto add = [&] (int px, int py, float w) {
-		if (px >= 0 && py >= 0 && px < W && py < H) {
-		    src[static_cast<size_t> (py) * W + px] += v * w;
-		}
-	    };
-	    add (ix, iy, (1 - fx) * (1 - fy));
-	    add (ix + 1, iy, fx * (1 - fy));
-	    add (ix, iy + 1, (1 - fx) * fy);
-	    add (ix + 1, iy + 1, fx * fy);
-	}
-    }
-
-    std::vector<float> dst (src.size ());
-    for (const auto& p : m_perspectives) {
-	// shaders/effects/perspective.vert, MODE 0: per corner a texcoord and a weight q, interpolated
-	// as (uv * q, q) and divided per pixel. The four corners lie on a plane, so the bilinear
-	// interpolation here is the same as the two triangles' linear one
-	const glm::vec2 p3 (p.top, p.left), p2 (1 - p.top, p.right), p1 (1 - p.bottom, 1 - p.right), p0 (p.bottom, 1 - p.left);
-	const float ax = p2.x - p0.x, ay = p2.y - p0.y, bx = p3.x - p1.x, by = p3.y - p1.y;
-	const float cross = ax * by - ay * bx;
-	const float cy = p0.y - p1.y, cx = p0.x - p1.x;
-	const float s = (ax * cy - ay * cx) / cross;
-	const float t = (bx * cy - by * cx) / cross;
-	const float q0 = 1 / (1 - t), q1 = 1 / (1 - s), q2 = 1 / t, q3 = 1 / s;
-	const auto corner = [&] (float u, float v, float q) {
-	    glm::vec2 c (u - 0.5f, v - 0.5f);
-	    c.x *= 0.5f / (0.5f - (v >= 0.5f ? p.bottom : p.top));
-	    c.y *= 0.5f / (0.5f - (u >= 0.5f ? p.right : p.left));
-	    return glm::vec3 ((c + 0.5f) * q, q);
-	};
-	const glm::vec3 c00 = corner (0, 0, q3), c10 = corner (1, 0, q2), c01 = corner (0, 1, q0), c11 = corner (1, 1, q1);
-	for (int y = 0; y < H; y++) {
-	    const float v = (y + 0.5f) / H;
-	    for (int x = 0; x < W; x++) {
-		const float u = (x + 0.5f) / W;
-		const glm::vec3 h = glm::mix (glm::mix (c00, c10, u), glm::mix (c01, c11, u), v);
-		glm::vec2 tc = glm::vec2 (h) / h.z;
-		if (p.repeat) {
-		    tc -= glm::floor (tc);
-		}
-		dst[static_cast<size_t> (y) * W + x] = sample (src, tc.x * W, tc.y * H);
-	    }
-	}
-	std::swap (src, dst);
-    }
-
-    pixels.resize (src.size ());
-    for (size_t i = 0; i < src.size (); i++) {
-	pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (src[i], 0.0f, 1.0f) * 255.0f));
-    }
-    width = W;
-    height = H;
-    m_verticalOffset = 0.0f;
-}
-
-void CText::blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const {
-    if (m_blurs.empty ()) {
-	return;
-    }
-
-    // offsets (in texels, before the scale) and weights of common_blur.h's blur13a / blur7a / blur3a.
-    // The shader samples with linear filtering at these fractional offsets, so do the same
-    struct Tap {
-	float offset;
-	float weight;
-    };
-    static const std::vector<Tap> kernels[3] = {
-	{ { 0.0f, 0.1976406528809576f },
-	  { 1.4091998770852122f, 0.2959855056006557f },
-	  { -1.4091998770852122f, 0.2959855056006557f },
-	  { 3.2979348079914822f, 0.0935333619980593f },
-	  { -3.2979348079914822f, 0.0935333619980593f },
-	  { 5.2062900776825969f, 0.0116608059608062f },
-	  { -5.2062900776825969f, 0.0116608059608062f } },
-	{ { 2.3515644035337887f, 0.2028175528299753f },
-	  { 0.469433779698372f, 0.4044856614512112f },
-	  { -1.4091998770852121f, 0.3213933537319605f },
-	  { -3.0f, 0.0713034319868530f } },
-	{ { 1.0f, 0.25f }, { 0.0f, 0.5f }, { -1.0f, 0.25f } },
-    };
-
-    // grow the buffer so the blur has room to spread (WE's text buffer has 32 units of padding); the
-    // quad grows with it around the same centre, so the text stays where it was
-    int padX = 0, padY = 0;
-    for (const auto& blur : m_blurs) {
-	if (!blur.alpha) {
-	    continue; // BLURALPHA 0 keeps the alpha, and the colour is one colour: nothing to see
-	}
-	padX += static_cast<int> (std::ceil (5.21f * std::abs (blur.scale.x))) + 1;
-	padY += static_cast<int> (std::ceil (5.21f * std::abs (blur.scale.y))) + 1;
-    }
-    if (padX == 0 && padY == 0) {
-	return;
-    }
-
-    const int w = width + 2 * padX, h = height + 2 * padY;
-    std::vector<float> a (static_cast<size_t> (w) * h, 0.0f), b (a.size (), 0.0f);
-    for (int y = 0; y < height; y++) {
-	for (int x = 0; x < width; x++) {
-	    a[static_cast<size_t> (y + padY) * w + x + padX] = pixels[static_cast<size_t> (y) * width + x] / 255.0f;
-	}
-    }
-
-    // one direction: out[p] = sum weight * linear sample at p + offset * scale (zero outside)
-    const auto pass = [w, h] (const std::vector<float>& in, std::vector<float>& out, const std::vector<Tap>& taps,
-			      float scale, bool horizontal) {
-	const int n = horizontal ? w : h, lines = horizontal ? h : w;
-	for (int line = 0; line < lines; line++) {
-	    const auto at = [&] (int i) -> float {
-		if (i < 0 || i >= n) {
-		    return 0.0f;
-		}
-		return horizontal ? in[static_cast<size_t> (line) * w + i] : in[static_cast<size_t> (i) * w + line];
-	    };
-	    for (int i = 0; i < n; i++) {
-		float sum = 0.0f;
-		for (const auto& tap : taps) {
-		    const float position = static_cast<float> (i) + tap.offset * scale;
-		    const float floor = std::floor (position);
-		    const float fraction = position - floor;
-		    const int base = static_cast<int> (floor);
-		    sum += tap.weight * (at (base) * (1.0f - fraction) + at (base + 1) * fraction);
-		}
-		(horizontal ? out[static_cast<size_t> (line) * w + i] : out[static_cast<size_t> (i) * w + line]) = sum;
-	    }
-	}
-    };
-
-    for (const auto& blur : m_blurs) {
-	if (!blur.alpha) {
-	    continue;
-	}
-	const auto& taps = kernels[std::clamp (blur.kernel, 0, 2)];
-	pass (a, b, taps, blur.scale.x, true);
-	pass (b, a, taps, blur.scale.y, false);
-    }
-
-    pixels.assign (a.size (), 0);
-    for (size_t i = 0; i < a.size (); i++) {
-	pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (a[i], 0.0f, 1.0f) * 255.0f));
-    }
-    width = w;
-    height = h;
 }
 
 namespace {
@@ -1355,7 +1226,7 @@ void CText::applyTextStyle (
     pixels.assign (padded.size (), 0);
     if (useBlur) {
 	for (size_t i = 0; i < padded.size (); i++) {
-	    const float cov = smoothstep (-fgRadius, fgRadius, sdf[i]);
+	    const float cov = glm::smoothstep (-fgRadius, fgRadius, sdf[i]);
 	    pixels[i] = static_cast<uint8_t> (std::lround (std::clamp (cov, 0.0f, 1.0f) * 255.0f));
 	}
     } else {
@@ -1371,7 +1242,7 @@ void CText::applyTextStyle (
 		const float sd = sampleBilinear (
 		    sdf, w, h, static_cast<float> (x) - offset.x, static_cast<float> (y) - offset.y
 		);
-		const float cov = smoothstep (-shRadius, shRadius, sd);
+		const float cov = glm::smoothstep (-shRadius, shRadius, sd);
 		shadowPixels[static_cast<size_t> (y) * w + x]
 		    = static_cast<uint8_t> (std::lround (std::clamp (cov, 0.0f, 1.0f) * 255.0f));
 	    }
@@ -1380,47 +1251,4 @@ void CText::applyTextStyle (
 
     width = w;
     height = h;
-}
-
-glm::vec4 CText::pulsed (glm::vec4 color) const {
-    if (m_pulses.empty ()) {
-	return color;
-    }
-
-    const auto& spectrum = this->getScene ().getAudioContext ().getRecorder ().audio16;
-    const float time = static_cast<float> (this->getScene ().getTime ());
-
-    for (const auto& pulse : m_pulses) {
-	float value;
-	if (pulse.audio != 0) {
-	    // pulse.vert CreateAudioResponse; the recorder is mono, so left, right and both are the same
-	    const int lo = std::clamp (static_cast<int> (pulse.frequencyMin), 0, 15);
-	    const int hi = std::clamp (static_cast<int> (pulse.frequencyMax), lo, 15);
-	    float response = 0.0f;
-	    for (int i = lo; i <= hi; i++) {
-		response += spectrum[i];
-	    }
-	    response /= static_cast<float> (hi - lo + 1);
-	    response = smoothstep (pulse.audioBounds.x, pulse.audioBounds.y, response);
-	    value = std::clamp (std::pow (response, pulse.audioPower), 0.0f, 1.0f) * pulse.audioAmount;
-	} else {
-	    // pulse.frag with AUDIOPROCESSING 0 (its noise amount defaults to 0)
-	    const float wave = std::sin (time * pulse.speed + (pulse.phase - 1.57079632679f)) * 0.5f + 0.5f;
-	    value = std::pow (smoothstep (pulse.bounds.x, pulse.bounds.y, wave) * pulse.amount, pulse.power);
-	}
-
-	if (pulse.color) {
-	    const glm::vec3 low = glm::vec3 (color) * pulse.tintLow;
-	    const glm::vec3 high = glm::vec3 (color) * pulse.tintHigh;
-	    // BLENDMODE 9 = add (min (low + high, 1)); anything else as normal
-	    const glm::vec3 target = pulse.blendMode == 9 ? glm::min (low + high, glm::vec3 (1.0f)) : high;
-	    const glm::vec3 mixed = glm::mix (low, target, value);
-	    color = glm::vec4 (glm::max (mixed, glm::vec3 (0.0f)), color.a);
-	}
-	if (pulse.alpha) {
-	    color.a *= value;
-	}
-    }
-
-    return color;
 }

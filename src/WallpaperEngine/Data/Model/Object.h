@@ -674,6 +674,15 @@ struct TextData {
     /** Padding inside the bounding box (x, y). WE writes this either as a "x y" string or as a
      *  bare scalar meaning both axes; JsonExtensions::get<vec> accepts both forms. */
     glm::vec2 padding;
+    /** Extra texels after each glyph (x) and between lines (y) */
+    glm::vec2 spacing;
+    /** limitwidth / maxwidth: wraps lines longer than this many texels */
+    bool limitWidth;
+    UserSettingUniquePtr maxWidth;
+    /** limitrows / maxrows: draws at most this many lines, limituseellipsis ends a cut text with "…" */
+    bool limitRows;
+    int maxRows;
+    bool ellipsis;
     /** Text blur and drop-shadow styling (rendered in CText::rebuildTextureFrom) */
     UserSettingUniquePtr blur;
     UserSettingUniquePtr blurSize;
@@ -689,7 +698,6 @@ struct TextData {
      * CText draws the simple ones itself and runs the others through this layer (see CText::loadEffects)
      */
     std::unique_ptr<Image> effectLayer;
-    // TODO: PARSE LIMITS TOO!
 };
 
 class Text : public Object, public TextData {

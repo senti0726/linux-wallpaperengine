@@ -57,9 +57,11 @@ private:
     // every time the rendered text changes.
     void rebuildTextureFrom (const std::string& text);
     void buildShader (int blendMode);
+    static GLuint linkProgram (const char* vertex, const char* fragment);
     bool buildProgram (const std::string& fragment);
     // copies the bound framebuffer into m_backdrop for a colorBlendMode other than normal
-    void snapshotBackdrop ();
+    // (its part under a quad of the given half size; texture unit 1). Returns the viewport
+    glm::ivec4 snapshotBackdrop (const glm::mat4& screen, const glm::vec2& half);
     void uploadQuadVertices ();
 
     // setup() helpers (kept small to keep the setup flow linear).
@@ -68,47 +70,37 @@ private:
     /** a script set thisLayer.font: swap m_ftFace, keep the old one if the new font can't load */
     void switchFont (const std::string& path);
     bool loadSystemFont ();
-    unsigned int computeEffectivePixelSize () const;
+    /** the text's size in points at 300 dpi */
+    [[nodiscard]] float pointSize () const;
+    void applyFontSize (FT_Face face) const;
+
+    /** one glyph as harfbuzz placed it, texels, y up from the line's baseline */
+    struct ShapedGlyph {
+	FT_Face face = nullptr;
+	unsigned int index = 0;
+	/** which code point of the line it comes from */
+	size_t cluster = 0;
+	int pen = 0;
+	glm::ivec2 offset = { 0, 0 };
+	glm::ivec2 min = { 0, 0 }, max = { 0, 0 };
+    };
+    struct ShapedLine {
+	std::vector<ShapedGlyph> glyphs;
+	/** the glyphs' box, the line's start and baseline included */
+	glm::ivec2 min = { 0, 0 }, max = { 0, 0 };
+    };
+    ShapedLine shapeLine (const std::u32string& line);
+    /** the lines WE draws: broken at "\n" and by limitwidth, cut by limitrows */
+    std::vector<ShapedLine> layoutLines (const std::string& text);
     void initScriptLayer ();
 
-    // The effects WE runs on the text's buffer that CText draws: a gaussian blur (blur_precise:
-    // 3326873240's date and weekday) and pulse (brightness with the music). Both act on a single
-    // colour times the glyph coverage, so the blur is done on the coverage when the text changes and
-    // the pulse is a colour per frame, with no extra passes. A text with any other effect runs all of them
-    // as an image's passes instead (m_effectLayer).
-    struct Blur {
-	int kernel = 0; // 0 = 13 taps, 1 = 7, 2 = 3 (the KERNEL combo)
-	glm::vec2 scale = { 1.0f, 1.0f };
-	bool alpha = true;
-    };
-    struct Pulse {
-	int audio = 0; // AUDIOPROCESSING: 0 = a sine over time, 1/2/3 = the spectrum
-	int blendMode = 9;
-	bool color = true;
-	bool alpha = false;
-	float speed = 3.0f, phase = 0.0f, amount = 1.0f, power = 1.0f;
-	glm::vec2 bounds = { 0.0f, 1.0f };
-	float frequencyMin = 0.0f, frequencyMax = 1.0f, audioPower = 1.0f, audioAmount = 1.0f;
-	glm::vec2 audioBounds = { 0.5f, 1.0f };
-	glm::vec3 tintLow = glm::vec3 (1.0f), tintHigh = glm::vec3 (1.0f);
-    };
-    // effects/perspective (UV mode): a homography of the text's buffer, which in WE is the line's
-    // advance width x (ascender - descender) plus `padding` on each side (2734266359's clock: 526 x 164)
-    struct Perspective {
-	float top = 0.0f, bottom = 0.0f, left = 0.0f, right = 0.0f;
-	bool repeat = true;
-    };
-    void loadEffects ();
-    /** an effect the structs above can't reproduce: all of the text's effects then run as real passes */
-    [[nodiscard]] static bool needsPasses (const ImageEffect& effect);
     /** draws the text into m_layerSource and the effect layer onto the scene */
-    void renderThroughEffects (const glm::vec4& color, const glm::vec4& shadowColor, float shiftX);
-    void perspectiveCoverage (std::vector<uint8_t>& pixels, int& width, int& height);
-    void blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const;
+    void renderThroughEffects (
+	const glm::vec4& color, const glm::vec4& shadowColor, float shiftX, const glm::mat4& bufferToScreen
+    );
     void applyTextStyle (
 	std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels
     ) const;
-    [[nodiscard]] glm::vec4 pulsed (glm::vec4 color) const;
     /** set when the effects run as passes, on a buffer the size of WE's own text buffer */
     bool m_effectPasses = false;
     std::unique_ptr<CImage> m_effectLayer;
@@ -116,15 +108,11 @@ private:
     /** the centre of WE's text buffer below the origin, texels (0 for a vertically centred text) */
     float m_bufferOffset = 0.0f;
     [[nodiscard]] glm::ivec2 layerBufferSize () const;
-    std::vector<Blur> m_blurs;
-    std::vector<Perspective> m_perspectives;
-    std::vector<Pulse> m_pulses;
-    /** the object's scale when it was set up: the raster size follows it, not the per-frame scale
-     *  (audio scale scripts change that every frame, and re-rasterizing then would cost a lot) */
 
     const Text& m_text;
     std::string m_lastRenderedText;
-    unsigned int m_lastPixelSize = 0;
+    float m_lastPointSize = 0.0f;
+    float m_lastMaxWidth = 0.0f;
     bool m_lastBlur = false;
     float m_lastBlurSize = 0.0f;
     bool m_lastDropShadow = false;
@@ -154,6 +142,7 @@ private:
     int m_programBlendMode = 0;
     bool m_blendActive = false;
     GLuint m_backdrop = 0;
+    GLuint m_backdropProgram = 0;
     glm::ivec2 m_backdropSize = { 0, 0 };
     GLint m_uBackdrop = -1;
     GLint m_uViewport = -1;
@@ -163,7 +152,7 @@ private:
     DynamicValue m_scriptSize = DynamicValue (glm::vec2 (0.0f));
     float m_inkWidth = 0.0f;
     float m_verticalOffset = 0.0f;
-    /** WE's text buffer height before padding (perspectiveCoverage) */
+    /** WE's text buffer height before padding */
     float m_weBufferHeight = 0.0f;
 
     bool m_valid = false;

@@ -21,7 +21,9 @@
 #include "WallpaperEngine/Data/Model/Object.h"
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Render/CFBO.h"
 #include "WallpaperEngine/Render/Camera.h"
+#include "WallpaperEngine/Render/Objects/CImage.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 
@@ -127,6 +129,27 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
     this->registerProperty ("dropshadowopacity", *text.dropShadowOpacity->value);
     this->registerProperty ("dropshadowsize", *text.dropShadowSize->value);
     this->registerProperty ("pointSize", *text.pointSize->value);
+
+    // scripts on the effects, as CImage registers its own (3589454154 fades its clock in with opacity's alpha)
+    if (text.effectLayer != nullptr) {
+	const auto& effects = text.effectLayer->effects;
+	for (std::size_t e = 0; e < effects.size (); e++) {
+	    const std::string prefix = "effects[" + std::to_string (e) + "].";
+	    if (effects[e]->visible->value->getScriptSource ().has_value ()) {
+		this->registerProperty (prefix + "visible", *effects[e]->visible->value);
+	    }
+	    const auto& overrides = effects[e]->passOverrides;
+	    for (std::size_t p = 0; p < overrides.size (); p++) {
+		for (const auto& [name, setting] : overrides[p]->constants) {
+		    if (setting != nullptr && setting->value->getScriptSource ().has_value ()) {
+			this->registerProperty (
+			    prefix + "passes[" + std::to_string (p) + "]." + name, *setting->value
+			);
+		    }
+		}
+	    }
+	}
+    }
 }
 
 CText::~CText () {
@@ -183,13 +206,24 @@ void CText::setup () {
     m_lastPixelSize = computeEffectivePixelSize ();
     FT_Set_Pixel_Sizes (m_ftFace, 0, static_cast<FT_UInt> (m_lastPixelSize));
 
-    buildShader (m_text.colorBlendMode->value->getInt ());
+    // with effect passes the layer's own last pass does the blending
+    buildShader (m_effectPasses ? 0 : m_text.colorBlendMode->value->getInt ());
     // Scripted text may have an empty placeholder; use a single space so the
     // glyph texture has non-zero dimensions until the script produces a value.
     rebuildTextureFrom (text.empty () ? std::string (" ") : text);
 
 
     m_valid = m_texture != 0 && m_program != 0 && m_vao != 0;
+
+    if (m_valid && m_effectPasses) {
+	const glm::ivec2 size = layerBufferSize ();
+	m_layerSource = this->getScene ().create (
+	    "_rt_textLayer_" + std::to_string (this->getId ()), TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0f,
+	    size, size
+	);
+	m_effectLayer = std::make_unique<CImage> (this->getScene (), *m_text.effectLayer);
+	m_effectLayer->setup ();
+    }
 }
 
 bool CText::initFreeType () {
@@ -480,6 +514,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
     const float ctextBaselineY = static_cast<float> (boxes.front ().ascent) - static_cast<float> (height) * 0.5f;
     m_verticalOffset = weBaselineY - ctextBaselineY;
     m_weBufferHeight = (fontAscender - fontDescender) + trailingLines * lineStep;
+    m_bufferOffset = weBaselineY - (fontAscender - trailingLines * lineStep) * 0.5f;
     perspectiveCoverage (pixels, width, height);
     blurCoverage (pixels, width, height);
 
@@ -757,6 +792,18 @@ void CText::render () {
 	glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
 
+    const glm::vec4 shadowColor = m_text.dropShadow->value->getBool ()
+	? glm::vec4 (m_text.dropShadowColor->value->getVec3 (), m_text.dropShadowOpacity->value->getFloat ())
+	: glm::vec4 (0.0f);
+
+    if (m_effectLayer != nullptr) {
+	renderThroughEffects (glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor, shiftX);
+#if !NDEBUG
+	glPopDebugGroup ();
+#endif /* DEBUG */
+	return;
+    }
+
     if (const int blendMode = m_text.colorBlendMode->value->getInt (); blendMode != m_programBlendMode) {
 	glDeleteProgram (m_program);
 	m_program = 0;
@@ -768,9 +815,6 @@ void CText::render () {
     }
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
     glUniform4f (m_uColor, color.r, color.g, color.b, color.a * alpha);
-    const glm::vec4 shadowColor = m_text.dropShadow->value->getBool ()
-	? glm::vec4 (m_text.dropShadowColor->value->getVec3 (), m_text.dropShadowOpacity->value->getFloat ())
-	: glm::vec4 (0.0f);
     glUniform4f (m_uShadowColor, shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a);
 
     glActiveTexture (GL_TEXTURE0);
@@ -826,8 +870,114 @@ float smoothstep (float edge0, float edge1, float x) {
 }
 } // namespace
 
+bool CText::needsPasses (const ImageEffect& effect) {
+    const bool scriptedVisible = effect.visible->value->getScriptSource ().has_value ();
+    if ((!effect.visible->value->getBool () && !scriptedVisible) || effect.effect == nullptr) {
+	return false;
+    }
+    if (scriptedVisible) {
+	return true;
+    }
+    for (const auto& override : effect.passOverrides) {
+	for (const auto& [name, setting] : override->constants) {
+	    if (setting != nullptr && setting->value->getScriptSource ().has_value ()) {
+		return true;
+	    }
+	}
+    }
+
+    std::vector<const MaterialPass*> passes;
+    for (const auto& pass : effect.effect->passes) {
+	if (pass->material.has_value ()) {
+	    for (const auto& materialPass : (*pass->material)->passes) {
+		passes.push_back (materialPass.get ());
+	    }
+	}
+    }
+    if (passes.empty ()) {
+	return false;
+    }
+
+    const std::string& shader = passes.front ()->shader;
+    const auto* o = effect.passOverrides.empty () ? nullptr : effect.passOverrides.front ().get ();
+    if (shader.find ("blur_precise_gaussian") != std::string::npos) {
+	return passes.size () != 2;
+    }
+    if (shader == "effects/perspective") {
+	// vertex mode, or the older perspective.vert (3151551777's assets) with corner points, not edge insets
+	return passes.size () != 1 || comboOf (*passes.front (), o, "MODE", 0) != 0 || constantOf (o, "point0")
+	    || constantOf (o, "point1") || constantOf (o, "point2") || constantOf (o, "point3");
+    }
+    return shader != "effects/pulse";
+}
+
+glm::ivec2 CText::layerBufferSize () const {
+    GLint limit = 8192;
+    glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
+    const glm::ivec2 size (glm::round (glm::vec2 (m_inkWidth, m_weBufferHeight) + 2.0f * m_text.padding));
+    return glm::clamp (size, glm::ivec2 (1), glm::ivec2 (limit));
+}
+
+void CText::renderThroughEffects (const glm::vec4& color, const glm::vec4& shadowColor, const float shiftX) {
+    const glm::ivec2 size = layerBufferSize ();
+    if (size != glm::ivec2 (m_layerSource->getRealWidth (), m_layerSource->getRealHeight ())) {
+	m_layerSource->resize (size.x, size.y);
+	m_effectLayer->resizeLayer (size);
+    }
+
+    const auto& layer = *m_text.effectLayer;
+    constexpr auto source = DynamicValue::UpdateSource::Initialization;
+    layer.origin->value->update (m_text.origin->value->getVec3 (), source);
+    layer.scale->value->update (m_text.groupScale->value->getVec3 (), source);
+    layer.angles->value->update (m_text.groupAngles->value->getVec3 (), source);
+    m_effectLayer->setLayerOffset ({ shiftX, -m_bufferOffset });
+
+    // the glyph quad into the buffer, texel on texel (the coverage can be odd where the buffer is even)
+    const glm::vec2 half = glm::vec2 (size) * 0.5f;
+    const glm::vec2 corner = glm::round (half + glm::vec2 (0.0f, m_verticalOffset - m_bufferOffset) - m_quadSize * 0.5f);
+    const glm::vec2 centre = corner + m_quadSize * 0.5f - half;
+    const glm::mat4 mvp = glm::translate (
+	glm::scale (glm::mat4 (1.0f), glm::vec3 (1.0f / half.x, 1.0f / half.y, 1.0f)), glm::vec3 (centre, 0.0f)
+    );
+
+    glBindFramebuffer (GL_FRAMEBUFFER, m_layerSource->getFramebuffer ());
+    glViewport (0, 0, size.x, size.y);
+    glColorMask (true, true, true, true);
+    GLfloat previousClearColor[4] = {};
+    glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
+    // the text's colour with no alpha around the glyphs, so an effect that filters rgb finds no dark rim
+    glClearColor (color.r, color.g, color.b, 0.0f);
+    glClear (GL_COLOR_BUFFER_BIT);
+    glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+    glDisable (GL_BLEND);
+    glDisable (GL_DEPTH_TEST);
+    glDisable (GL_CULL_FACE);
+
+    glUseProgram (m_program);
+    glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
+    glUniform4f (m_uColor, color.r, color.g, color.b, color.a);
+    glUniform4f (m_uShadowColor, shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a);
+    glActiveTexture (GL_TEXTURE0);
+    glBindTexture (GL_TEXTURE_2D, m_texture);
+    glUniform1i (m_uTexture, 0);
+    glBindVertexArray (m_vao);
+    glDrawArrays (GL_TRIANGLES, 0, 6);
+    glBindVertexArray (0);
+
+    m_effectLayer->render ();
+}
+
 void CText::loadEffects () {
-    for (const auto& effect : m_text.effects) {
+    if (m_text.effectLayer == nullptr) {
+	return;
+    }
+    const auto& effects = m_text.effectLayer->effects;
+    m_effectPasses = std::ranges::any_of (effects, [] (const auto& effect) { return needsPasses (*effect); });
+    if (m_effectPasses) {
+	return;
+    }
+
+    for (const auto& effect : effects) {
 	if (!effect->visible->value->getBool () || !effect->effect) {
 	    continue;
 	}
@@ -863,15 +1013,6 @@ void CText::loadEffects () {
 	    });
 	} else if (shader == "effects/perspective" && passes.size () == 1) {
 	    const auto& [pass, o] = passes.front ();
-	    if (comboOf (*pass, o, "MODE", 0) != 0) {
-		sLog.out ("CText '", m_text.name, "': perspective vertex mode is not drawn on text");
-		continue;
-	    }
-	    // older perspective.vert (3151551777's assets) takes four corner points instead of the edge insets
-	    if (constantOf (o, "point0") || constantOf (o, "point1") || constantOf (o, "point2") || constantOf (o, "point3")) {
-		sLog.out ("CText '", m_text.name, "': four-point perspective is not drawn on text");
-		continue;
-	    }
 	    if (!m_blurs.empty ()) {
 		sLog.out ("CText '", m_text.name, "': perspective after a blur is drawn before it");
 	    }
@@ -905,8 +1046,6 @@ void CText::loadEffects () {
 	    if (m_pulses.back ().blendMode != 9 && m_pulses.back ().blendMode != 0) {
 		sLog.out ("CText '", m_text.name, "': pulse blend mode ", m_pulses.back ().blendMode, " drawn as normal");
 	    }
-	} else {
-	    sLog.out ("CText '", m_text.name, "': effect ", shader, " is not drawn on text");
 	}
     }
 }

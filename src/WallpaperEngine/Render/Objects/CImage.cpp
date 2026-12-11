@@ -176,7 +176,8 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     // scripts on an effect's constantshadervalues (3263183365's day/night blend: multiply, multiply2, multiply3
     // each return a 0-1 weight from engine.timeOfDay). Never loaded before, so the constants stayed at their
     // editor values. The passes bind the uniforms to these same DynamicValues, so running the script is enough
-    for (std::size_t e = 0; e < image.effects.size (); e++) {
+    // (a text's effect layer leaves them to its text: thisLayer is the text)
+    for (std::size_t e = 0; e < image.effects.size () && !image.textLayer; e++) {
 	if (image.effects[e]->visible->value->getScriptSource ().has_value ()) {
 	    this->registerProperty ("effects[" + std::to_string (e) + "].visible", *image.effects[e]->visible->value);
 	}
@@ -333,14 +334,17 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     const TextureFormat layerFormat
 	= this->getScene ().getScene ().hdr ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888;
 
-    this->m_currentMainFBO = this->m_mainFBO = scene.create (
+    const auto mainFBO = scene.create (
 	nameA.str (), layerFormat, this->m_texture->getFlags (), 1, { layerSize.x, layerSize.y },
 	{ layerSize.x, layerSize.y }
     );
-    this->m_currentSubFBO = this->m_subFBO = scene.create (
+    const auto subFBO = scene.create (
 	nameB.str (), layerFormat, this->m_texture->getFlags (), 1, { layerSize.x, layerSize.y },
 	{ layerSize.x, layerSize.y }
     );
+    this->m_currentMainFBO = this->m_mainFBO = mainFBO;
+    this->m_currentSubFBO = this->m_subFBO = subFBO;
+    this->m_layerSizedFBOs = { { mainFBO, 1.0f }, { subFBO, 1.0f } };
 
     // build a list of vertices, these might need some change later (or maybe invert the camera)
     GLfloat sceneSpacePosition[] = { this->m_pos.x, this->m_pos.y, 0.0f, this->m_pos.x, this->m_pos.w, 0.0f,
@@ -1362,7 +1366,9 @@ void CImage::setup () {
 
 	    // create all the fbos for this effect
 	    for (const auto& fbo : cur->effect->fbos) {
-		fboProvider->create (*fbo, this->m_texture->getFlags (), this->getSize ());
+		this->m_layerSizedFBOs.emplace_back (
+		    fboProvider->create (*fbo, this->m_texture->getFlags (), this->getSize ()), fbo->scale
+		);
 	    }
 
 	    // TODO: MAKE USE OF ZIP OPERATOR IN BOOST? WAY OVERKILL JUST FOR THIS...
@@ -1438,7 +1444,7 @@ void CImage::setup () {
 	}
     }
 
-    if (!debug.baseOnly) {
+    if (!debug.baseOnly && !this->m_image.textLayer) {
 	const auto magentaCompositeTint = findMagentaCompositeTint (this->m_image, debug.skipEffects);
 	if (magentaCompositeTint.has_value ()) {
 	    auto tintOverride = std::make_unique<ImageEffectPassOverride> (ImageEffectPassOverride {
@@ -1853,6 +1859,14 @@ void CImage::render () {
 #endif /* DEBUG */
 }
 
+void CImage::resizeLayer (const glm::vec2& size) {
+    for (const auto& [fbo, scale] : this->m_layerSizedFBOs) {
+	fbo->resize (
+	    std::max (1u, static_cast<uint32_t> (size.x / scale)), std::max (1u, static_cast<uint32_t> (size.y / scale))
+	);
+    }
+}
+
 bool CImage::drawsChildren () const {
     return this->m_initialized && !this->m_zeroSize && this->m_image.model->passthrough
 	&& this->getImage ().visible->value->getBool ()
@@ -2211,7 +2225,8 @@ void CImage::updateScreenSpacePosition () {
     glm::mat4 mvp = (coversScreen ? camera.getCanvasProjection () : camera.getProjection ()) * camera.getLookAt () * rotModel;
 
     // Apply parallax displacement if enabled
-    if (this->getScene ().getScene ().camera.parallax.enabled
+    // (not a text's effect layer: CText doesn't move texts with the mouse)
+    if (this->getScene ().getScene ().camera.parallax.enabled && !this->getImage ().textLayer
 	&& !this->getScene ().getContext ().getApp ().getContext ().settings.mouse.disableparallax) {
 	const double parallaxAmount = this->getScene ().getScene ().camera.parallax.amount->value->getFloat ();
 	const glm::vec2 depth = this->getImage ().parallaxDepth->value->getVec2 ();

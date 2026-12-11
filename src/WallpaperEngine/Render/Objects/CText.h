@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -21,8 +22,13 @@ namespace WallpaperEngine::Render::Wallpapers {
 class CScene;
 }
 
+namespace WallpaperEngine::Render {
+class CFBO;
+}
+
 namespace WallpaperEngine::Render::Objects {
 using namespace WallpaperEngine::Data::Model;
+class CImage;
 
 /**
  * Phase 1 text renderer.
@@ -68,7 +74,8 @@ private:
     // The effects WE runs on the text's buffer that CText draws: a gaussian blur (blur_precise:
     // 3326873240's date and weekday) and pulse (brightness with the music). Both act on a single
     // colour times the glyph coverage, so the blur is done on the coverage when the text changes and
-    // the pulse is a colour per frame, with no extra passes. Other effects are logged, not drawn.
+    // the pulse is a colour per frame, with no extra passes. A text with any other effect runs all of them
+    // as an image's passes instead (m_effectLayer).
     struct Blur {
 	int kernel = 0; // 0 = 13 taps, 1 = 7, 2 = 3 (the KERNEL combo)
 	glm::vec2 scale = { 1.0f, 1.0f };
@@ -92,12 +99,23 @@ private:
 	bool repeat = true;
     };
     void loadEffects ();
+    /** an effect the structs above can't reproduce: all of the text's effects then run as real passes */
+    [[nodiscard]] static bool needsPasses (const ImageEffect& effect);
+    /** draws the text into m_layerSource and the effect layer onto the scene */
+    void renderThroughEffects (const glm::vec4& color, const glm::vec4& shadowColor, float shiftX);
     void perspectiveCoverage (std::vector<uint8_t>& pixels, int& width, int& height);
     void blurCoverage (std::vector<uint8_t>& pixels, int& width, int& height) const;
     void applyTextStyle (
 	std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels
     ) const;
     [[nodiscard]] glm::vec4 pulsed (glm::vec4 color) const;
+    /** set when the effects run as passes, on a buffer the size of WE's own text buffer */
+    bool m_effectPasses = false;
+    std::unique_ptr<CImage> m_effectLayer;
+    std::shared_ptr<CFBO> m_layerSource;
+    /** the centre of WE's text buffer below the origin, texels (0 for a vertically centred text) */
+    float m_bufferOffset = 0.0f;
+    [[nodiscard]] glm::ivec2 layerBufferSize () const;
     std::vector<Blur> m_blurs;
     std::vector<Perspective> m_perspectives;
     std::vector<Pulse> m_pulses;

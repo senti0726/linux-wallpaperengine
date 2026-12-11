@@ -137,6 +137,8 @@ struct ImageData {
     bool shapeQuad = false;
     /** a passthrough (compose) layer copies the scene under it first; false starts from transparent black */
     bool copyBackground = true;
+    /** TextData::effectLayer: the text object it belongs to owns the scripts and the placement */
+    bool textLayer = false;
 };
 
 class Image : public Object, public ImageData {
@@ -682,8 +684,11 @@ struct TextData {
     UserSettingUniquePtr dropShadowSize;
     /** colorBlendMode, as on images (0 = normal; CText blends against a copy of the framebuffer) */
     UserSettingUniquePtr colorBlendMode;
-    /** The effects on the text (CText draws the blur and pulse ones, see there) */
-    std::vector<ImageEffectUniquePtr> effects;
+    /**
+     * The effects on the text, held by an image layer that can run them on the drawn text. nullptr = none.
+     * CText draws the simple ones itself and runs the others through this layer (see CText::loadEffects)
+     */
+    std::unique_ptr<Image> effectLayer;
     // TODO: PARSE LIMITS TOO!
 };
 

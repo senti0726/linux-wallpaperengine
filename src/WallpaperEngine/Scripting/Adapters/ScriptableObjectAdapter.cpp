@@ -205,7 +205,7 @@ static JSValue effect_get (JSContext* ctx, JSValueConst, int argc, JSValueConst*
     if (const auto* image = dynamic_cast<const Image*> (&object)) {
 	effects = &image->effects;
     } else if (const auto* text = dynamic_cast<const Text*> (&object)) {
-	effects = &text->effects;
+	effects = text->effectLayer == nullptr ? nullptr : &text->effectLayer->effects;
     }
     if (effects == nullptr || argc < 1) {
 	return JS_NULL;

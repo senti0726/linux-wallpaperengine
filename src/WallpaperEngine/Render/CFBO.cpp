@@ -91,6 +91,30 @@ CFBO::~CFBO () {
     glDeleteFramebuffers (1, &this->m_framebuffer);
 }
 
+void CFBO::resize (const uint32_t width, const uint32_t height) {
+    glBindTexture (GL_TEXTURE_2D, this->m_texture);
+    if (this->m_format == TextureFormat_RGBA16161616f) {
+	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    } else {
+	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    }
+
+    // in place: the passes' resolution uniforms point at it
+    this->m_resolution = { width, height, width, height };
+    for (const auto& frame : this->m_frames) {
+	frame->width1 = frame->width2 = static_cast<float> (width);
+	frame->height1 = frame->height2 = static_cast<float> (height);
+    }
+
+    GLfloat previousClearColor[4] = {};
+    glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
+    glBindFramebuffer (GL_FRAMEBUFFER, this->m_framebuffer);
+    glColorMask (true, true, true, true);
+    glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+    glClear (GL_COLOR_BUFFER_BIT);
+    glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+}
+
 const std::string& CFBO::getName () const { return this->m_name; }
 
 const float& CFBO::getScale () const { return this->m_scale; }

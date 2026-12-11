@@ -7,6 +7,7 @@
 #include "TextureParser.h"
 #include "UserSettingParser.h"
 #include "WallpaperEngine/Data/Builders/ColorBuilder.h"
+#include "WallpaperEngine/Data/Builders/UserSettingBuilder.h"
 #include "WallpaperEngine/Data/Model/Object.h"
 #include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -162,6 +163,64 @@ LightUniquePtr ObjectParser::parseLight (const JSON& it, const Project& project,
 
 TextUniquePtr ObjectParser::parseText (const JSON& it, const Project& project, ObjectData base) {
     const auto& effects = it.optional ("effects");
+    std::unique_ptr<Image> effectLayer = nullptr;
+
+    if (effects.has_value () && !effects->empty ()) {
+	using Builders::UserSettingBuilder;
+	// its transform values are copies: CText refreshes them from the text every frame
+	ObjectData layer {
+	    .id = base.id,
+	    .name = base.name,
+	    .dependencies = {},
+	    .parent = base.parent,
+	    .attachment = base.attachment,
+	    .origin = UserSettingBuilder::fromValue (base.origin->value->getVec3 ()),
+	    .groupScale = UserSettingBuilder::fromValue (glm::vec3 (1.0f)),
+	    .groupAngles = UserSettingBuilder::fromValue (glm::vec3 (0.0f)),
+	    .groupVisible = UserSettingBuilder::fromValue (true),
+	    .baseParallaxDepth = UserSettingBuilder::fromValue (base.baseParallaxDepth->value->getVec2 ()),
+	};
+	auto material = std::make_unique<Material> ();
+	material->filename = "text effects";
+	material->passes.push_back (std::make_unique<MaterialPass> (MaterialPass {
+	    .blending = BlendingMode_Translucent,
+	    .cullmode = CullingMode_Disable,
+	    .depthtest = DepthtestMode_Disabled,
+	    .depthwrite = DepthwriteMode_Disabled,
+	    .shader = "genericimage2",
+	    .textures = { { 0, "_rt_textLayer_" + std::to_string (base.id) } },
+	    .usertextures = {},
+	    .combos = {},
+	    .constants = {},
+	}));
+	effectLayer = std::make_unique<Image> (
+	    std::move (layer),
+	    ImageData {
+		.scale = UserSettingBuilder::fromValue (glm::vec3 (1.0f)),
+		.angles = UserSettingBuilder::fromValue (glm::vec3 (0.0f)),
+		.visible = UserSettingBuilder::fromValue (true),
+		.alpha = UserSettingBuilder::fromValue (1.0f),
+		.color = UserSettingBuilder::fromValue (glm::vec3 (1.0f)),
+		.alignment = "center",
+		.size = glm::vec2 (0.0f),
+		.parallaxDepth = UserSettingBuilder::fromValue (glm::vec2 (0.0f)),
+		.colorBlendMode = it.user ("colorBlendMode", project.properties, 0),
+		.brightness = UserSettingBuilder::fromValue (1.0f),
+		.model = std::make_unique<ModelStruct> (ModelStruct {
+		    .filename = "text effects",
+		    .material = std::move (material),
+		    .solidlayer = false,
+		    .fullscreen = false,
+		    .passthrough = false,
+		    .autosize = false,
+		    .nopadding = false,
+		}),
+		.effects = parseEffects (*effects, project),
+		.animationLayers = {},
+		.textLayer = true,
+	    }
+	);
+    }
 
     return std::make_unique<Text> (
 	std::move (base),
@@ -185,7 +244,7 @@ TextUniquePtr ObjectParser::parseText (const JSON& it, const Project& project, O
 	    .dropShadowOpacity = it.user ("dropshadowopacity", project.properties, 1.0f),
 	    .dropShadowSize = it.user ("dropshadowsize", project.properties, 6.0f),
 	    .colorBlendMode = it.user ("colorBlendMode", project.properties, 0),
-	    .effects = effects.has_value () ? parseEffects (*effects, project) : std::vector<ImageEffectUniquePtr> {},
+	    .effectLayer = std::move (effectLayer),
 	}
     );
 }

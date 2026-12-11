@@ -46,6 +46,10 @@ public:
 
     void setup () override;
     void render () override;
+    /** a text's effect layer: the text changed size, so the layer's own and its effects' buffers follow */
+    void resizeLayer (const glm::vec2& size);
+    /** a text's effect layer: where the buffer's centre sits from the origin (layer units, y up) */
+    void setLayerOffset (const glm::vec2& offset) { this->m_puppetOffset = offset; }
     /** a visible compose layer with a visible effect: the scene leaves its image children to it */
     [[nodiscard]] bool drawsChildren () const;
 
@@ -249,6 +253,8 @@ private:
 
     std::shared_ptr<const CFBO> m_mainFBO = nullptr;
     std::shared_ptr<const CFBO> m_subFBO = nullptr;
+    /** every buffer sized from the layer, with its divisor (resizeLayer) */
+    std::vector<std::pair<std::shared_ptr<CFBO>, float>> m_layerSizedFBOs = {};
     std::shared_ptr<const CFBO> m_currentMainFBO = nullptr;
     std::shared_ptr<const CFBO> m_currentSubFBO = nullptr;
 

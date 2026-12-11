@@ -15,6 +15,20 @@ JSValue get_cursor_world_position (JSContext* ctx, JSValueConst this_val, int ar
     const auto* position = input->getScene ().getMousePositionNormalized ();
     JSValue result = input->getScene ().getScriptEngine ().getAdapters ().vec3->instantiate ();
 
+    // a 3D scene: a point on the cursor's ray (WE's lib.sceneScript.d.ts), here where it leaves the far plane.
+    // 3477054430's head steers by its distance to the cursor (100 units are neutral): the near plane leaves it
+    // at rest and only a far point turns it as WE does. That it is exactly the far plane is not confirmed
+    const auto& camera = input->getScene ().getCamera ();
+    if (!camera.isOrthogonal ()) {
+	// clip space is y down, the cursor y up
+	const glm::vec4 point = glm::inverse (camera.getWorldViewProjection ())
+	    * glm::vec4 (position->x * 2.0f - 1.0f, 1.0f - position->y * 2.0f, 1.0f, 1.0f);
+	JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, point.x / point.w));
+	JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, point.y / point.w));
+	JS_SetPropertyStr (ctx, result, "z", JS_NewFloat64 (ctx, point.z / point.w));
+	return result;
+    }
+
     JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, position->x * input->getScene ().getWidth ()));
     JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, position->y * input->getScene ().getHeight ()));
     JS_SetPropertyStr (ctx, result, "z", JS_NewFloat64 (ctx, 0.0));

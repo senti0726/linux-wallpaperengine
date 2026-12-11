@@ -758,7 +758,9 @@ void ShaderUnit::parseParameterConfiguration (
 	    // a packed mask (genericimage4's PBRMASKS: metallic, roughness, reflection, emissive in r/g/b/a)
 	    // turns on the combos of the components its .tex flags name (bit 20 = the first one); without
 	    // EMISSIVE_MAP 3444010160's flowers can't glow and 3477054430's windows stay dark. A mask without
-	    // those flags keeps the older rule: every component, "hdr" scenes only
+	    // those flags keeps the older rule: every component, "hdr" scenes only. "hdr" scenes ignore the flags:
+	    // 3444010160's mask names only reflection and emissive, but without metallic and roughness its lights
+	    // draw a noisy cyan glow behind the bouquet that Windows WE doesn't have
 	    const auto components = data.find ("components");
 
 	    const auto present = this->m_combos.find ("TEX" + std::to_string (index) + "COMPONENTS");
@@ -767,7 +769,8 @@ void ShaderUnit::parseParameterConfiguration (
 		&& (present != this->m_combos.end () || this->m_combos.contains ("HDR"))) {
 		int bit = 0;
 		for (const auto& component : *components) {
-		    const bool on = present == this->m_combos.end () || ((present->second >> bit) & 1) != 0;
+		    const bool on = present == this->m_combos.end () || this->m_combos.contains ("HDR")
+			|| ((present->second >> bit) & 1) != 0;
 		    bit++;
 		    if (on && component.contains ("combo")) {
 			const std::string componentCombo = component["combo"].get<std::string> ();

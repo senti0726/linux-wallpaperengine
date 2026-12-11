@@ -10,8 +10,16 @@ JSValue get_cursor_world_position (JSContext* ctx, JSValueConst this_val, int ar
     JSClassID classId;
     auto* input = static_cast<InputObject*> (JS_GetAnyOpaque (this_val, &classId));
 
-    // TODO: PROPERLY IMPLEMENT THIS
-    return input->getScene ().getScriptEngine ().getAdapters ().vec3->instantiate ();
+    // the cursor in scene units, y up (origins' space): it was always (0, 0, 0), the bottom-left corner, so
+    // 3448290956's cursor-following head, eyeballs and mouth posed for a cursor in the corner, not at rest
+    const auto* position = input->getScene ().getMousePositionNormalized ();
+    JSValue result = input->getScene ().getScriptEngine ().getAdapters ().vec3->instantiate ();
+
+    JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, position->x * input->getScene ().getWidth ()));
+    JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, position->y * input->getScene ().getHeight ()));
+    JS_SetPropertyStr (ctx, result, "z", JS_NewFloat64 (ctx, 0.0));
+
+    return result;
 }
 
 JSValue get_cursor_screen_position (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {

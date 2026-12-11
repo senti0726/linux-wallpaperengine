@@ -587,7 +587,9 @@ JSValue vector_subtract (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
     newContainer->value.update (
-	vector_get<components> (ctx, argv[0]) - vector_get<components> (container->value),
+	// a.subtract (b) is a - b (it was b - a: 3448290956's eyeballs, offset = value.subtract (parent.origin),
+	// landed 7650 px off the eye and were never seen)
+	vector_get<components> (container->value) - vector_get<components> (ctx, argv[0]),
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -642,7 +644,8 @@ template <int components> JSValue vector_divide (JSContext* ctx, JSValueConst th
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
     newContainer->value.update (
-	vector_get<components> (ctx, argv[0]) / vector_get<components> (container->value),
+	// a.divide (b) is a / b, the same order as subtract
+	vector_get<components> (container->value) / vector_get<components> (ctx, argv[0]),
 	DynamicValue::UpdateSource::Initialization
     );
 

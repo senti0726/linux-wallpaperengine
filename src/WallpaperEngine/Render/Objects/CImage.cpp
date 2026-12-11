@@ -1248,7 +1248,12 @@ void CImage::setupPuppetGeometryCallback (Effects::CPass* pass) const {
 	[this] () {
 	    GLint currentFramebuffer = 0;
 	    glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &currentFramebuffer);
-	    if (currentFramebuffer != static_cast<GLint> (this->getScene ().getFBO ()->getFramebuffer ())) {
+	    // clear only the layer's own buffers: a compose parent's buffer (renderInto) already holds the
+	    // siblings drawn before this one. 3448290956's eyelid and ahoge puppets erased the face and hair
+	    const bool sharedTarget = currentFramebuffer == static_cast<GLint> (this->getScene ().getFBO ()->getFramebuffer ())
+		|| (this->m_redirectFBO != nullptr
+		    && currentFramebuffer == static_cast<GLint> (this->m_redirectFBO->getFramebuffer ()));
+	    if (!sharedTarget) {
 		GLfloat previousClearColor[4] = {};
 		glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
 		glClearColor (0.0f, 0.0f, 0.0f, 0.0f);

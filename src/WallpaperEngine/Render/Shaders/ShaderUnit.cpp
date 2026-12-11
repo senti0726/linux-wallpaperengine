@@ -119,7 +119,8 @@ void ShaderUnit::preprocessVariables () {
 	std::string line = this->m_preprocessed.substr (start, end - start);
 	const size_t combo = line.find ("// [COMBO] ");
 	const size_t uniform = line.find ("uniform ");
-	const size_t comment = line.find ("// ");
+	// "//{" without the space counts too (3244466773's dot pattern kept alpha at 0)
+	const size_t comment = std::min (line.find ("// "), line.find ("//{"));
 	const size_t semicolon = line.find (';');
 
 	if (combo != std::string::npos) {

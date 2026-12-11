@@ -1,12 +1,28 @@
 #include "CFBO.h"
 #include "WallpaperEngine/Logging/Log.h"
 
+#include <algorithm>
+
 using namespace WallpaperEngine::Render;
+
+namespace {
+// a layer can be longer than the GPU's largest texture (2902406982 has one of 30000x4): its buffer is squeezed
+// on that axis, the quad it's drawn on keeps its size
+uint32_t clampToTextureLimit (const uint32_t size) {
+    GLint limit = 0;
+    glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
+    return limit > 0 ? std::min (size, static_cast<uint32_t> (limit)) : size;
+}
+} // namespace
 
 CFBO::CFBO (
     std::string name, const TextureFormat format, const uint32_t flags, const float scale, uint32_t realWidth,
     uint32_t realHeight, uint32_t textureWidth, uint32_t textureHeight
 ) : m_scale (scale), m_name (std::move (name)), m_format (format), m_flags (flags) {
+    realWidth = clampToTextureLimit (realWidth);
+    realHeight = clampToTextureLimit (realHeight);
+    textureWidth = clampToTextureLimit (textureWidth);
+    textureHeight = clampToTextureLimit (textureHeight);
     // create an empty texture that'll be free'd so the FBO is transparent
     constexpr GLenum drawBuffers[1] = { GL_COLOR_ATTACHMENT0 };
     // create the main framebuffer
@@ -91,7 +107,9 @@ CFBO::~CFBO () {
     glDeleteFramebuffers (1, &this->m_framebuffer);
 }
 
-void CFBO::resize (const uint32_t width, const uint32_t height) {
+void CFBO::resize (uint32_t width, uint32_t height) {
+    width = clampToTextureLimit (width);
+    height = clampToTextureLimit (height);
     glBindTexture (GL_TEXTURE_2D, this->m_texture);
     if (this->m_format == TextureFormat_RGBA16161616f) {
 	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);

@@ -1986,6 +1986,8 @@ void CImage::renderHiddenDependency () {
     // alpha included, the composite is sampled as a texture
     glColorMask (true, true, true, true);
     this->updateColor4 ();
+    // a hidden compose layer copies the scene from where it is now, and its origin can be scripted
+    this->updateScreenSpacePosition ();
 
     if (this->m_hasPuppetMesh) {
 	this->updatePuppetAnimation ();

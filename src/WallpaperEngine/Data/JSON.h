@@ -27,6 +27,12 @@ using JSON = nlohmann::basic_json<
     nlohmann::adl_serializer, std::vector<std::uint8_t>, JsonExtensions>;
 
 /**
+ * Parses a JSON file of a wallpaper. WE's jsoncpp accepts comments and a comma before a closing ] or },
+ * nlohmann doesn't: such commas are dropped when the strict parse fails
+ */
+[[nodiscard]] JSON parseFile (const std::string& content);
+
+/**
  * Small extensions class that is used as base class of nlohmann's implementation.
  *
  * Provides shorthand methods to reduce the amount of handling required for specific situations

@@ -337,7 +337,8 @@ uint32_t TextureParser::parseTextureFlags (uint32_t value) {
     // + 0x800000); refusing the texture left its slot unbound, so the shader read whatever texture unit 2
     // still held. Keep the known bits. Checked: no other scene here, nor WE's assets, has such flags
     sLog.debug ("unknown texture flags ", value, ", keeping the known ones");
-    return value & TextureFlags_All;
+    // Bits 20-23 say which components a packed mask has (CPass, TEXnCOMPONENTS)
+    return value & (TextureFlags_All | 0xF00000);
 }
 
 FIF TextureParser::parseFIF (uint32_t value) {

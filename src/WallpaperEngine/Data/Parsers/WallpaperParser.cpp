@@ -51,6 +51,22 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                 .skylight = general.user ("skylightcolor", properties, glm::vec3 (0.0f)),
                 .clear = general.user ("clearcolor", properties, glm::vec3 (1.0f)),
             },
+            .fogDistance = {
+                .enabled = general.user ("fogdistance", properties, false),
+                .color = general.user ("fogdistancecolor", properties, glm::vec3 (1.0f)),
+                .start = general.user ("fogdistancestart", properties, 0.0f),
+                .end = general.user ("fogdistanceend", properties, 1000.0f),
+                .startDensity = general.user ("fogdistancestartdensity", properties, 0.0f),
+                .endDensity = general.user ("fogdistanceenddensity", properties, 1.0f),
+            },
+            .fogHeight = {
+                .enabled = general.user ("fogheight", properties, false),
+                .color = general.user ("fogheightcolor", properties, glm::vec3 (1.0f)),
+                .start = general.user ("fogheightstart", properties, 0.0f),
+                .end = general.user ("fogheightend", properties, 1000.0f),
+                .startDensity = general.user ("fogheightstartdensity", properties, 0.0f),
+                .endDensity = general.user ("fogheightenddensity", properties, 1.0f),
+            },
             .camera = {
                 .fade = general.user ("camerafade", properties, false),
                 .preview = general.optional ("camerapreview", false),

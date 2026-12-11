@@ -682,6 +682,11 @@ void CPass::setupShaders () {
 		if (texture == nullptr) {
 		    continue;
 		}
+		if (const uint32_t components = (texture->getFlags () >> 20) & 0xF; components != 0) {
+		    this->m_combos.insert_or_assign (
+			"TEX" + std::to_string (index) + "COMPONENTS", static_cast<int> (components)
+		    );
+		}
 		const std::string combo = "TEX" + std::to_string (index) + "FORMAT";
 		if (texture->getFormat () == TextureFormat_RG88) {
 		    this->m_combos.insert_or_assign (combo, 8);

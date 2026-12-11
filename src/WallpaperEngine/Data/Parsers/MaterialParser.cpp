@@ -45,9 +45,12 @@ MaterialPassUniquePtr MaterialParser::parsePass (const JSON& it, const Project& 
     return std::make_unique<MaterialPass> (MaterialPass {
 	// TODO: REMOVE THIS UGLY STD::STRING CREATION
 	.blending = parseBlendMode (it.optional ("blending", std::string ("normal"))),
-	.cullmode = parseCullMode (it.optional ("cullmode", std::string ("nocull"))),
-	.depthtest = parseDepthtestMode (it.optional ("depthtest", std::string ("disabled"))),
-	.depthwrite = parseDepthwriteMode (it.optional ("depthwrite", std::string ("disabled"))),
+	// WE's defaults are cull, depth test and depth write on (property table FUN_1401577e0: 0 = normal/enabled).
+	// Only a perspective scene has a depth buffer. A missing cullmode stays Unknown: models cull, flat layers don't
+	.cullmode = it.contains ("cullmode") ? parseCullMode (it.optional ("cullmode", std::string ("nocull")))
+					     : CullingMode_Unknown,
+	.depthtest = parseDepthtestMode (it.optional ("depthtest", std::string ("enabled"))),
+	.depthwrite = parseDepthwriteMode (it.optional ("depthwrite", std::string ("enabled"))),
 	.shader = it.require<std::string> ("shader", "Material pass must have a shader"),
 	.textures = textures.has_value () ? TextureParser::parseTextureMap (*textures) : TextureMap {},
 	.usertextures = usertextures.has_value () ? TextureParser::parseTextureMap (*usertextures) : TextureMap {},

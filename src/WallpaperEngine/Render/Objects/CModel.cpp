@@ -124,6 +124,28 @@ public:
 	}
 	this->CRenderable::setup ();
 
+	auto& material = *m_ownedMaterial->passes.front ();
+	if (material.cullmode == CullingMode_Unknown) {
+	    material.cullmode = CullingMode_Normal;
+	}
+	// scene fog, unless the material opts out with its FOG combo. Params as common_fog.h reads them:
+	// start, length, density at the start, density gained by the end
+	const auto& scene = this->getScene ().getScene ();
+	const auto fog = [&] (const SceneData::Fog& from, const char* combo, glm::vec3& color, glm::vec4& params) {
+	    const auto own = material.combos.find ("FOG");
+	    if (!from.enabled->value->getBool () || (own != material.combos.end () && own->second == 0)) {
+		return false;
+	    }
+	    material.combos.insert_or_assign (combo, 1);
+	    const float start = from.start->value->getFloat ();
+	    const float density = from.startDensity->value->getFloat ();
+	    color = from.color->value->getVec3 ();
+	    params = { start, from.end->value->getFloat () - start, density, from.endDensity->value->getFloat () - density };
+	    return true;
+	};
+	const bool distance = fog (scene.fogDistance, "FOG_DIST", m_fogDistanceColor, m_fogDistanceParams);
+	const bool height = fog (scene.fogHeight, "FOG_HEIGHT", m_fogHeightColor, m_fogHeightParams);
+
 	m_pass = std::make_unique<Effects::CPass> (
 	    *this, std::make_shared<FBOProvider> (this), *m_material.passes.front (), std::nullopt, std::nullopt,
 	    std::nullopt
@@ -137,6 +159,14 @@ public:
 	m_pass->setModelViewProjectionMatrixInverse (&m_mvpInverse);
 	m_pass->addUniform ("g_NormalModelMatrix", &m_normalMatrix);
 	m_pass->addUniform ("g_EyePosition", &m_eye);
+	if (distance) {
+	    m_pass->addUniform ("g_FogDistanceColor", &m_fogDistanceColor);
+	    m_pass->addUniform ("g_FogDistanceParams", &m_fogDistanceParams);
+	}
+	if (height) {
+	    m_pass->addUniform ("g_FogHeightColor", &m_fogHeightColor);
+	    m_pass->addUniform ("g_FogHeightParams", &m_fogHeightParams);
+	}
 
 	GLint previous = 0;
 	glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &previous);
@@ -216,6 +246,10 @@ private:
     glm::mat4 m_mvpInverse = glm::mat4 (1.0f);
     glm::mat3 m_normalMatrix = glm::mat3 (1.0f);
     glm::vec3 m_eye = glm::vec3 (0.0f);
+    glm::vec3 m_fogDistanceColor = glm::vec3 (0.0f);
+    glm::vec4 m_fogDistanceParams = glm::vec4 (0.0f);
+    glm::vec3 m_fogHeightColor = glm::vec3 (0.0f);
+    glm::vec4 m_fogHeightParams = glm::vec4 (0.0f);
     float m_one = 1.0f;
     glm::vec3 m_white = glm::vec3 (1.0f);
     glm::vec4 m_white4 = glm::vec4 (1.0f);

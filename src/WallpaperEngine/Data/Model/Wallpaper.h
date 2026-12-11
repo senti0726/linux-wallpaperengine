@@ -43,6 +43,17 @@ struct SceneData {
 	UserSettingUniquePtr skylight;
 	UserSettingUniquePtr clear;
     } colors;
+    /** "fogdistance*" and "fogheight*", drawn on the models of a perspective scene */
+    struct Fog {
+	UserSettingUniquePtr enabled;
+	UserSettingUniquePtr color;
+	UserSettingUniquePtr start;
+	UserSettingUniquePtr end;
+	UserSettingUniquePtr startDensity;
+	UserSettingUniquePtr endDensity;
+    };
+    Fog fogDistance;
+    Fog fogHeight;
     /**
      * Camera configuration
      */

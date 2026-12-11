@@ -82,6 +82,8 @@ public:
 
 protected:
     void setupPasses ();
+    /** a lightshafts shape quad grows to hold its perspective points (WE draws the rays past the H x H square) */
+    void extendShapeQuad (glm::vec2& size);
     /** picks the passes that are shown now and wires them up (blending, targets, inputs) */
     void routePasses ();
     /** routes again when a script or user property changed the layer's or an effect's visibility */

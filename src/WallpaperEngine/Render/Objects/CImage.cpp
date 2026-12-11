@@ -3,6 +3,7 @@
 #include "CRenderable.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -222,6 +223,14 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	    // same ray angles and falloff. --shape-quad-size overrides it
 	    const auto& override = this->getContext ().getApp ().getContext ().settings.render.shapeQuadSize;
 	    size = override.x > 0.0f ? override : glm::vec2 (scene_height, scene_height);
+	    // WE's light doesn't stop at that square: the rays fill the whole perspective quad p0..p3 (texcoord
+	    // space, often past 0..1), the square only fixes the mapping. 3369640131's corner glow sits at p1 =
+	    // (1.67, -0.48), off the square, and lit the sky right of its pillar in WE only (5.72 -> 2.93). So
+	    // the quad grows about its centre by k per axis to hold p0..p3, and the points shrink by the same k
+	    // so every pixel keeps its ray coordinate
+	    if (override.x <= 0.0f) {
+		this->extendShapeQuad (size);
+	    }
 	} else if (this->m_image.model->solidlayer && size.x == 0.0f && size.y == 0.0f) {
 	    if (this->m_image.sizeGiven) {
 		// an explicit "size": "0 0" solid layer draws nothing in WE: the music player widget's
@@ -1550,6 +1559,39 @@ void CImage::refreshRouting () {
 
     if (changed) {
 	this->routePasses ();
+    }
+}
+
+void CImage::extendShapeQuad (glm::vec2& size) {
+    for (const auto& effect : this->m_image.effects) {
+	for (const auto& pass : effect->passOverrides) {
+	    std::array<const Data::Model::UserSetting*, 4> points {};
+	    for (int i = 0; i < 4; i++) {
+		const auto it = pass->constants.find ("point" + std::to_string (i));
+		points[i] = it == pass->constants.end () ? nullptr : it->second.get ();
+	    }
+	    if (std::ranges::any_of (points, [] (const auto* p) { return p == nullptr; })) {
+		continue;
+	    }
+
+	    std::array<glm::vec2, 4> values;
+	    glm::vec2 reach (0.5f);  // half extent around the centre (0.5, 0.5), the square itself at least
+	    for (int i = 0; i < 4; i++) {
+		values[i] = points[i]->value->getVec2 ();
+		reach = glm::max (reach, glm::abs (values[i] - 0.5f));
+	    }
+	    // capped: a point far out (k 4 = 4 x 1440 px) adds only the faint tail of its rays
+	    const glm::vec2 k = glm::min (reach * 2.0f, glm::vec2 (4.0f));
+	    if (k.x <= 1.0f && k.y <= 1.0f) {
+		continue;
+	    }
+	    for (int i = 0; i < 4; i++) {
+		points[i]->value->update (0.5f + (values[i] - 0.5f) / k, Data::Model::DynamicValue::Initialization);
+	    }
+	    size *= k;
+	    sLog.out ("shape quad ", this->getImage ().id, ": grown ", k.x, " x ", k.y, " to hold its ray quad");
+	    return;
+	}
     }
 }
 

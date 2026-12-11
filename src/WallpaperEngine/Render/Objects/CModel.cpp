@@ -293,7 +293,10 @@ void CModel::setupPerspective () {
     sLog.out ("Loaded model ", m_mesh.model, " (", m_mesh.id, ") meshes=", m_parts.size (), " of ", meshes);
 }
 
-CModel::CModel (Wallpapers::CScene& scene, const MeshObject& mesh) : CObject (scene, mesh), m_mesh (mesh) { }
+// scriptable: a model's origin, angles, scale and visible scripts never ran (3509243656's suns stood at their
+// authored spots while its main script moved shared.xx1..zz4)
+CModel::CModel (Wallpapers::CScene& scene, const MeshObject& mesh) :
+    CObject (scene, mesh), ScriptableObject (scene, mesh), m_mesh (mesh) { }
 
 CModel::~CModel () {
     if (m_ebo != 0) {

@@ -29,8 +29,17 @@ JSValue get_cursor_screen_position (JSContext* ctx, JSValueConst this_val, int a
 
     JSValue result = input->getScene ().getScriptEngine ().getAdapters ().vec2->instantiate ();
 
-    JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, position->x));
-    JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, position->y));
+    // pixels from the output's top-left, y down, in engine.screenResolution's range (WE's lib.sceneScript.d.ts);
+    // it was 0..1 with y up. The normalized position is in scene space: undo the output's crop of the scene
+    const auto uvs = input->getScene ().getState ().getTextureUVs ();
+    const auto& output = input->getScene ().getContext ().getOutput ();
+    const double spanX = uvs.uend - uvs.ustart;
+    const double spanY = uvs.vend - uvs.vstart;
+    const double x = spanX != 0.0 ? (position->x - uvs.ustart) / spanX : position->x;
+    const double y = spanY != 0.0 ? (position->y - uvs.vstart) / spanY : position->y;
+
+    JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, x * output.getFullWidth ()));
+    JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, (1.0 - y) * output.getFullHeight ()));
 
     return result;
 }

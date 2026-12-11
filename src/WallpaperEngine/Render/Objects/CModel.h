@@ -10,6 +10,7 @@
 #include "WallpaperEngine/Data/Model/Material.h"
 #include "WallpaperEngine/Render/CObject.h"
 #include "WallpaperEngine/Render/TextureProvider.h"
+#include "WallpaperEngine/Scripting/ScriptableObject.h"
 
 namespace WallpaperEngine::Render::Wallpapers {
 class CScene;
@@ -35,7 +36,7 @@ using namespace WallpaperEngine::Data::Model;
  */
 class CModelPart;
 
-class CModel final : public CObject {
+class CModel final : public Scripting::ScriptableObject {
 public:
     CModel (Wallpapers::CScene& scene, const MeshObject& mesh);
     ~CModel () override;

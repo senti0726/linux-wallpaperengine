@@ -45,9 +45,33 @@ JSValue engine_get_canvas_size (JSContext* ctx, JSValueConst this_val, int argc,
 	return JS_UNDEFINED;
     }
 
+    // WE's lib.sceneScript.d.ts: "Returns (0, 0) in 3D scenes"
+    auto& scene = it->second.getScene ();
+    const bool is3D = scene.getScene ().camera.projection.isPerspective;
+
     JSValue result = JS_NewObject (ctx);
-    JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, it->second.getScene ().getWidth ()));
-    JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, it->second.getScene ().getHeight ()));
+    JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, is3D ? 0 : scene.getWidth ()));
+    JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, is3D ? 0 : scene.getHeight ()));
+    return result;
+}
+
+/**
+ * engine.screenResolution: the output's size in pixels, the range of input.cursorScreenPosition. Missing,
+ * 3509243656's main script threw in every update and its suns never moved
+ */
+JSValue engine_get_screen_resolution (
+    JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic
+) {
+    const auto it = engineInstances.find (magic);
+
+    if (it == engineInstances.end ()) {
+	return JS_UNDEFINED;
+    }
+
+    const auto& output = it->second.getScene ().getContext ().getOutput ();
+    JSValue result = it->second.getScene ().getScriptEngine ().getAdapters ().vec2->instantiate ();
+    JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, output.getFullWidth ()));
+    JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, output.getFullHeight ()));
     return result;
 }
 
@@ -245,6 +269,14 @@ EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& sc
 	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "canvasSize"),
 	JS_NewCFunctionMagic (
 	    this->m_engine.getContext (), engine_get_canvas_size, "get", 0, JS_CFUNC_generic_magic,
+	    this->m_instanceId
+	),
+	JS_NewCFunction (this->m_engine.getContext (), engine_set_value, "set", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyGetSet (
+	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "screenResolution"),
+	JS_NewCFunctionMagic (
+	    this->m_engine.getContext (), engine_get_screen_resolution, "get", 0, JS_CFUNC_generic_magic,
 	    this->m_instanceId
 	),
 	JS_NewCFunction (this->m_engine.getContext (), engine_set_value, "set", 1), JS_PROP_ENUMERABLE

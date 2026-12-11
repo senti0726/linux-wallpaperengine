@@ -7,6 +7,7 @@
 #include <stack>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "GLSLContext.h"
 #include "WallpaperEngine/Assets/AssetLoadException.h"
@@ -151,6 +152,46 @@ void ShaderUnit::preprocessVariables () {
     }
 }
 
+// The #if/#elif/#else chain open at pos in src, as directive lines (earlier branches left empty), plus one #endif per
+// open block. Includes are moved before main, so one written inside a conditional must take its conditions along:
+// genericparticle.frag (WE 2026-12) includes common_softblending.h under #if SOFTBLENDING, and that file uses a
+// sampler #defined only in the same block; hoisted bare, it fails to compile and every particle using it is dropped.
+static std::pair<std::string, std::string> enclosingConditions (const std::string& src, size_t pos) {
+    std::vector<std::string> blocks;
+    size_t lineStart = 0;
+
+    while (lineStart < pos) {
+	size_t lineEnd = src.find ('\n', lineStart);
+
+	if (lineEnd == std::string::npos || lineEnd > pos)
+	    lineEnd = pos;
+
+	const size_t first = src.find_first_not_of (" \t", lineStart);
+
+	if (first != std::string::npos && first < lineEnd && src [first] == '#') {
+	    const std::string line = src.substr (first, lineEnd - first);
+
+	    if (line.compare (0, 3, "#if") == 0)
+		blocks.push_back (line + "\n");
+	    else if ((line.compare (0, 5, "#elif") == 0 || line.compare (0, 5, "#else") == 0) && !blocks.empty ())
+		blocks.back () += line + "\n";
+	    else if (line.compare (0, 6, "#endif") == 0 && !blocks.empty ())
+		blocks.pop_back ();
+	}
+
+	lineStart = lineEnd + 1;
+    }
+
+    std::string open, close;
+
+    for (const auto& block : blocks) {
+	open += block;
+	close += "#endif\n";
+    }
+
+    return {open, close};
+}
+
 void ShaderUnit::preprocessIncludes () {
     size_t start = 0, end = 0;
     // prepare the include content
@@ -179,10 +220,12 @@ void ShaderUnit::preprocessIncludes () {
 	    content += " but was not found\n";
 	}
 
+	const auto [open, close] = enclosingConditions (this->m_preprocessed, start);
+
 	// replace the first two letters with a comment so the filelength doesn't change
 	this->m_preprocessed = this->m_preprocessed.replace (start, 2, "//");
 
-	this->m_includes += content;
+	this->m_includes += open + content + close;
 
 	// go to the end of the line
 	end = start;

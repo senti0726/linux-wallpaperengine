@@ -625,6 +625,12 @@ void CPass::setupShaders () {
 	this->m_combos.insert ({ "HDR", 1 });
     }
 
+    // a flat scene: the lit image shaders (genericimage3/4) then look straight at the image instead of from the
+    // camera's own point, which slid every light's highlight towards the middle of the screen (3444010160)
+    if (!this->m_renderable.getScene ().getScene ().camera.projection.isPerspective) {
+	this->m_combos.insert ({ "SCENE_ORTHO", 1 });
+    }
+
     // scene lights: WE defines the counts for every shader (generic*3 declare and loop their arrays on them;
     // the LightingV1 module is generated from them). SHADERVERSION picks generic*3's current light form
     // (colour * radius^2 / d^2) over the < 62 one that ignores the radius. Only with lights, so unlit

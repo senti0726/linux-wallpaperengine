@@ -288,7 +288,10 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 	JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE
     );
     JS_DefinePropertyValueStr (
-	this->m_context, this->m_globalThis, "shared", JS_NewObject (this->m_context), JS_PROP_ENUMERABLE
+	this->m_context, this->m_globalThis, "shared", JS_NewObject (this->m_context),
+	// writable as in WE: a script may replace the whole object (2974757317: `shared = { b: true, ... }` at load
+	// threw "'shared' is read-only", so shared.b stayed undefined and the black dimming layer never faded in)
+	JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE
     );
 
     // while recording, Date follows the scene clock: the wall clock when the engine started plus scene time.

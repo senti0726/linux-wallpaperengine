@@ -43,6 +43,8 @@ public:
 
     void setup () override;
     void render () override;
+    /** false when a mesh's material is opaque ("normal" or "alphatocoverage"), WE's rule for the sorted pass */
+    [[nodiscard]] bool isTransparent () const;
 
 private:
     bool loadMesh ();

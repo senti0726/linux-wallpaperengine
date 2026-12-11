@@ -1,5 +1,6 @@
 #include "CModel.h"
 
+#include <algorithm>
 #include <cstring>
 #include <iterator>
 #include <optional>
@@ -108,6 +109,8 @@ public:
 	glDeleteBuffers (1, &m_vbo);
 	glDeleteVertexArrays (1, &m_vao);
     }
+
+    [[nodiscard]] BlendingMode getBlending () const { return m_material.passes.front ()->blending; }
 
     void upload (
 	const char* vertices, size_t vertexBytes, size_t stride, size_t uvOffset, uint32_t mask, const char* indices,
@@ -471,6 +474,12 @@ void CModel::setup () {
 	m_texture = this->getContext ().resolveTexture (texture->second);
     }
     m_valid = true;
+}
+
+bool CModel::isTransparent () const {
+    return std::ranges::none_of (m_parts, [] (const auto& part) {
+	return part->getBlending () == BlendingMode_Normal || part->getBlending () == BlendingMode_AlphaToCoverage;
+    });
 }
 
 void CModel::render () {

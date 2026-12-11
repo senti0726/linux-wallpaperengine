@@ -114,6 +114,8 @@ struct SceneData {
 	    bool isOrthogonal;
 	    /** "orthogonalprojection": null, a real 3D scene (a missing key stays flat and auto-sized) */
 	    bool isPerspective;
+	    /** "transparentsorting", perspective scenes: see-through layers are drawn last, farthest first */
+	    UserSettingUniquePtr transparentSorting;
 	} projection;
     } camera;
 

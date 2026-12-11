@@ -16,6 +16,8 @@
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
 #include "WallpaperEngine/Data/Parsers/ObjectParser.h"
 
+#include <algorithm>
+#include <limits>
 #include <ranges>
 
 extern float g_Time;
@@ -444,6 +446,57 @@ void CScene::setupLightSlots () {
     }
 }
 
+// WE FUN_14018aac0: first everything opaque in file order, then the see-through layers sorted by their own origin
+// (not the parents') along the view, farthest first, fullscreen layers last. A glow sprite before the sky sphere
+// in the file would otherwise be painted over by it (3509243656's star glows)
+std::vector<CObject*> CScene::getFrameDrawOrder () const {
+    const auto& projection = this->getScene ().camera.projection;
+    if (!projection.isPerspective || !projection.transparentSorting->value->getBool ()) {
+	return this->m_objectsByRenderOrder;
+    }
+
+    std::vector<CObject*> order;
+    std::vector<std::pair<float, CObject*>> transparent;
+
+    for (CObject* cur : this->m_objectsByRenderOrder) {
+	bool isTransparent = cur->is<Objects::CText> () || cur->is<Objects::CParticle> ();
+	bool coversScreen = false;
+
+	if (cur->is<Objects::CImage> ()) {
+	    const auto& image = cur->as<Objects::CImage> ()->getImage ();
+	    const auto& passes = image.model->material->passes;
+	    const BlendingMode blending = passes.empty () ? BlendingMode_Normal : passes.front ()->blending;
+
+	    // the bloom pass works on the finished picture
+	    coversScreen = cur->getId () == -1 || image.model->fullscreen;
+	    isTransparent = coversScreen || image.model->passthrough
+		|| (blending != BlendingMode_Normal && blending != BlendingMode_AlphaToCoverage);
+	    // only drawn offscreen, for the layers that sample it: has to come before them
+	    if (!image.visible->value->getBool () && this->isDependency (cur->getId ())) {
+		isTransparent = false;
+	    }
+	} else if (cur->is<Objects::CModel> ()) {
+	    isTransparent = cur->as<Objects::CModel> ()->isTransparent ();
+	}
+
+	if (!isTransparent) {
+	    order.push_back (cur);
+	    continue;
+	}
+	transparent.emplace_back (
+	    coversScreen ? -std::numeric_limits<float>::infinity ()
+			 : glm::dot (cur->getObject ().origin->value->getVec3 (), this->m_cameraForward),
+	    cur
+	);
+    }
+
+    std::ranges::stable_sort (transparent, std::ranges::greater {}, &std::pair<float, CObject*>::first);
+    for (const auto& [distance, object] : transparent) {
+	order.push_back (object);
+    }
+    return order;
+}
+
 void CScene::updateCamera () {
     const auto& scene = this->getScene ();
 
@@ -461,6 +514,7 @@ void CScene::updateCamera () {
 	    for (int i = 0; i < 3; i++) {
 		world[i] = glm::normalize (world[i]);
 	    }
+	    this->m_cameraForward = -glm::vec3 (world[2]);
 	    const auto* data = object->as<SceneCamera> ();
 	    this->m_camera->setPerspectiveView (
 		glm::inverse (world), data->fov->value->getFloat (), data->zoom->value->getFloat ()
@@ -695,7 +749,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
     }
     glClear (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    for (const auto& cur : this->m_objectsByRenderOrder) {
+    for (const auto& cur : this->getFrameDrawOrder ()) {
 	const auto& debug = this->getContext ().getApp ().getContext ().settings.render.debug;
 	if (debug.objectFilter.has_value () && cur->getId () != debug.objectFilter.value ()) {
 	    continue;

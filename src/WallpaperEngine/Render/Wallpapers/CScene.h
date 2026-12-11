@@ -116,11 +116,15 @@ private:
     void updateLights ();
     /** points the camera at what the last visible camera object sees (WE FUN_1401891a0) */
     void updateCamera ();
+    /** this frame's draw order: the file's, except in a perspective scene with "transparentsorting" */
+    [[nodiscard]] std::vector<CObject*> getFrameDrawOrder () const;
 
     std::unique_ptr<Scripting::ScriptEngine> m_scriptEngine;
     std::unique_ptr<Camera> m_camera;
     /** perspective scenes only: depth of the scene buffer */
     GLuint m_depthBuffer = GL_NONE;
+    /** perspective scenes only: where the camera looks, WE world axes */
+    glm::vec3 m_cameraForward = { 0.0f, 0.0f, -1.0f };
     ObjectUniquePtr m_bloomObjectData;
     CObject* m_bloomObject = nullptr;
     std::map<int, CObject*> m_objects = {};

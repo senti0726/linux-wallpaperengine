@@ -95,7 +95,8 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                     .perspectiveOverrideFov = general.user ("perspectiveoverridefov", properties, 95.0f),
                     .zoom = general.user ("zoom", properties, 1.0f),
                     .isOrthogonal = projectionOpt.has_value () && !projectionOpt->is_null (),
-                    .isPerspective = perspective
+                    .isPerspective = perspective,
+                    .transparentSorting = general.user ("transparentsorting", properties, false)
                 }
             },
             .objects = parseObjects (objects, project),

@@ -607,8 +607,10 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	}
 
 	if (!this->loadPuppetAnimationData (data, mdlsOffset)) {
-	    // no animation data means the mesh can only be rendered in its bind pose
-	    this->m_puppetBones.clear ();
+	    // no animation data means the mesh can only be rendered in its rest pose
+	    if (!this->m_puppetHasRest) {
+		this->m_puppetBones.clear ();
+	    }
 	    this->m_puppetAnimations.clear ();
 	}
 
@@ -652,6 +654,7 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
     // one byte there and a descriptor string (JSON constraints, often empty) after the matrix
     const bool nameFirst = skeletonVersion == "MDLS0004";
     if (!nameFirst && skeletonVersion != "MDLS0001" && skeletonVersion != "MDLS0002"
+    this->m_puppetHasRest = false;
 	&& skeletonVersion != "MDLS0003") {
 	sLog.error ("Unsupported puppet skeleton header ", skeletonVersion, " in ", *this->getImage ().model->puppet);
 	return false;
@@ -727,7 +730,10 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 
 	    bindWorld[index] = parent >= 0 ? bindWorld[parent] * local : local;
 	    this->m_puppetBones.push_back (
-		{ .parent = parent, .bindLocal = local, .inverseBindWorld = glm::inverse (bindWorld[index]) }
+		{ .parent = parent,
+		  .bindLocal = local,
+		  .restLocal = local,
+		  .inverseBindWorld = glm::inverse (bindWorld[index]) }
 	    );
 	}
 
@@ -741,6 +747,36 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	const size_t mdatOffset = findSection ("MDAT", cursor);
 	if (mdatOffset < mdlaOffset) {
 	    const size_t saved = cursor;
+	// from MDLS0002 on: u16 count of extra points (name, two u32, 4x4 matrix), then a byte saying that one
+	// more matrix per bone follows: the pose the author left the puppet in. 3226487183's side figures are a
+	// sprite sheet in their bind pose, and only the rest pose puts the parts together
+	if (skeletonVersion != "MDLS0001") {
+	    const size_t saved = cursor;
+	    try {
+		uint16_t points;
+		ensure (sizeof (points));
+		std::memcpy (&points, data.data () + cursor, sizeof (points));
+		cursor += sizeof (points);
+		for (uint16_t index = 0; index < points; index++) {
+		    readString ();
+		    ensure (sizeof (uint32_t) * 2 + sizeof (float) * 16);
+		    cursor += sizeof (uint32_t) * 2 + sizeof (float) * 16;
+		}
+		ensure (1);
+		if (data[cursor++] != 0) {
+		    ensure (sizeof (float) * 16 * boneCount);
+		    for (auto& bone : this->m_puppetBones) {
+			std::memcpy (glm::value_ptr (bone.restLocal), data.data () + cursor, sizeof (float) * 16);
+			cursor += sizeof (float) * 16;
+		    }
+		    this->m_puppetHasRest = true;
+		}
+	    } catch (const std::exception&) {
+		sLog.error ("Puppet rest pose did not parse in ", *this->getImage ().model->puppet);
+	    }
+	    cursor = saved;
+	}
+
 	    try {
 		cursor = mdatOffset + markerSize + sizeof (uint32_t);
 		const auto readUInt16 = [&] () {
@@ -1008,7 +1044,8 @@ void CImage::stopPuppetLayer (const size_t index) {
 }
 
 void CImage::updatePuppetAnimation () {
-    if (this->m_puppetAnimations.empty () || this->m_puppetBones.empty () || this->m_puppetVertexBones.empty ()) {
+    if ((this->m_puppetAnimations.empty () && !this->m_puppetHasRest) || this->m_puppetBones.empty ()
+	|| this->m_puppetVertexBones.empty ()) {
 	return;
     }
 
@@ -1058,9 +1095,9 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
 
     std::vector<glm::mat4> world (boneCount);
     for (size_t bone = 0; bone < boneCount; bone++) {
-	// the bind pose, unless a normal layer sets it
+	// the rest pose, unless a normal layer sets it
 	const int parent = this->m_puppetBones[bone].parent;
-	glm::mat4 local = this->m_puppetBones[bone].bindLocal;
+	glm::mat4 local = this->m_puppetBones[bone].restLocal;
 
 	for (size_t index = 0; index < layers.size (); index++) {
 	    const auto& layer = layers[index];
@@ -1071,10 +1108,10 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
 		= poseMatrix (mixFrames (track[frame], track[next], frames[index] - static_cast<float> (frame)));
 
 	    if (layer.additive) {
-		// an additive track holds absolute poses too; it adds its change from the bind pose, as WE does.
+		// an additive track holds absolute poses too; it adds its change from the rest pose, as WE does.
 		// Taken from the track's first frame (upstream PR #625), 3521337568's "动画 6", whose first frame
 		// is far from bind but later frames are near it, drew Lucy ~1.3x too large and shifted left
-		const glm::mat4 delta = glm::inverse (this->m_puppetBones[bone].bindLocal) * sampled;
+		const glm::mat4 delta = glm::inverse (this->m_puppetBones[bone].restLocal) * sampled;
 		local = local * (layer.weight >= 1.0f ? delta : glm::mat4 (1.0f) + layer.weight * (delta - glm::mat4 (1.0f)));
 	    } else {
 		local = layer.weight >= 1.0f ? sampled : local + layer.weight * (sampled - local);
@@ -1093,10 +1130,10 @@ std::optional<std::pair<glm::vec2, float>> CImage::puppetAttachment (const std::
 	return std::nullopt;
     }
 
-    // a puppet without animations has no bones left (loadPuppetMesh drops them): bind pose
+    // a puppet without animations or a rest pose has no bones left (loadPuppetMesh drops them): bind pose
     const glm::mat4 bind = it->second.bindWorld;
     glm::mat4 world = bind;
-    if (!this->m_puppetAnimations.empty () && it->second.bone < this->m_puppetBones.size ()) {
+    if (it->second.bone < this->m_puppetBones.size ()) {
 	world = this->posePuppetBones (this->activePuppetLayers (), this->getScene ().getTime ())[it->second.bone];
     }
 
@@ -1150,7 +1187,7 @@ glm::vec2 CImage::computePuppetCanvasSize (const glm::vec2& size) {
     glm::vec2 hi = size / 2.0f;
 
     const auto layers = this->activePuppetLayers ();
-    if (layers.empty () || this->m_puppetBones.empty ()) {
+    if ((layers.empty () && !this->m_puppetHasRest) || this->m_puppetBones.empty ()) {
 	return size;
     }
 

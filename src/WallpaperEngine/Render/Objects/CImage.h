@@ -104,6 +104,9 @@ private:
     struct PuppetBone {
 	int parent = -1;
 	glm::mat4 bindLocal = glm::mat4 (1.0f);
+	/** the pose without animation layers, and what additive layers are measured from: the skeleton's stored
+	 *  rest pose when it has one, else the bind pose */
+	glm::mat4 restLocal = glm::mat4 (1.0f);
 	glm::mat4 inverseBindWorld = glm::mat4 (1.0f);
     };
 
@@ -212,6 +215,8 @@ private:
     std::vector<glm::vec4> m_puppetVertexWeights = {};
     std::vector<GLfloat> m_puppetSkinnedPositions = {};
     std::vector<PuppetBone> m_puppetBones = {};
+    /** the skeleton stores a rest pose of its own (older MDLS files): then even a puppet without animations is posed */
+    bool m_puppetHasRest = false;
     std::map<std::string, PuppetAttachment> m_puppetAttachments = {};
     std::vector<PuppetAnimation> m_puppetAnimations = {};
     /** indexed like the image's animationlayers */

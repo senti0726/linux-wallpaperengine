@@ -325,7 +325,11 @@ void CParticle::update (float dt) {
 
     // Update control points with mouse position
     const glm::vec2* mousePos = getScene ().getMousePositionNormalized ();
-    if (mousePos) {
+    if (mousePos && std::ranges::any_of (m_controlPoints, &ControlPointData::linkMouse)) {
+	// The whole model matrix, not the object's own origin: a static child's origin is 0 0 0, so it drew
+	// the cursor half a scene off (3446971952's trail flames sat in the top right corner with the cursor
+	// at the centre), and a scaled or rotated system missed the cursor by its scale
+	this->updateMatrices ();
 
 	for (auto& cp : m_controlPoints) {
 	    if (cp.linkMouse) {
@@ -335,12 +339,10 @@ void CParticle::update (float dt) {
 		position.y = (screenHeight / 2.0f) - (mousePos->y * screenHeight);
 		position.z = 0.0f;
 
-		// Apply control point offset
-		position += cp.offset;
-
-		// Convert to particle local space to prevent double transformation by model matrix
-		// Both world-space and local-space CPs are handled the same way now
-		cp.position = position - m_transformedOrigin;
+		// Into the particle's own space; a zero scale has no inverse
+		const auto local = glm::vec3 (m_modelMatrixInverse * glm::vec4 (position, 1.0f));
+		const bool valid = std::isfinite (local.x) && std::isfinite (local.y) && std::isfinite (local.z);
+		cp.position = (valid ? local : position - m_transformedOrigin) + cp.offset;
 	    }
 	}
     }

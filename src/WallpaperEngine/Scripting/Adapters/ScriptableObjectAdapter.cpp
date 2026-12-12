@@ -491,6 +491,13 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	    );
 	    JS_FreeAtom (ctx, atom);
 	}
+	if (object.getObject ().is<WallpaperEngine::Data::Model::Text> ()) {
+	    // a text's own font: 2983846453's clock hands it to the shadow it creates
+	    const auto& text = *object.getObject ().as<WallpaperEngine::Data::Model::Text> ();
+	    if (!text.font.empty ()) {
+		JS_SetPropertyStr (ctx, result, "font", JS_NewString (ctx, text.font.c_str ()));
+	    }
+	}
 	JS_SetPropertyStr (ctx, result, "name", JS_NewString (ctx, object.getObject ().name.c_str ()));
 	JS_SetPropertyStr (ctx, result, "id", JS_NewInt32 (ctx, object.getObject ().id));
     }

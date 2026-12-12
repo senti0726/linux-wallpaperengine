@@ -36,6 +36,8 @@ struct ObjectData {
     UserSettingUniquePtr groupVisible;
     /** parallaxDepth as written on any object (groups too): --parallax-rest spreads root origins by it */
     UserSettingUniquePtr baseParallaxDepth;
+    /** the layer's scene.json entry as text, for thisScene.getInitialLayerConfig () */
+    std::string initialConfig = {};
 };
 
 /**

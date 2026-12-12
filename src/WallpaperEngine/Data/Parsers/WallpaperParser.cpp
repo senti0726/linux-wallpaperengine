@@ -138,6 +138,7 @@ ObjectList WallpaperParser::parseObjects (const JSON& objects, const Project& pr
 
     for (const auto& cur : objects) {
 	result.emplace_back (ObjectParser::parse (cur, project));
+	result.back ()->initialConfig = cur.dump (-1, ' ', false, JSON::error_handler_t::replace);
     }
 
     return result;

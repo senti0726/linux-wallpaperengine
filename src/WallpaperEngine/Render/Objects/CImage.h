@@ -276,6 +276,11 @@ private:
     bool m_zeroSize = false;
     /** scripts' "size" property */
     DynamicValue m_scriptSize = DynamicValue (glm::vec2 (0.0f));
+    /** `alignment` as scripts see and set it: the Workshop's audio bars pick "bottom" at run time */
+    DynamicValue m_alignment;
+    [[nodiscard]] bool isAligned (const char* side) const {
+	return this->m_alignment.getString ().find (side) != std::string::npos;
+    }
     std::vector<MaterialPassUniquePtr> m_virtualPassess = {};
 
     glm::vec4 m_pos = {};

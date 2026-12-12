@@ -166,28 +166,7 @@ CScene::CScene (
     // loader sets for every passthrough layer). Only image children for now: they go to the nearest compose
     // ancestor (WE also draws a non-compose child's own children there)
     for (CObject* cur : this->m_objectsByRenderOrder) {
-	if (!cur->is<Objects::CImage> () || cur->getId () == -1) {
-	    continue;
-	}
-
-	const Object* current = &cur->getObject ();
-
-	// bounded walk, a malformed scene could have a parent cycle
-	for (int depth = 0; depth < 32 && current->parent.has_value (); depth++) {
-	    const CObject* parent = this->getObject (current->parent.value ());
-
-	    if (parent == nullptr) {
-		break;
-	    }
-
-	    if (parent->is<Objects::CImage> () && parent->as<Objects::CImage> ()->getImage ().model->passthrough) {
-		this->m_composeChildren [parent->getId ()].push_back (cur);
-		this->m_composeOwner.emplace (cur->getId (), parent->getId ());
-		break;
-	    }
-
-	    current = &parent->getObject ();
-	}
+	this->attachToComposeLayer (cur);
     }
 
     // scripts start once every layer exists, so thisScene.getLayer () finds layers later in the file
@@ -299,6 +278,118 @@ CScene::~CScene () {
 
     this->m_objectsByRenderOrder.clear ();
     this->m_objects.clear ();
+}
+
+void CScene::attachToComposeLayer (CObject* object) {
+    if (!object->is<Objects::CImage> () || object->getId () == -1) {
+	return;
+    }
+
+    const Object* current = &object->getObject ();
+
+    // bounded walk, a malformed scene could have a parent cycle
+    for (int depth = 0; depth < 32 && current->parent.has_value (); depth++) {
+	const CObject* parent = this->getObject (current->parent.value ());
+
+	if (parent == nullptr) {
+	    break;
+	}
+
+	if (parent->is<Objects::CImage> () && parent->as<Objects::CImage> ()->getImage ().model->passthrough) {
+	    this->m_composeChildren [parent->getId ()].push_back (object);
+	    this->m_composeOwner.emplace (object->getId (), parent->getId ());
+	    break;
+	}
+
+	current = &parent->getObject ();
+    }
+}
+
+CObject* CScene::createLayer (JSON config, std::optional<int> index) {
+    // a script that creates layers every frame, or a created layer whose own script creates another
+    constexpr size_t kMaxCreatedLayers = 2048;
+    if (this->m_createdLayers.size () >= kMaxCreatedLayers) {
+	if (this->m_createdLayers.size () == kMaxCreatedLayers) {
+	    sLog.error ("thisScene.createLayer: ", kMaxCreatedLayers, " layers created, no more");
+	    this->m_createdLayers.push_back (nullptr);
+	}
+	return nullptr;
+    }
+
+    if (this->m_nextLayerId == 0) {
+	for (const auto& object : this->getScene ().objects) {
+	    this->m_nextLayerId = std::max (this->m_nextLayerId, object->id);
+	}
+    }
+    config["id"] = ++this->m_nextLayerId;
+    if (const auto name = config.find ("name"); name == config.end () || !name->is_string ()) {
+	config["name"] = "";
+    }
+
+    CObject* result = nullptr;
+    this->getScriptEngine ().buildLayer ([&] {
+	try {
+	    auto data = ObjectParser::parse (config, this->getScene ().project);
+	    data->initialConfig = config.dump (-1, ' ', false, JSON::error_handler_t::replace);
+	    const Object& object = *data;
+	    this->m_createdLayers.push_back (std::move (data));
+	    for (const auto& dep : object.dependencies) {
+		if (dep != object.id) {
+		    this->m_dependencyIds.insert (dep);
+		}
+	    }
+	    result = this->createObject (object);
+	} catch (const std::exception& e) {
+	    sLog.error ("thisScene.createLayer: ", e.what ());
+	}
+	if (result == nullptr) {
+	    return;
+	}
+	this->m_objectsByRenderOrder.push_back (result);
+	this->sortLayer (*result, index.value_or (std::numeric_limits<int>::max ()));
+	this->attachToComposeLayer (result);
+    });
+
+    return result;
+}
+
+bool CScene::sortLayer (const CObject& object, int index) {
+    auto& order = this->m_objectsByRenderOrder;
+    const auto current = std::ranges::find (order, &object);
+    if (current == order.end ()) {
+	return false;
+    }
+    CObject* moved = *current;
+    order.erase (current);
+
+    // places are counted as getLayerIndex () does; the bloom pass always stays last
+    auto position = order.begin ();
+    for (int place = 0; position != order.end () && *position != this->m_bloomObject; ++position) {
+	if ((*position)->is<Scripting::ScriptableObject> () && place++ >= index) {
+	    break;
+	}
+    }
+    order.insert (position, moved);
+    return true;
+}
+
+void CScene::destroyLayer (const CObject& object) {
+    if (&object == this->m_bloomObject || !this->m_destroyedLayers.insert (object.getId ()).second) {
+	return;
+    }
+
+    const int id = object.getId ();
+    std::erase_if (this->m_objectsByRenderOrder, [&object] (const CObject* o) { return o == &object; });
+    if (const auto owner = this->m_composeOwner.find (id); owner != this->m_composeOwner.end ()) {
+	std::erase_if (this->m_composeChildren[owner->second], [&object] (const CObject* o) { return o == &object; });
+    }
+    this->getScriptEngine ().retireScripts (id);
+
+    for (const auto& child : this->m_objects | std::views::values) {
+	if (const auto& parent = child->getObject ().parent; parent.has_value () && *parent == id) {
+	    this->destroyLayer (*child);
+	}
+    }
 }
 
 Render::CObject* CScene::createObject (const Object& object) {

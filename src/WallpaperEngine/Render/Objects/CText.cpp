@@ -149,6 +149,10 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
     this->registerProperty ("dropshadowoffset", *text.dropShadowOffset->value);
     this->registerProperty ("dropshadowopacity", *text.dropShadowOpacity->value);
     this->registerProperty ("dropshadowsize", *text.dropShadowSize->value);
+    // WE's script name for it (a script on it runs once, as pointSize)
+    if (!text.pointSize->value->getScriptSource ().has_value ()) {
+	this->registerProperty ("pointsize", *text.pointSize->value);
+    }
     this->registerProperty ("pointSize", *text.pointSize->value);
 
     // scripts on the effects, as CImage registers its own (3589454154 fades its clock in with opacity's alpha)

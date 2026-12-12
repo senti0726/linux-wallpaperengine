@@ -355,6 +355,7 @@ globalThis.__audioBuffers = [];
 // register fonts at load and assign one to thisLayer.font from a user property; missing, the whole
 // layer script threw "not a function" (3351179520's five text layers)
 engine.registerAsset = function (file) { return { file: String(file) }; };
+globalThis.IScene = { BEFORE: 'before', AFTER: 'after' };
 engine.registerAudioBuffers = function (resolution) {
     var n = resolution === 32 || resolution === 64 ? resolution : 16;
     var zeros = function () { var a = new Array(n); for (var i = 0; i < n; i++) a[i] = 0; return a; };
@@ -1077,6 +1078,38 @@ void ScriptEngine::forgetObject (ScriptableObject& object) {
     }
 }
 
+void ScriptEngine::buildLayer (const std::function<void ()>& build) {
+    const bool deferLoads = this->m_deferLoads, splitInit = this->m_splitInit;
+    auto pending = std::move (this->m_pendingScripts);
+    auto initQueue = std::move (this->m_initQueue);
+    auto* running = this->m_runningModule;
+    JSValue layer = JS_GetPropertyStr (this->m_context, this->m_globalThis, "thisLayer");
+    JSValue object = JS_GetPropertyStr (this->m_context, this->m_globalThis, "thisObject");
+
+    this->m_pendingScripts.clear ();
+    this->m_initQueue.clear ();
+    this->m_deferLoads = true;
+    build ();
+    this->loadPendingScripts ();
+
+    this->m_deferLoads = deferLoads;
+    this->m_splitInit = splitInit;
+    this->m_pendingScripts = std::move (pending);
+    this->m_initQueue = std::move (initQueue);
+    this->m_runningModule = running;
+    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", layer);
+    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", object);
+}
+
+void ScriptEngine::retireScripts (int id) {
+    const std::string suffix = "_" + std::to_string (id);
+    for (auto& [key, module] : this->m_scriptModules) {
+	if (key.ends_with (suffix)) {
+	    module.retired = true;
+	}
+    }
+}
+
 void ScriptEngine::loadPendingScripts () {
     this->m_deferLoads = false;
     auto pending = std::move (this->m_pendingScripts);
@@ -1103,6 +1136,9 @@ void ScriptEngine::tick () {
 
     // run all update methods
     for (auto& [key, module] : this->m_scriptModules) {
+	if (module.retired) {
+	    continue;
+	}
 	this->m_runningModule = &module;
 	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, module.layer));
 	JS_SetPropertyStr (

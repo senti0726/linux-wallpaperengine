@@ -1,10 +1,16 @@
 #include "SceneObject.h"
 
 #include <cmath>
+#include <cstring>
+#include <glm/trigonometric.hpp>
+#include <sstream>
 
 #include "Adapters/ScriptableObjectAdapter.h"
 #include "ScriptEngine.h"
 #include "ScriptableObject.h"
+#include "WallpaperEngine/Assets/AssetLocator.h"
+#include "WallpaperEngine/Data/JSON.h"
+#include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -187,7 +193,8 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
 	}
 	// layers that aren't drawn (sound layers: 3804906814's BGM switch) are only in the id map
 	for (auto& [id, object] : container->getScene ().getObjects ()) {
-	    if (object->getObject ().name == result && object->is<ScriptableObject> ()) {
+	    if (object->getObject ().name == result && object->is<ScriptableObject> ()
+		&& !container->getScene ().isDestroyed (id)) {
 		return container->getEngine ().getAdapters ().object->instantiate (
 		    const_cast<ScriptableObject&> (*object->as<ScriptableObject> ())
 		);
@@ -217,37 +224,241 @@ JSValue enumerate_layers (JSContext* ctx, JSValueConst this_val, int argc, JSVal
     return result;
 }
 
-JSValue get_layer_index (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-    auto* layer = argc > 0 ? WallpaperEngine::Scripting::Adapters::ScriptableObjectAdapter::unwrap (argv [0]) : nullptr;
+// the layer a script names by layer object, name or id; nullptr when there is none
+static WallpaperEngine::Scripting::ScriptableObject* resolve_layer (JSContext* ctx, JSValueConst this_val, JSValueConst value) {
+    if (auto* layer = WallpaperEngine::Scripting::Adapters::ScriptableObjectAdapter::unwrap (value); layer != nullptr) {
+	return layer;
+    }
+    if (!JS_IsNumber (value) && !JS_IsString (value)) {
+	return nullptr;
+    }
+    JSValue found = get_layer (ctx, this_val, 1, &value);
+    auto* layer = WallpaperEngine::Scripting::Adapters::ScriptableObjectAdapter::unwrap (found);
+    JS_FreeValue (ctx, found);
+    return layer;
+}
+
+static int layer_index (SceneObject* container, const WallpaperEngine::Scripting::ScriptableObject* layer) {
     int32_t index = 0;
 
     for (auto object : container->getScene ().getObjectsByRenderOrder ()) {
 	if (!object->is<ScriptableObject> ()) {
 	    continue;
 	}
-	if (object->as<ScriptableObject> () == layer) {
-	    return JS_NewInt32 (ctx, index);
+	if (layer != nullptr && object->as<ScriptableObject> () == layer) {
+	    return index;
 	}
 	index++;
     }
 
-    return JS_NewInt32 (ctx, -1);
+    return -1;
 }
 
-// thisScene.createLayer / sortLayer / destroyLayer: the fork can't add layers at run time yet. createLayer hands back a
-// detached object the script can write to, so the rest of its init still runs: 3118949804's audio-visualizer placeholder
-// (a 500x1800 grey quad) hides itself with thisLayer.visible = false after creating its bars, and the throw left it on screen
-JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    static bool logged = false;
-    if (!logged) {
-	logged = true;
-	sLog.error ("thisScene.createLayer: not supported yet, the created layers are not drawn");
+JSValue get_layer_index (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    const auto* layer = argc > 0 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
+    return JS_NewInt32 (ctx, layer_index (get_opaque (this_val), layer));
+}
+
+// a createLayer () configuration as scene.json data: vectors become "x y z" strings, asset handles their path.
+// Angles in a vector are a layer's own (degrees), the scene's are radians
+static WallpaperEngine::Data::JSON::JSON layer_config (JSContext* ctx, JSValueConst value, const std::string& key, int depth) {
+    using WallpaperEngine::Data::JSON::JSON;
+
+    if (JS_IsBool (value)) {
+	return JS_ToBool (ctx, value) != 0;
     }
-    JSValue layer = JS_NewObject (ctx);
-    JS_SetPropertyStr (ctx, layer, "visible", JS_FALSE);
-    JS_SetPropertyStr (ctx, layer, "name", JS_NewString (ctx, ""));
-    return layer;
+    if (JS_IsNumber (value)) {
+	double number = 0.0;
+	JS_ToFloat64 (ctx, &number, value);
+	if (!std::isfinite (number)) {
+	    return nullptr;
+	}
+	if (number == std::floor (number) && std::abs (number) < 1e9) {
+	    return static_cast<std::int64_t> (number);
+	}
+	return number;
+    }
+    if (JS_IsString (value)) {
+	const char* text = JS_ToCString (ctx, value);
+	JSON result = std::string (text == nullptr ? "" : text);
+	JS_FreeCString (ctx, text);
+	return result;
+    }
+    if (!JS_IsObject (value) || JS_IsFunction (ctx, value) || depth > 16
+	|| WallpaperEngine::Scripting::Adapters::ScriptableObjectAdapter::unwrap (value) != nullptr) {
+	return nullptr;
+    }
+    if (JS_IsArray (value)) {
+	JSON result = JSON::array ();
+	JSValue length = JS_GetPropertyStr (ctx, value, "length");
+	int32_t count = 0;
+	JS_ToInt32 (ctx, &count, length);
+	JS_FreeValue (ctx, length);
+	for (int32_t i = 0; i < count; i++) {
+	    JSValue entry = JS_GetPropertyUint32 (ctx, value, static_cast<uint32_t> (i));
+	    result.push_back (layer_config (ctx, entry, "", depth + 1));
+	    JS_FreeValue (ctx, entry);
+	}
+	return result;
+    }
+
+    std::ostringstream vector;
+    int components = 0;
+    for (const char* name : { "x", "y", "z", "w" }) {
+	JSValue component = JS_GetPropertyStr (ctx, value, name);
+	double number = 0.0;
+	const bool present = JS_IsNumber (component) && JS_ToFloat64 (ctx, &number, component) == 0;
+	JS_FreeValue (ctx, component);
+	if (!present) {
+	    break;
+	}
+	if (key == "angles") {
+	    number = glm::radians (number);
+	}
+	vector << (components++ > 0 ? " " : "") << number;
+    }
+    if (components >= 2) {
+	return vector.str ();
+    }
+
+    JSValue path = JS_GetPropertyStr (ctx, value, "file");
+    const bool asset = JS_IsString (path) && key != "effects" && depth <= 1;
+    JSON result = asset ? layer_config (ctx, path, "", depth + 1) : JSON::object ();
+    JS_FreeValue (ctx, path);
+    if (asset) {
+	return result;
+    }
+
+    JSPropertyEnum* properties = nullptr;
+    uint32_t count = 0;
+    if (JS_GetOwnPropertyNames (ctx, &properties, &count, value, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+	for (uint32_t i = 0; i < count; i++) {
+	    const char* name = JS_AtomToCString (ctx, properties[i].atom);
+	    JSValue entry = JS_GetProperty (ctx, value, properties[i].atom);
+	    if (name != nullptr) {
+		if (JSON converted = layer_config (ctx, entry, name, depth + 1); !converted.is_null ()) {
+		    result[name] = std::move (converted);
+		}
+	    }
+	    JS_FreeValue (ctx, entry);
+	    JS_FreeCString (ctx, name);
+	}
+	JS_FreePropertyEnum (ctx, properties, count);
+    }
+    return result;
+}
+
+// a Workshop script names its files as in its own package; a wallpaper that uses it keeps them under workshop/ID:
+// 3118949804's visualizer asks for models/full-pixel.json, packed as models/workshop/3007895627/full-pixel.json
+static std::string script_asset (SceneObject* container, const std::string& path) {
+    const auto& assets = *container->getScene ().getScene ().project.assetLocator;
+    const auto exists = [&assets] (const std::string& file) {
+	try {
+	    return assets.read (file) != nullptr;
+	} catch (const std::exception&) {
+	    return false;
+	}
+    };
+    const auto folder = path.find ('/');
+    const auto* module = container->getEngine ().getRunningModule ();
+    if (path.empty () || folder == std::string::npos || module == nullptr || !JS_IsObject (module->module)
+	|| exists (path)) {
+	return path;
+    }
+    JSContext* ctx = container->getEngine ().getContext ();
+    JSValue property = JS_GetPropertyStr (ctx, module->module, "__workshopId");
+    const char* id = JS_IsString (property) ? JS_ToCString (ctx, property) : nullptr;
+    const std::string own
+	= id == nullptr ? path : path.substr (0, folder) + "/workshop/" + id + path.substr (folder);
+    JS_FreeCString (ctx, id);
+    JS_FreeValue (ctx, property);
+    return exists (own) ? own : path;
+}
+
+// thisScene.createLayer (path, asset or configuration, index): 3118949804's and ten other scenes' audio bars are 63
+// copies of one small image; 2983846453's clock draws its shadow as a second text
+JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    using WallpaperEngine::Data::JSON::JSON;
+
+    auto* container = get_opaque (this_val);
+    JSON config = argc > 0 ? layer_config (ctx, argv[0], "", 0) : JSON ();
+
+    if (config.is_null ()) {
+	config = "models/util/solidlayer.json";
+    }
+    if (config.is_string ()) {
+	const auto path = config.get<std::string> ();
+	config = JSON::object ();
+	config[path.starts_with ("particles/") ? "particle" : path.ends_with (".mdl") ? "model" : "image"] = path;
+    }
+    if (!config.is_object ()) {
+	return JS_NULL;
+    }
+    for (const char* key : { "image", "particle", "model", "font" }) {
+	if (const auto path = config.find (key); path != config.end () && path->is_string ()) {
+	    *path = script_asset (container, path->get<std::string> ());
+	}
+    }
+
+    std::optional<int> index;
+    if (argc > 1 && JS_IsNumber (argv[1])) {
+	int32_t place = 0;
+	JS_ToInt32 (ctx, &place, argv[1]);
+	index = place;
+    } else if (argc > 1 && JS_IsString (argv[1])) {
+	// IScene.BEFORE / IScene.AFTER: next to thisLayer
+	const char* side = JS_ToCString (ctx, argv[1]);
+	const bool after = side != nullptr && strcmp (side, "after") == 0;
+	JS_FreeCString (ctx, side);
+	JSValue layer = JS_GetPropertyStr (ctx, container->getEngine ().getGlobalThis (), "thisLayer");
+	const int own
+	    = layer_index (container, WallpaperEngine::Scripting::Adapters::ScriptableObjectAdapter::unwrap (layer));
+	JS_FreeValue (ctx, layer);
+	if (own < 0) {
+	    return JS_NULL;
+	}
+	index = own + (after ? 1 : 0);
+    }
+
+    auto* created = container->getScene ().createLayer (std::move (config), index);
+    if (created == nullptr || !created->is<ScriptableObject> ()) {
+	return JS_NULL;
+    }
+    return container->getEngine ().getAdapters ().object->instantiate (*created->as<ScriptableObject> ());
+}
+
+JSValue sort_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    int32_t index = 0;
+    const auto* layer = argc > 1 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
+    if (layer == nullptr || JS_ToInt32 (ctx, &index, argv[1]) != 0) {
+	return JS_FALSE;
+    }
+    return JS_NewBool (ctx, get_opaque (this_val)->getScene ().sortLayer (*layer, index));
+}
+
+JSValue destroy_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    const auto* layer = argc > 0 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
+    if (layer == nullptr) {
+	return JS_FALSE;
+    }
+    get_opaque (this_val)->getScene ().destroyLayer (*layer);
+    return JS_TRUE;
+}
+
+// thisScene.getInitialLayerConfig (layer): its scene.json entry, which scripts hand back to createLayer (3047405322's
+// player bars)
+JSValue get_initial_layer_config (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    const auto* layer = argc > 0 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
+    if (layer == nullptr || layer->getObject ().initialConfig.empty ()) {
+	return JS_NULL;
+    }
+    const auto& config = layer->getObject ().initialConfig;
+    JSValue result = JS_ParseJSON (ctx, config.c_str (), config.size (), "<layer-config>");
+    if (JS_IsException (result)) {
+	JS_FreeValue (ctx, JS_GetException (ctx));
+	return JS_NULL;
+    }
+    return result;
 }
 
 // thisScene.getCameraTransforms / setCameraTransforms: the static camera {eye, center, up, zoom} as a plain object. The
@@ -311,8 +522,6 @@ JSValue set_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, 
     }
     return JS_TRUE;
 }
-
-JSValue layer_noop (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_UNDEFINED; }
 
 JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__); }
 
@@ -441,15 +650,20 @@ SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scen
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "createLayer",
-	JS_NewCFunction (this->m_engine.getContext (), create_layer, "createLayer", 1), JS_PROP_ENUMERABLE
+	JS_NewCFunction (this->m_engine.getContext (), create_layer, "createLayer", 2), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "sortLayer",
-	JS_NewCFunction (this->m_engine.getContext (), layer_noop, "sortLayer", 2), JS_PROP_ENUMERABLE
+	JS_NewCFunction (this->m_engine.getContext (), sort_layer, "sortLayer", 2), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "destroyLayer",
-	JS_NewCFunction (this->m_engine.getContext (), layer_noop, "destroyLayer", 1), JS_PROP_ENUMERABLE
+	JS_NewCFunction (this->m_engine.getContext (), destroy_layer, "destroyLayer", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "getInitialLayerConfig",
+	JS_NewCFunction (this->m_engine.getContext (), get_initial_layer_config, "getInitialLayerConfig", 1),
+	JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "getCameraTransforms",

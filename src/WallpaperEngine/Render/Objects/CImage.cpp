@@ -172,6 +172,8 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("color", *image.color->value);
     this->registerProperty ("parallaxDepth", *image.parallaxDepth->value);
     this->registerProperty ("size", this->m_scriptSize);
+    this->m_alignment.update (image.alignment, DynamicValue::UpdateSource::Initialization);
+    this->registerProperty ("alignment", this->m_alignment);
 
     // scripts on an effect's constantshadervalues (3263183365's day/night blend: multiply, multiply2, multiply3
     // each return a 0-1 weight from engine.timeOfDay). Never loaded before, so the constants stayed at their
@@ -300,18 +302,18 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->m_pos.z = quadCentre.x + (scaledSize.x / 2);
     this->m_pos.y = quadCentre.y - (scaledSize.y / 2);
 
-    if (this->getImage ().alignment.find ("top") != std::string::npos) {
+    if (this->isAligned ("top")) {
 	this->m_pos.y -= scaledSize.y / 2;
 	this->m_pos.w -= scaledSize.y / 2;
-    } else if (this->getImage ().alignment.find ("bottom") != std::string::npos) {
+    } else if (this->isAligned ("bottom")) {
 	this->m_pos.y += scaledSize.y / 2;
 	this->m_pos.w += scaledSize.y / 2;
     }
 
-    if (this->getImage ().alignment.find ("left") != std::string::npos) {
+    if (this->isAligned ("left")) {
 	this->m_pos.x += scaledSize.x / 2;
 	this->m_pos.z += scaledSize.x / 2;
-    } else if (this->getImage ().alignment.find ("right") != std::string::npos) {
+    } else if (this->isAligned ("right")) {
 	this->m_pos.x -= scaledSize.x / 2;
 	this->m_pos.z -= scaledSize.x / 2;
     }
@@ -2070,18 +2072,18 @@ void CImage::updateScenePosition (
     this->m_pos.z = quadCentre.x + (scaledSize.x / 2.0f);
     this->m_pos.y = quadCentre.y - (scaledSize.y / 2.0f);
 
-    if (this->getImage ().alignment.find ("top") != std::string::npos) {
+    if (this->isAligned ("top")) {
 	this->m_pos.y -= scaledSize.y / 2.0f;
 	this->m_pos.w -= scaledSize.y / 2.0f;
-    } else if (this->getImage ().alignment.find ("bottom") != std::string::npos) {
+    } else if (this->isAligned ("bottom")) {
 	this->m_pos.y += scaledSize.y / 2.0f;
 	this->m_pos.w += scaledSize.y / 2.0f;
     }
 
-    if (this->getImage ().alignment.find ("left") != std::string::npos) {
+    if (this->isAligned ("left")) {
 	this->m_pos.x += scaledSize.x / 2.0f;
 	this->m_pos.z += scaledSize.x / 2.0f;
-    } else if (this->getImage ().alignment.find ("right") != std::string::npos) {
+    } else if (this->isAligned ("right")) {
 	this->m_pos.x -= scaledSize.x / 2.0f;
 	this->m_pos.z -= scaledSize.x / 2.0f;
     }

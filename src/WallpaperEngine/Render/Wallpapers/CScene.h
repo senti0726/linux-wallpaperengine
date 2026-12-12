@@ -88,6 +88,17 @@ public:
     [[nodiscard]] bool isDependency (int id) const;
     /** image layers a compose (passthrough) layer draws into its own buffer, in render order, or nullptr */
     [[nodiscard]] const std::vector<CObject*>* getComposeChildren (int id) const;
+    /**
+     * thisScene.createLayer (): adds a layer from scene.json-style data and starts its scripts. Returns nullptr when
+     * it can't be created. Without an index it is drawn last
+     */
+    CObject* createLayer (JSON config, std::optional<int> index);
+    /** thisScene.sortLayer (): moves a layer to a place in the draw order */
+    bool sortLayer (const CObject& object, int index);
+    /** thisScene.destroyLayer (): the layer and its children are no longer drawn or scripted. Kept in memory, since
+     * scripts may still hold them */
+    void destroyLayer (const CObject& object);
+    [[nodiscard]] bool isDestroyed (int id) const { return this->m_destroyedLayers.contains (id); }
     /** the scene loop's skip rules (debug filters, hidden parents), for objects a compose layer draws */
     [[nodiscard]] bool shouldDraw (const CObject& object) const;
 
@@ -108,6 +119,8 @@ private:
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);
+    /** hands an image to the compose layer it is drawn in, if it has one */
+    void attachToComposeLayer (CObject* object);
     /** "hdr" scenes: WE's float bloom (hdr_downsample/hdr_upsample chain, combine_hdr) over the scene FBO */
     void setupHdrBloom ();
     void renderHdrBloom ();
@@ -128,6 +141,10 @@ private:
     ObjectUniquePtr m_bloomObjectData;
     CObject* m_bloomObject = nullptr;
     std::map<int, CObject*> m_objects = {};
+    /** the data of layers scripts created */
+    std::vector<ObjectUniquePtr> m_createdLayers = {};
+    std::set<int> m_destroyedLayers = {};
+    int m_nextLayerId = 0;
     LightArrays m_lightArrays;
     /** object id -> slot in its kind's arrays */
     std::map<int, int> m_lightSlots = {};

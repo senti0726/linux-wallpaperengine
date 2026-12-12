@@ -57,6 +57,8 @@ public:
 	bool degrees = false;
 	/** a text property's authored value: WE shows it on a frame whose update () returns nothing */
 	std::optional<std::string> authoredText = std::nullopt;
+	/** its layer was destroyed: never called again */
+	bool retired = false;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
@@ -107,6 +109,13 @@ public:
      * 3264251271 among them, on every build since deferred loads)
      */
     void forgetObject (ScriptableObject& object);
+    /**
+     * Runs build (), which creates a layer while a script is running (thisScene.createLayer), then starts the new
+     * layer's own scripts and gives the running script its thisLayer / thisObject back
+     */
+    void buildLayer (const std::function<void ()>& build);
+    /** the scripts of this layer id are never called again (thisScene.destroyLayer) */
+    void retireScripts (int id);
 
     /**
      * Runs a frame tick in the javascript engine. Dispatches any pending events,

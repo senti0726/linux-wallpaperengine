@@ -679,7 +679,7 @@ void ShaderUnit::parseParameterConfiguration (
 	parameter = new Variables::ShaderVariableVector2 (VectorBuilder::parse<glm::vec2> (*defvalue));
     } else if (type == "float") {
 	if (defvalue->is_string ()) {
-	    parameter = new Variables::ShaderVariableFloat (std::stoi (defvalue->get<std::string> ()));
+	    parameter = new Variables::ShaderVariableFloat (std::strtof (defvalue->get<std::string> ().c_str (), nullptr));
 	} else {
 	    parameter = new Variables::ShaderVariableFloat (defvalue->get<float> ());
 	}

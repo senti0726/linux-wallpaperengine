@@ -893,9 +893,6 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     // one global `thisLayer`, set per script: set once at load, every script's update () saw the layer
     // loaded last (3363252053's fireworks called getTextureAnimation on a layer without one)
     inserted.first->second.layer = this->m_adapters.object->instantiate (object);
-    if (key.starts_with ("text_")) {
-	inserted.first->second.authoredText = currentValue.getString ();
-    }
     JS_SetPropertyStr (
 	this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, inserted.first->second.layer)
     );
@@ -1178,12 +1175,7 @@ void ScriptEngine::tick () {
 	    continue;
 	}
 	if (JS_IsUndefined (result)) {
-	    // WE shows a text's authored value on a frame its update () returns nothing: 3122339805's log and
-	    // number columns return a new list once a second and read their authored "null" / "00000000" in WE.
-	    // Other properties keep their value
-	    if (module.authoredText.has_value () && this->hasFunction (module.module, "update")) {
-		module.value.update (*module.authoredText, DynamicValue::UpdateSource::Script);
-	    }
+	    // returning nothing changes nothing, for texts too (measured in real WE, 2026-12-13)
 	    continue;
 	}
 

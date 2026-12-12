@@ -55,8 +55,6 @@ public:
 	bool updateFailed = false;
 	/** the property is `angles`: scripts see and return degrees, the scene keeps radians */
 	bool degrees = false;
-	/** a text property's authored value: WE shows it on a frame whose update () returns nothing */
-	std::optional<std::string> authoredText = std::nullopt;
 	/** its layer was destroyed: never called again */
 	bool retired = false;
     };

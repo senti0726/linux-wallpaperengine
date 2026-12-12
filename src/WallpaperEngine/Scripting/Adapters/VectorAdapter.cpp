@@ -154,7 +154,7 @@ template <int components>
 JSValue vector_property_get (JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst receiver) {
     JSClassID classId = 0;
 
-    auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (obj_val, &classId));
+    auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (obj_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
@@ -256,7 +256,7 @@ int vector_property_set (
     JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst val, JSValueConst receiver, int flags
 ) {
     JSClassID classId = 0;
-    auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (obj_val, &classId));
+    auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (obj_val, &classId));
 
     VEC_MAGIC_CHECK_ERROR (container, components);
 
@@ -342,7 +342,7 @@ template int vector_property_set<4> (
 template <int components> JSValue vector_copy (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
 
-    auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
@@ -380,12 +380,12 @@ template <int components> JSValue vector_equals (JSContext* ctx, JSValueConst th
 
     JSClassID classId = 0;
 
-    auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue other = argv[0];
-    auto* otherContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (other, &classId));
+    auto* otherContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (other, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (otherContainer, components);
 
@@ -413,7 +413,7 @@ template JSValue vector_equals<4> (JSContext* ctx, JSValueConst this_val, int ar
 template <int components> JSValue vector_length (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
 
-    auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
@@ -434,7 +434,7 @@ JSValue vector_constructor (JSContext* ctx, JSValueConst new_target, int argc, J
 
     JSValue result = it->second.instantiate ();
     JSClassID classId = 0;
-    auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (result, &classId));
+    auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (result, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
@@ -493,7 +493,7 @@ template JSValue vector_constructor<4> (JSContext* ctx, JSValueConst this_val, i
 
 template <int components> void vector_finalizer (JSRuntime* rt, JSValueConst val) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (val, &classId));
 
     if (!container || container->magic != (int)(VEC_OPAQUE_MAGIC + components)) {
 	return;
@@ -520,13 +520,13 @@ template void vector_finalizer<4> (JSRuntime* rt, JSValueConst val);
 template <int components>
 JSValue vector_normalize (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate (container->value, true);
 
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     newContainer->value.update (
 	glm::normalize (vector_get<components> (container->value)), DynamicValue::UpdateSource::Script
@@ -545,12 +545,12 @@ template <int components> JSValue vector_add (JSContext* ctx, JSValueConst this_
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -573,12 +573,12 @@ JSValue vector_subtract (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -603,12 +603,12 @@ JSValue vector_multiply (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -630,12 +630,12 @@ template <int components> JSValue vector_divide (JSContext* ctx, JSValueConst th
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -658,12 +658,12 @@ template <int components> JSValue vector_dot (JSContext* ctx, JSValueConst this_
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -685,12 +685,12 @@ template <int components> JSValue vector_cross (JSContext* ctx, JSValueConst thi
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -718,12 +718,12 @@ template <int components> JSValue vector_mix (JSContext* ctx, JSValueConst this_
     JS_ToFloat64 (ctx, &amount, argv[1]);
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -745,12 +745,12 @@ template <int components> JSValue vector_min (JSContext* ctx, JSValueConst this_
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -772,12 +772,12 @@ template <int components> JSValue vector_max (JSContext* ctx, JSValueConst this_
     }
 
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -795,12 +795,12 @@ template JSValue vector_max<4> (JSContext* ctx, JSValueConst this_val, int argc,
 
 template <int components> JSValue vector_abs (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -817,12 +817,12 @@ template JSValue vector_abs<4> (JSContext* ctx, JSValueConst this_val, int argc,
 
 template <int components> JSValue vector_sign (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -839,12 +839,12 @@ template JSValue vector_sign<4> (JSContext* ctx, JSValueConst this_val, int argc
 
 template <int components> JSValue vector_round (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -861,12 +861,12 @@ template JSValue vector_round<4> (JSContext* ctx, JSValueConst this_val, int arg
 
 template <int components> JSValue vector_floor (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
@@ -883,12 +883,12 @@ template JSValue vector_floor<4> (JSContext* ctx, JSValueConst this_val, int arg
 
 template <int components> JSValue vector_ceil (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
     JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (newVector, &classId));
+    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
     const auto vector = vector_get<components> (container->value);
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
@@ -905,7 +905,7 @@ template JSValue vector_ceil<4> (JSContext* ctx, JSValueConst this_val, int argc
 template <int components>
 JSValue vector_toString (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     JSClassID classId = 0;
-    const auto* container = static_cast<VectorOpaqueContainer<components>*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 

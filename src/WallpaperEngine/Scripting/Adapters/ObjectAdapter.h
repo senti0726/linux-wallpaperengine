@@ -22,8 +22,15 @@ public:
 
     ScriptEngine& getEngine () const { return m_engine; }
 
+    // JS_GetAnyOpaque, but nullptr for QuickJS's own classes: an array or a function keeps other data in that slot,
+    // and reading our magic through it crashed createLayer (3047405322 and 3229286777 pass an array)
+    static void* opaqueOf (JSValueConst value, JSClassID* classId);
+
 protected:
     void registerType (const JSClassDef& definition);
+
+    // QuickJS hands out class ids upwards from its own last one, so the lowest one registered here is the limit
+    static inline JSClassID s_firstClassId = JS_INVALID_CLASS_ID;
 
     ScriptEngine& m_engine;
     JSClassID m_classId;

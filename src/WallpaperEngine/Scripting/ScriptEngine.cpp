@@ -1051,8 +1051,21 @@ void ScriptEngine::jsToDynamic (JSValue value, DynamicValue& target) const {
 }
 
 JSValue ScriptEngine::propertyToJs (DynamicValue& value, bool degrees) const {
-    if (!degrees || value.getType () != DynamicValue::Vec3) {
-	return this->dynamicToJs (value);
+    // a vector is handed out as a copy: scripts keep the one they get as their base (`baseOrigin = thisLayer.origin`,
+    // `initValue = value` in init ()) and then write the property. Live, the base moved along every frame and
+    // 2241938645's audio bars drifted off
+    switch (value.getType ()) {
+	case DynamicValue::Vec2:
+	    return this->m_adapters.vec2->instantiate (value, true);
+	case DynamicValue::Vec4:
+	    return this->m_adapters.vec4->instantiate (value, true);
+	case DynamicValue::Vec3:
+	    break;
+	default:
+	    return this->dynamicToJs (value);
+    }
+    if (!degrees) {
+	return this->m_adapters.vec3->instantiate (value, true);
     }
     DynamicValue inDegrees (glm::degrees (value.getVec3 ()));
     return this->m_adapters.vec3->instantiate (inDegrees, true);

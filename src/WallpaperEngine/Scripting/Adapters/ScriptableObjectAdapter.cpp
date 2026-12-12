@@ -116,7 +116,7 @@ static JSValue sound_call (JSContext* ctx, JSValueConst, int, JSValueConst*, int
 JSValue scriptableobject_property_get (JSContext* ctx, JSValueConst obj_val, JSAtom atom, JSValueConst receiver) {
     JSClassID classId = 0;
 
-    auto* container = static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (obj_val, &classId));
+    auto* container = static_cast<OpaqueScriptableObjectAdapter*> (ObjectAdapter::opaqueOf (obj_val, &classId));
 
     if (!container || container->magic != SCRIPTABLE_OPAQUE_MAGIC) {
 	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
@@ -145,7 +145,7 @@ int scriptableobject_property_set (
 ) {
     JSClassID classId = 0;
 
-    auto* container = static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (obj_val, &classId));
+    auto* container = static_cast<OpaqueScriptableObjectAdapter*> (ObjectAdapter::opaqueOf (obj_val, &classId));
 
     if (!container || container->magic != SCRIPTABLE_OPAQUE_MAGIC) {
 	return -1;
@@ -170,8 +170,8 @@ ScriptableObjectAdapter::ScriptableObjectAdapter (ScriptEngine& engine, std::str
     );
 }
 
-// layer property accessors: data[0] = the DynamicValue, data[1] = the adapter. Live, so
-// `layer.origin.x = 5` and `layer.visible = false` reach the layer
+// layer property accessors: data[0] = the DynamicValue, data[1] = the adapter. Writing the property reaches the
+// layer; a vector read from it is a copy, so `layer.origin.x = 5` doesn't (ScriptEngine::propertyToJs)
 // magic 1 = `angles` (degrees on the script side, ScriptEngine::propertyToJs)
 static JSValue layerproperty_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int magic, JSValueConst* data) {
     int64_t value = 0, adapter = 0;
@@ -256,7 +256,7 @@ ScriptableObjectAdapter::~ScriptableObjectAdapter () {
 
 WallpaperEngine::Scripting::ScriptableObject* ScriptableObjectAdapter::unwrap (JSValueConst value) {
     JSClassID classId = 0;
-    auto* container = JS_IsObject (value) ? static_cast<OpaqueScriptableObjectAdapter*> (JS_GetAnyOpaque (value, &classId))
+    auto* container = JS_IsObject (value) ? static_cast<OpaqueScriptableObjectAdapter*> (ObjectAdapter::opaqueOf (value, &classId))
 					    : nullptr;
     return container && container->magic == SCRIPTABLE_OPAQUE_MAGIC ? &container->object : nullptr;
 }

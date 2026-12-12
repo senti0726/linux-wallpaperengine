@@ -11,6 +11,22 @@ using namespace WallpaperEngine::Scripting;
 ScriptableObject::ScriptableObject (Wallpapers::CScene& scene, const Object& object) : CObject (scene, object) {
     // register common dynamic values
     this->registerProperty ("origin", *object.origin->value);
+    // the depth resolveTransform spreads the layer by. Images and particles have a second copy (mouse parallax),
+    // which follows this one: 3517697436's script sets the created audio bars to (0, 0), and they were all
+    // drawn below the screen at the default depth 1
+    if (object.baseParallaxDepth != nullptr) {
+	DynamicValue& depth = *object.baseParallaxDepth->value;
+	this->registerProperty ("parallaxDepth", depth);
+	const UserSettingUniquePtr* copy = object.is<Image> () ? &object.as<Image> ()->parallaxDepth
+	    : object.is<Particle> ()				? &object.as<Particle> ()->parallaxDepth
+								: nullptr;
+	if (copy != nullptr && *copy != nullptr) {
+	    DynamicValue* target = &*(*copy)->value;
+	    depth.listen ([target] (const DynamicValue& value, DynamicValue::UpdateSource source) {
+		target->update (value, source);
+	    });
+	}
+    }
     // images and particles keep their own scale/angles/visible (the copies the renderer reads) and register
     // them in their constructors. Registered here first, the group copies won and a property script drove a
     // value nothing draws: 3379048027's clock hand (280, angles script) never turned. Text and groups keep these

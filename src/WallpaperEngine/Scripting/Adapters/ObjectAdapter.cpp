@@ -27,4 +27,13 @@ void ObjectAdapter::registerType (const JSClassDef& definition) {
 
     JS_NewClassID (this->m_engine.getRuntime (), &this->m_classId);
     JS_NewClass (this->m_engine.getRuntime (), this->m_classId, &definition);
+
+    if (s_firstClassId == JS_INVALID_CLASS_ID || this->m_classId < s_firstClassId) {
+	s_firstClassId = this->m_classId;
+    }
+}
+
+void* ObjectAdapter::opaqueOf (JSValueConst value, JSClassID* classId) {
+    void* opaque = JS_GetAnyOpaque (value, classId);
+    return *classId != JS_INVALID_CLASS_ID && *classId >= s_firstClassId ? opaque : nullptr;
 }

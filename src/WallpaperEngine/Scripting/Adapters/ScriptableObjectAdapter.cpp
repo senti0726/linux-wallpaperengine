@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <utility>
 
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
@@ -194,7 +195,107 @@ static JSValue layerproperty_set (JSContext* ctx, JSValueConst, int argc, JSValu
     return JS_UNDEFINED;
 }
 
-// thisLayer.getEffect (index or name): WE's IEffect, here its name and a live `visible` (3122339805's album art
+// the constants a script can reach on an effect's material: the material file's own, then the scene's overrides on
+// top (the order CPass binds them in). Passes without a material (copies) take no override and don't count.
+// A key that only the shader's default sets isn't here: no pass reads it from the scene data
+static std::map<std::string, DynamicValue*> materialConstants (const ImageEffect& effect, size_t index) {
+    std::map<std::string, DynamicValue*> result;
+    size_t current = 0;
+    for (const auto& pass : effect.effect->passes) {
+	if (!pass->material.has_value () || current++ != index) {
+	    continue;
+	}
+	for (const auto& materialPass : (*pass->material)->passes) {
+	    for (const auto& [name, setting] : materialPass->constants) {
+		result[name] = setting->value.get ();
+	    }
+	}
+	if (index < effect.passOverrides.size ()) {
+	    for (const auto& [name, setting] : effect.passOverrides[index]->constants) {
+		result[name] = setting->value.get ();
+	    }
+	}
+	break;
+    }
+    return result;
+}
+
+static size_t materialCount (const ImageEffect& effect) {
+    return std::ranges::count_if (effect.effect->passes, [] (const auto& pass) { return pass->material.has_value (); });
+}
+
+// effect.getMaterial (index or path): WE's IMaterial, here its constants (`material.color = …`, 2922240701's tints).
+// data[0] = the effect, data[1] = the adapter
+static JSValue material_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+    int64_t address = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    const auto& effect = *reinterpret_cast<const ImageEffect*> (address);
+    if (argc < 1) {
+	return JS_NULL;
+    }
+
+    int32_t index = -1;
+    if (JS_IsString (argv [0])) {
+	const char* path = JS_ToCString (ctx, argv [0]);
+	int32_t current = 0;
+	for (const auto& pass : effect.effect->passes) {
+	    if (!pass->material.has_value ()) {
+		continue;
+	    }
+	    if (path != nullptr && (*pass->material)->filename == path) {
+		index = current;
+		break;
+	    }
+	    current++;
+	}
+	JS_FreeCString (ctx, path);
+    } else {
+	JS_ToInt32 (ctx, &index, argv [0]);
+    }
+    if (index < 0 || static_cast<size_t> (index) >= materialCount (effect)) {
+	return JS_NULL;
+    }
+
+    JSValue result = JS_NewObject (ctx);
+    for (const auto& [name, value] : materialConstants (effect, static_cast<size_t> (index))) {
+	JSValue accessor[] = { JS_NewInt64 (ctx, reinterpret_cast<int64_t> (value)), data [1] };
+	JSAtom atom = JS_NewAtom (ctx, name.c_str ());
+	JS_DefinePropertyGetSet (
+	    ctx, result, atom, JS_NewCFunctionData (ctx, layerproperty_get, 0, 0, 2, accessor),
+	    JS_NewCFunctionData (ctx, layerproperty_set, 1, 0, 2, accessor), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE
+	);
+	JS_FreeAtom (ctx, atom);
+    }
+    return result;
+}
+
+static JSValue materialcount_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValueConst* data) {
+    int64_t address = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    return JS_NewInt32 (ctx, static_cast<int32_t> (materialCount (*reinterpret_cast<const ImageEffect*> (address))));
+}
+
+// effect.setMaterialProperty (name, value): on every material of the effect that has the property
+static JSValue materialproperty_set (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+    int64_t address = 0, adapter = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    JS_ToInt64 (ctx, &adapter, data [1]);
+    const auto& effect = *reinterpret_cast<const ImageEffect*> (address);
+    const char* name = argc < 2 ? nullptr : JS_ToCString (ctx, argv [0]);
+    if (name == nullptr) {
+	return JS_UNDEFINED;
+    }
+    for (size_t i = 0; i < materialCount (effect); i++) {
+	const auto constants = materialConstants (effect, i);
+	if (const auto it = constants.find (name); it != constants.end ()) {
+	    reinterpret_cast<ScriptableObjectAdapter*> (adapter)->getEngine ().jsToProperty (argv [1], *it->second, false);
+	}
+    }
+    JS_FreeCString (ctx, name);
+    return JS_UNDEFINED;
+}
+
+// thisLayer.getEffect (index or name): WE's IEffect, here its name, materials and a live `visible` (3122339805's album art
 // switches its tint with `thisLayer.getEffect (0).visible = …`). data[0] = the layer, data[1] = the adapter
 static JSValue effect_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
     int64_t address = 0, adapter = 0;
@@ -245,6 +346,10 @@ static JSValue effect_get (JSContext* ctx, JSValueConst, int argc, JSValueConst*
     JS_FreeAtom (ctx, atom);
     JS_FreeValue (ctx, accessor [1]);
     JS_SetPropertyStr (ctx, result, "name", JS_NewString (ctx, effect->name.c_str ()));
+    JSValue bound[] = { JS_NewInt64 (ctx, reinterpret_cast<int64_t> (effect)), data [1] };
+    JS_SetPropertyStr (ctx, result, "getMaterial", JS_NewCFunctionData (ctx, material_get, 1, 0, 2, bound));
+    JS_SetPropertyStr (ctx, result, "getMaterialCount", JS_NewCFunctionData (ctx, materialcount_get, 0, 0, 2, bound));
+    JS_SetPropertyStr (ctx, result, "setMaterialProperty", JS_NewCFunctionData (ctx, materialproperty_set, 2, 0, 2, bound));
     return result;
 }
 

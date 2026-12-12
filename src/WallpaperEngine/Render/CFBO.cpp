@@ -13,6 +13,22 @@ uint32_t clampToTextureLimit (const uint32_t size) {
     glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
     return limit > 0 ? std::min (size, static_cast<uint32_t> (limit)) : size;
 }
+
+// an empty image for the bound texture. Half float for an "hdr" scene's framebuffers (values over 1.0 survive to
+// the bloom) and for effect buffers that ask for it (the fluid simulation's signed velocity)
+void allocate (const TextureFormat format, const uint32_t width, const uint32_t height) {
+    GLint internal = GL_RGBA8;
+    GLenum layout = GL_RGBA, type = GL_UNSIGNED_BYTE;
+    switch (format) {
+	case TextureFormat_RGBA16161616f: internal = GL_RGBA16F; type = GL_HALF_FLOAT; break;
+	case TextureFormat_RG1616f: internal = GL_RG16F; layout = GL_RG; type = GL_HALF_FLOAT; break;
+	case TextureFormat_R16f: internal = GL_R16F; layout = GL_RED; type = GL_HALF_FLOAT; break;
+	case TextureFormat_RG88: internal = GL_RG8; layout = GL_RG; break;
+	case TextureFormat_R8: internal = GL_R8; layout = GL_RED; break;
+	default: break;
+    }
+    glTexImage2D (GL_TEXTURE_2D, 0, internal, width, height, 0, layout, type, nullptr);
+}
 } // namespace
 
 CFBO::CFBO (
@@ -33,12 +49,7 @@ CFBO::CFBO (
     // bind the new texture to set settings on it
     glBindTexture (GL_TEXTURE_2D, this->m_texture);
     // give OpenGL an empty image
-    // half float only for an "hdr" scene's framebuffers (values over 1.0 survive to the bloom); all else 8-bit
-    if (format == TextureFormat_RGBA16161616f) {
-	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA16F, textureWidth, textureHeight, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
-    } else {
-	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, textureWidth, textureHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    }
+    allocate (format, textureWidth, textureHeight);
     // label stuff for debugging
 #if !NDEBUG
     glObjectLabel (GL_TEXTURE, this->m_texture, -1, this->m_name.c_str ());
@@ -111,11 +122,7 @@ void CFBO::resize (uint32_t width, uint32_t height) {
     width = clampToTextureLimit (width);
     height = clampToTextureLimit (height);
     glBindTexture (GL_TEXTURE_2D, this->m_texture);
-    if (this->m_format == TextureFormat_RGBA16161616f) {
-	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
-    } else {
-	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    }
+    allocate (this->m_format, width, height);
 
     // in place: the passes' resolution uniforms point at it
     this->m_resolution = { width, height, width, height };
@@ -131,6 +138,15 @@ void CFBO::resize (uint32_t width, uint32_t height) {
     glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
     glClear (GL_COLOR_BUFFER_BIT);
     glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+}
+
+void CFBO::swap (CFBO& other) {
+    std::swap (this->m_framebuffer, other.m_framebuffer);
+    std::swap (this->m_depthbuffer, other.m_depthbuffer);
+    std::swap (this->m_texture, other.m_texture);
+    std::swap (this->m_format, other.m_format);
+    std::swap (this->m_resolution, other.m_resolution);
+    std::swap (this->m_frames, other.m_frames);
 }
 
 const std::string& CFBO::getName () const { return this->m_name; }

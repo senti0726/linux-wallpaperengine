@@ -18,6 +18,9 @@ public:
     /** a new size for the same texture and framebuffer, cleared to transparent (a text's effect buffers) */
     void resize (uint32_t width, uint32_t height);
 
+    /** trades contents with another buffer (an effect's "swap" command): names and pointers stay */
+    void swap (CFBO& other);
+
     [[nodiscard]] const std::string& getName () const;
     [[nodiscard]] const float& getScale () const;
     [[nodiscard]] TextureFormat getFormat () const override;

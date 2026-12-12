@@ -110,6 +110,9 @@ std::vector<FBOUniquePtr> EffectParser::parseFBOs (const JSON& it) {
 		.format = cur.optional<std::string> ("format", "rgba8888"),
 		.scale = cur.optional ("scale", 1.0f),
 		.unique = cur.optional ("unique", false),
+		.fit = cur.optional ("fit", 0),
+		.width = cur.optional ("width", 0),
+		.height = cur.optional ("height", 0),
 	    })
 	);
     }

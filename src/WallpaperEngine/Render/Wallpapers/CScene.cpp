@@ -1374,6 +1374,16 @@ void CScene::updateMouse (const glm::ivec4& viewport) {
     // reveal around g_PointerPosition: from the corner it never lit up (sweep 1.81 -> 1.32 with the centre).
     if (!this->getContext ().getApp ().getContext ().settings.mouse.enabled) {
 	position = glm::dvec2 (viewport.x + viewport.z * 0.5, viewport.y + viewport.w * 0.5);
+	// WPE_POINTER=x0,y0[,x1,y1,seconds]: rest there instead, or go back and forth (fractions, from the top left)
+	if (const char* at = getenv ("WPE_POINTER"); at != nullptr) {
+	    double x0 = 0.5, y0 = 0.5, x1 = 0.0, y1 = 0.0, period = 0.0;
+	    if (sscanf (at, "%lf,%lf,%lf,%lf,%lf", &x0, &y0, &x1, &y1, &period) == 5 && period > 0.0) {
+		const double t = 0.5 - 0.5 * cos (g_Time * 2.0 * M_PI / period);
+		x0 += (x1 - x0) * t;
+		y0 += (y1 - y0) * t;
+	    }
+	    position = glm::dvec2 (viewport.x + viewport.z * x0, viewport.y + viewport.w * (1.0 - y0));
+	}
     }
 
     // rollover the position to the last

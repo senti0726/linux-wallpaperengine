@@ -271,8 +271,8 @@ private:
 
     std::shared_ptr<const CFBO> m_mainFBO = nullptr;
     std::shared_ptr<const CFBO> m_subFBO = nullptr;
-    /** every buffer sized from the layer, with its divisor (resizeLayer) */
-    std::vector<std::pair<std::shared_ptr<CFBO>, float>> m_layerSizedFBOs = {};
+    /** every buffer sized from the layer, with its effect's declaration (null: the layer's own size) (resizeLayer) */
+    std::vector<std::pair<std::shared_ptr<CFBO>, const FBO*>> m_layerSizedFBOs = {};
     std::shared_ptr<const CFBO> m_currentMainFBO = nullptr;
     std::shared_ptr<const CFBO> m_currentSubFBO = nullptr;
 

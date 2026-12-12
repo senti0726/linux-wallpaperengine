@@ -40,6 +40,8 @@ public:
     }
 
     void setDestination (std::shared_ptr<const CFBO> drawTo);
+    /** an effect's "swap" command that follows this pass */
+    void swapAfter (std::shared_ptr<CFBO> a, std::shared_ptr<CFBO> b);
     [[nodiscard]] const std::shared_ptr<const CFBO>& getDestination () const { return this->m_drawTo; }
     void setInput (std::shared_ptr<const TextureProvider> input);
     void setPreviousInput (std::shared_ptr<const TextureProvider> input);
@@ -219,6 +221,7 @@ private:
 
     Render::Shaders::Shader* m_shader = nullptr;
 
+    std::vector<std::pair<std::shared_ptr<CFBO>, std::shared_ptr<CFBO>>> m_swaps = {};
     std::shared_ptr<const CFBO> m_drawTo = nullptr;
     std::shared_ptr<const TextureProvider> m_input = nullptr;
     std::shared_ptr<const TextureProvider> m_previousInput = nullptr;

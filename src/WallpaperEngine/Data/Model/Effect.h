@@ -13,6 +13,11 @@ struct FBO {
     std::string format;
     float scale;
     bool unique;
+    /** the long side is at most this, the short side keeps the layer's ratio (0: not set) */
+    int fit;
+    /** replace the layer's size (0: not set) */
+    int width;
+    int height;
 };
 
 struct EffectPass {

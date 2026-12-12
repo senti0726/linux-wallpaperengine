@@ -530,6 +530,14 @@ void CPass::render () {
     this->setupRenderAttributes ();
     this->renderGeometry ();
     this->cleanupRenderSetup ();
+
+    for (const auto& [a, b] : this->m_swaps) {
+	a->swap (*b);
+    }
+}
+
+void CPass::swapAfter (std::shared_ptr<CFBO> a, std::shared_ptr<CFBO> b) {
+    this->m_swaps.emplace_back (std::move (a), std::move (b));
 }
 
 std::shared_ptr<const FBOProvider> CPass::getFBOProvider () const { return this->m_fboProvider; }

@@ -346,7 +346,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     );
     this->m_currentMainFBO = this->m_mainFBO = mainFBO;
     this->m_currentSubFBO = this->m_subFBO = subFBO;
-    this->m_layerSizedFBOs = { { mainFBO, 1.0f }, { subFBO, 1.0f } };
+    this->m_layerSizedFBOs = { { mainFBO, nullptr }, { subFBO, nullptr } };
 
     // build a list of vertices, these might need some change later (or maybe invert the camera)
     GLfloat sceneSpacePosition[] = { this->m_pos.x, this->m_pos.y, 0.0f, this->m_pos.x, this->m_pos.w, 0.0f,
@@ -1406,7 +1406,11 @@ void CImage::setup () {
 	    // create all the fbos for this effect
 	    for (const auto& fbo : cur->effect->fbos) {
 		this->m_layerSizedFBOs.emplace_back (
-		    fboProvider->create (*fbo, this->m_texture->getFlags (), this->getSize ()), fbo->scale
+		    fboProvider->create (
+			*fbo, this->m_texture->getFlags (), this->getSize (),
+			this->getScene ().getScene ().hdr
+		    ),
+		    fbo.get ()
 		);
 	    }
 
@@ -1434,8 +1438,15 @@ void CImage::setup () {
 			continue;
 		    }
 
-		    if ((*curEffect)->command != Command_Copy) {
-			sLog.error ("Only copy command is supported for pass without material");
+		    // the fluid simulation's last step: what this frame wrote is what the next one reads
+		    if ((*curEffect)->command == Command_Swap) {
+			const auto a = fboProvider->find ((*curEffect)->source.value ());
+			const auto b = fboProvider->find ((*curEffect)->target.value ());
+			if (a == nullptr || b == nullptr || this->m_passes.size () == effectStart) {
+			    sLog.error ("Cannot swap ", (*curEffect)->source.value (), " and ", (*curEffect)->target.value ());
+			    continue;
+			}
+			this->m_passes.back ()->swapAfter (a, b);
 			continue;
 		    }
 
@@ -1910,10 +1921,9 @@ void CImage::render () {
 }
 
 void CImage::resizeLayer (const glm::vec2& size) {
-    for (const auto& [fbo, scale] : this->m_layerSizedFBOs) {
-	fbo->resize (
-	    std::max (1u, static_cast<uint32_t> (size.x / scale)), std::max (1u, static_cast<uint32_t> (size.y / scale))
-	);
+    for (const auto& [fbo, base] : this->m_layerSizedFBOs) {
+	const glm::uvec2 real = base == nullptr ? glm::uvec2 (size) : FBOProvider::sizeFor (*base, size);
+	fbo->resize (std::max (1u, real.x), std::max (1u, real.y));
     }
 }
 

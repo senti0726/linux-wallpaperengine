@@ -16,6 +16,13 @@ using namespace WallpaperEngine::Data::Model;
 
 class Camera {
 public:
+    /** scene.json's camera, WE world: what a 3D scene without a camera object looks through. Scripts can move it */
+    struct StaticView {
+	glm::vec3 eye;
+	glm::vec3 center;
+	glm::vec3 up;
+    };
+
     Camera (Wallpapers::CScene& scene, const SceneData::Camera& camera);
     ~Camera ();
 
@@ -32,6 +39,9 @@ public:
      * c the canvas centre. position and angle are the active camera object's, zoom its zoom times general.zoom
      */
     void setView (const glm::vec2& position, float angle, float zoom);
+
+    [[nodiscard]] const StaticView& getStaticView () const { return this->m_staticView; }
+    void setStaticView (const StaticView& view) { this->m_staticView = view; }
 
     [[nodiscard]] const glm::vec3& getCenter () const;
     [[nodiscard]] const glm::vec3& getEye () const;
@@ -69,6 +79,7 @@ private:
     glm::mat4 m_lookat = {};
     glm::mat4 m_worldViewProjection = glm::mat4 (1.0f);
     glm::vec3 m_worldEye = glm::vec3 (0.0f);
+    StaticView m_staticView;
     const SceneData::Camera& m_camera;
     Wallpapers::CScene& m_scene;
 };

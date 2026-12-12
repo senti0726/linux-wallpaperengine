@@ -263,6 +263,7 @@ int vector_property_set (
     int tag = JS_VALUE_GET_TAG (val);
 
     if (tag != JS_TAG_INT && !JS_TAG_IS_FLOAT64 (tag)) {
+	JS_ThrowTypeError (ctx, "a component of a Vec%d must be a number", components);
 	return -1;
     }
 
@@ -313,6 +314,7 @@ int vector_property_set (
     }
 
     if (into == nullptr) {
+	JS_ThrowTypeError (ctx, "Vec%d has no %s", components, name);
 	return -1;
     }
 

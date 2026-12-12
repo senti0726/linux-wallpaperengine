@@ -267,6 +267,25 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
     this->m_modules.emplace (wemath->getName (), std::move (wemath));
     this->m_modules.emplace (wecolor->getName (), std::move (wecolor));
 
+    // WE's own assets/scripts/jsmodules/wevector.js. Without it a script that imports WEVector failed to load, with
+    // no message ("[uninitialized]"): 3047596375's "3D Camera" script
+    static const char wevector[] = "import * as WEMath from 'WEMath';\n"
+				   "export function angleVector2 (angle) {\n"
+				   "    angle = angle * WEMath.deg2rad;\n"
+				   "    return new Vec2 (Math.cos (angle), Math.sin (angle));\n"
+				   "}\n"
+				   "export function vectorAngle2 (direction) {\n"
+				   "    return Math.atan2 (direction.y, direction.x) * WEMath.rad2deg;\n"
+				   "}\n";
+    // compiling registers it under its name; it runs when a script first imports it
+    JSValue wevectorModule = JS_Eval (
+	this->m_context, wevector, strlen (wevector), "WEVector", JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY
+    );
+    if (JS_IsException (wevectorModule)) {
+	sLog.error ("ScriptEngine: the WEVector module did not compile");
+    }
+    JS_FreeValue (this->m_context, wevectorModule);
+
     JS_SetModuleLoaderFunc (this->m_runtime, nullptr, scriptengine_module_loader, this);
     // setup scene objects and other things
     this->installBuiltins ();
@@ -480,7 +499,8 @@ void ScriptEngine::ensureLayerRegistry () {
     // text-layer scripts run inside a function, where `import` is a syntax error (sweep 2026-11-11: every text
     // script with `import * as WEMath` failed to load). Their imports are rewritten to read this table
     static const char modules[] = "import * as WEMath from 'WEMath'; import * as WEColor from 'WEColor';\n"
-				  "globalThis.__weModules = { WEMath, WEColor };\n";
+				  "import * as WEVector from 'WEVector';\n"
+				  "globalThis.__weModules = { WEMath, WEColor, WEVector };\n";
     JSValue compiled = JS_Eval (ctx, modules, strlen (modules), "<we-modules>", JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     if (JS_IsException (compiled)) {
 	logJSException (ctx, "we-modules");

@@ -1,5 +1,7 @@
 #include "SceneObject.h"
 
+#include <cmath>
+
 #include "Adapters/ScriptableObjectAdapter.h"
 #include "ScriptEngine.h"
 #include "ScriptableObject.h"
@@ -248,6 +250,68 @@ JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueCo
     return layer;
 }
 
+// thisScene.getCameraTransforms / setCameraTransforms: the static camera {eye, center, up, zoom} as a plain object. The
+// Workshop's "3D Camera" script (3047596375) moves it every frame. A flat scene only uses the zoom: its eye is ignored
+JSValue get_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto& scene = get_opaque (this_val)->getScene ();
+    const auto& camera = scene.getCamera ();
+    const auto vector = [&] (const glm::vec3& v) {
+	JSValue result = scene.getScriptEngine ().getAdapters ().vec3->instantiate ();
+	JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, v.x));
+	JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, v.y));
+	JS_SetPropertyStr (ctx, result, "z", JS_NewFloat64 (ctx, v.z));
+	return result;
+    };
+    JSValue result = JS_NewObject (ctx);
+    JS_SetPropertyStr (ctx, result, "eye", vector (camera.getStaticView ().eye));
+    JS_SetPropertyStr (ctx, result, "center", vector (camera.getStaticView ().center));
+    JS_SetPropertyStr (ctx, result, "up", vector (camera.getStaticView ().up));
+    JS_SetPropertyStr (
+	ctx, result, "zoom", JS_NewFloat64 (ctx, scene.getScene ().camera.projection.zoom->value->getFloat ())
+    );
+    return result;
+}
+
+JSValue set_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject (argv[0])) {
+	return JS_FALSE;
+    }
+
+    auto& scene = get_opaque (this_val)->getScene ();
+    auto view = scene.getCamera ().getStaticView ();
+    // a part that is missing or not a finite number keeps its value
+    const auto number = [&] (JSValueConst object, const char* name, float& out) {
+	JSValue property = JS_GetPropertyStr (ctx, object, name);
+	double value = 0.0;
+	if (JS_IsNumber (property) && JS_ToFloat64 (ctx, &value, property) == 0 && std::isfinite (value)) {
+	    out = static_cast<float> (value);
+	}
+	JS_FreeValue (ctx, property);
+    };
+    const auto vector = [&] (const char* name, glm::vec3& out) {
+	JSValue property = JS_GetPropertyStr (ctx, argv[0], name);
+	if (JS_IsObject (property)) {
+	    number (property, "x", out.x);
+	    number (property, "y", out.y);
+	    number (property, "z", out.z);
+	}
+	JS_FreeValue (ctx, property);
+    };
+    vector ("eye", view.eye);
+    vector ("center", view.center);
+    vector ("up", view.up);
+    scene.getCamera ().setStaticView (view);
+
+    const auto& zoom = scene.getScene ().camera.projection.zoom->value;
+    float value = zoom->getFloat ();
+    const float before = value;
+    number (argv[0], "zoom", value);
+    if (value != before) {
+	zoom->update (value, WallpaperEngine::Data::Model::DynamicValue::UpdateSource::Script);
+    }
+    return JS_TRUE;
+}
+
 JSValue layer_noop (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_UNDEFINED; }
 
 JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__); }
@@ -386,6 +450,16 @@ SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scen
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "destroyLayer",
 	JS_NewCFunction (this->m_engine.getContext (), layer_noop, "destroyLayer", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "getCameraTransforms",
+	JS_NewCFunction (this->m_engine.getContext (), get_camera_transforms, "getCameraTransforms", 0),
+	JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "setCameraTransforms",
+	JS_NewCFunction (this->m_engine.getContext (), set_camera_transforms, "setCameraTransforms", 1),
+	JS_PROP_ENUMERABLE
     );
     // TODO: ADD REST OF THE METHODS
 }

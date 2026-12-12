@@ -501,6 +501,15 @@ void CScene::updateCamera () {
     const auto& scene = this->getScene ();
 
     if (scene.camera.projection.isPerspective) {
+	// without a visible camera object: scene.json's camera, which scripts can move
+	const auto& view = this->m_camera->getStaticView ();
+	const glm::vec3 forward = view.center - view.eye;
+	if (glm::dot (forward, forward) > 0.0f) {
+	    this->m_cameraForward = glm::normalize (forward);
+	    this->m_camera->setPerspectiveView (
+		glm::lookAt (view.eye, view.center, view.up), this->m_camera->getFov (), 1.0f
+	    );
+	}
 	for (const auto& object : scene.objects | std::views::reverse) {
 	    if (!object->is<SceneCamera> () || !object->groupVisible->value->getBool ()) {
 		continue;

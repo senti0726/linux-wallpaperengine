@@ -1,4 +1,6 @@
 #include "EngineObject.h"
+
+#include <algorithm>
 #include "ScriptEngine.h"
 #include "WallpaperEngine/Data/Model/Property.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -22,7 +24,9 @@ JSValue engine_open_user_shortcut (JSContext* ctx, JSValueConst this_val, int ar
 }
 
 JSValue engine_get_frametime (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    return JS_NewFloat64 (ctx, g_Time - g_TimeLast);
+    // never exactly 0: the fork runs the first update () while loading, before any time has passed, and the "3D Camera"
+    // script (3047596375) multiplies by frametime * (1 / frametime), NaN for good from then on
+    return JS_NewFloat64 (ctx, std::max (g_Time - g_TimeLast, 1e-6f));
 }
 
 JSValue engine_get_runtime (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {

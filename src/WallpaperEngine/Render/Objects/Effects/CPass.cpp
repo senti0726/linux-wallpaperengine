@@ -656,6 +656,9 @@ void CPass::setupShaders () {
 	if (any) {
 	    this->m_combos.insert ({ "SHADERVERSION", 62 });
 	}
+	if (const int shadowed = this->m_renderable.getScene ().getShadowedDirectional (); shadowed >= 0) {
+	    this->m_combos.insert_or_assign ("LIGHTS_DIRECTIONAL_SHADOWED", shadowed + 1);
+	}
     }
 
     // TODO: THE VALUES ARE THE SAME AS THE ENUMERATION, SO MAYBE IT HAS TO BE SPECIFIED FOR THE TEXTURE 0 OF ALL
@@ -665,9 +668,6 @@ void CPass::setupShaders () {
 	    this->m_combos.insert_or_assign ("TEX0FORMAT", 8);
 	} else if (texture0->getFormat () == TextureFormat_R8) {
 	    this->m_combos.insert_or_assign ("TEX0FORMAT", 9);
-	if (const int shadowed = this->m_renderable.getScene ().getShadowedDirectional (); shadowed >= 0) {
-	    this->m_combos.insert_or_assign ("LIGHTS_DIRECTIONAL_SHADOWED", shadowed + 1);
-	}
 	}
     }
 
@@ -995,6 +995,12 @@ void CPass::setupUniforms () {
 	bindArray ("g_LTube_OriginB", lights.tubeOriginB);
 	bindArray ("g_LDirectional_Color", lights.directionalColor);
 	bindArray ("g_LDirectional_Direction", lights.directionalDirection);
+	if (scene.getShadowedDirectional () >= 0) {
+	    this->addUniform ("g_ShadowMap", SHADOW_MAP_UNIT);
+	    this->addUniform ("g_ShadowMatrix0", &scene.getShadowMatrix (0));
+	    this->addUniform ("g_ShadowMatrix1", &scene.getShadowMatrix (1));
+	    this->addUniform ("g_ShadowMatrix2", &scene.getShadowMatrix (2));
+	}
 	bindArray ("g_LightsColorPremultiplied", lights.legacyColor);
 	if (!lights.legacyPosition.empty ()) {
 	    this->addUniform (
@@ -1013,12 +1019,6 @@ void CPass::setupUniforms () {
 	for (const auto* constants : { &this->m_pass.constants, &this->m_override.constants }) {
 	    for (const auto& [name, value] : *constants) {
 		const auto [vertex, fragment] = this->m_shader->findParameter (name);
-	if (scene.getShadowedDirectional () >= 0) {
-	    this->addUniform ("g_ShadowMap", SHADOW_MAP_UNIT);
-	    this->addUniform ("g_ShadowMatrix0", &scene.getShadowMatrix (0));
-	    this->addUniform ("g_ShadowMatrix1", &scene.getShadowMatrix (1));
-	    this->addUniform ("g_ShadowMatrix2", &scene.getShadowMatrix (2));
-	}
 		if ((vertex != nullptr && vertex->getName () == uniform) || (fragment != nullptr && fragment->getName () == uniform)) {
 		    return true;
 		}

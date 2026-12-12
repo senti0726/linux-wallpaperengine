@@ -644,6 +644,7 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 
     this->m_puppetBones.clear ();
     this->m_puppetAnimations.clear ();
+    this->m_puppetHasRest = false;
 
     if (mdlsOffset + markerSize > data.size ()) {
 	return false;
@@ -654,7 +655,6 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
     // one byte there and a descriptor string (JSON constraints, often empty) after the matrix
     const bool nameFirst = skeletonVersion == "MDLS0004";
     if (!nameFirst && skeletonVersion != "MDLS0001" && skeletonVersion != "MDLS0002"
-    this->m_puppetHasRest = false;
 	&& skeletonVersion != "MDLS0003") {
 	sLog.error ("Unsupported puppet skeleton header ", skeletonVersion, " in ", *this->getImage ().model->puppet);
 	return false;
@@ -737,16 +737,6 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	    );
 	}
 
-	const size_t mdlaOffset = findSection ("MDLA", cursor);
-
-	// MDAT0001: attachment points (u32 section end, u16 count, then per point u16 bone, name,
-	// 4x4 matrix in the bone's space). A child object with "attachment": name rides that point:
-	// 3363252053's head (object 4350) hangs off the body puppet's bone 4 this way. Read before
-	// the animations: a puppet with no MDLA (3463520581's "asuna body bottom", MDAT then MDLE)
-	// still carries points, and its bones are dropped then, so each point keeps its bind pose
-	const size_t mdatOffset = findSection ("MDAT", cursor);
-	if (mdatOffset < mdlaOffset) {
-	    const size_t saved = cursor;
 	// from MDLS0002 on: u16 count of extra points (name, two u32, 4x4 matrix), then a byte saying that one
 	// more matrix per bone follows: the pose the author left the puppet in. 3226487183's side figures are a
 	// sprite sheet in their bind pose, and only the rest pose puts the parts together
@@ -777,6 +767,16 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 	    cursor = saved;
 	}
 
+	const size_t mdlaOffset = findSection ("MDLA", cursor);
+
+	// MDAT0001: attachment points (u32 section end, u16 count, then per point u16 bone, name,
+	// 4x4 matrix in the bone's space). A child object with "attachment": name rides that point:
+	// 3363252053's head (object 4350) hangs off the body puppet's bone 4 this way. Read before
+	// the animations: a puppet with no MDLA (3463520581's "asuna body bottom", MDAT then MDLE)
+	// still carries points, and its bones are dropped then, so each point keeps its bind pose
+	const size_t mdatOffset = findSection ("MDAT", cursor);
+	if (mdatOffset < mdlaOffset) {
+	    const size_t saved = cursor;
 	    try {
 		cursor = mdatOffset + markerSize + sizeof (uint32_t);
 		const auto readUInt16 = [&] () {

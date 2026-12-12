@@ -40,6 +40,10 @@ public:
 	}
     };
     [[nodiscard]] const LightArrays& getLightArrays () const { return this->m_lightArrays; }
+    /** perspective scenes: slot of the directional light that casts shadows, -1 = none */
+    [[nodiscard]] int getShadowedDirectional () const { return this->m_shadowedDirectional; }
+    /** world to the clip space of one cascade of its shadow map */
+    [[nodiscard]] const glm::mat4& getShadowMatrix (int cascade) const { return this->m_shadowMatrices[cascade]; }
 
     CScene (
 	const Wallpaper& wallpaper, RenderContext& context, AudioContext& audioContext,
@@ -127,6 +131,8 @@ private:
     /** counts the scene's lights per kind and gives each its slot, before any object is created */
     void setupLightSlots ();
     void updateLights ();
+    /** draws the models into the shadow map of the directional light, from where the camera is now */
+    void renderShadows ();
     /** points the camera at what the last visible camera object sees (WE FUN_1401891a0) */
     void updateCamera ();
     /** this frame's draw order: the file's, except in a perspective scene with "transparentsorting" */
@@ -149,6 +155,11 @@ private:
     /** object id -> slot in its kind's arrays */
     std::map<int, int> m_lightSlots = {};
     std::vector<Objects::CLight*> m_lights = {};
+    int m_shadowedDirectional = -1;
+    glm::mat4 m_shadowMatrices[3] = { glm::mat4 (1.0f), glm::mat4 (1.0f), glm::mat4 (1.0f) };
+    GLuint m_shadowMap = GL_NONE;
+    GLuint m_shadowFramebuffer = GL_NONE;
+    GLuint m_shadowProgram = GL_NONE;
     std::vector<CObject*> m_objectsByRenderOrder = {};
     std::vector<DynamicValue*> m_scriptedValues = {};
     glm::vec2 m_mousePosition = {};

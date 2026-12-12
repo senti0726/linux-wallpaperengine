@@ -10,6 +10,7 @@
 #include "WallpaperEngine/Render/WallpaperState.h"
 
 #include "CScene.h"
+#include "WallpaperEngine/Render/ShadowMap.h"
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
 #include "WallpaperEngine/Logging/Log.h"
 
@@ -264,6 +265,11 @@ CScene::~CScene () {
     if (this->m_depthBuffer != GL_NONE) {
 	glDeleteRenderbuffers (1, &this->m_depthBuffer);
     }
+    if (this->m_shadowMap != GL_NONE) {
+	glDeleteTextures (1, &this->m_shadowMap);
+	glDeleteFramebuffers (1, &this->m_shadowFramebuffer);
+	glDeleteProgram (this->m_shadowProgram);
+    }
 
     for (const GLuint program :
 	 { this->m_hdrBloomProgram, this->m_hdrDownProgram, this->m_hdrUpProgram, this->m_hdrCombineProgram }) {
@@ -510,6 +516,10 @@ void CScene::setupLightSlots () {
 	    continue;
 	}
 	const auto kind = Objects::CLight::kindOf (object->as<Light> ()->light);
+	if (kind == Objects::CLight::Directional && this->m_shadowedDirectional < 0 && object->as<Light> ()->castshadow
+	    && this->getScene ().camera.projection.isPerspective) {
+	    this->m_shadowedDirectional = counts[kind];
+	}
 	this->m_lightSlots.emplace (object->id, counts[kind]++);
     }
     auto& a = this->m_lightArrays;
@@ -732,6 +742,144 @@ void CScene::updateLights () {
     }
 }
 
+// Cascaded shadow map of one directional light, as WE's (three boxes, "cascadedistance0..2" from the camera).
+// How WE fits its boxes wasn't read: here each is the sphere round its slice of the view, so it doesn't change size
+// when the camera turns, moved in whole texels, so edges don't crawl
+void CScene::renderShadows () {
+    const Objects::CLight* light = nullptr;
+    for (const auto* cur : this->m_lights) {
+	if (cur->getKind () == Objects::CLight::Directional
+	    && this->m_lightSlots.at (cur->getId ()) == this->m_shadowedDirectional) {
+	    light = cur;
+	}
+    }
+    if (light == nullptr) {
+	return;
+    }
+
+    if (this->m_shadowMap == GL_NONE) {
+	const auto compile = [] (GLenum type, const char* source) {
+	    const GLuint shader = glCreateShader (type);
+	    glShaderSource (shader, 1, &source, nullptr);
+	    glCompileShader (shader);
+	    return shader;
+	};
+	const GLuint vertex = compile (
+	    GL_VERTEX_SHADER,
+	    "#version 330\nlayout (location = 0) in vec3 position;\nlayout (location = 1) in vec2 uv;\n"
+	    "uniform mat4 matrix;\nout vec2 v_uv;\nvoid main () { v_uv = uv; gl_Position = matrix * vec4 (position, 1.0); }\n"
+	);
+	const GLuint fragment = compile (
+	    GL_FRAGMENT_SHADER,
+	    "#version 330\nin vec2 v_uv;\nuniform sampler2D albedo;\nuniform int alphaTest;\n"
+	    "void main () { if (alphaTest != 0 && texture (albedo, v_uv).a < 0.5) discard; }\n"
+	);
+	this->m_shadowProgram = glCreateProgram ();
+	glAttachShader (this->m_shadowProgram, vertex);
+	glAttachShader (this->m_shadowProgram, fragment);
+	glLinkProgram (this->m_shadowProgram);
+	glDeleteShader (vertex);
+	glDeleteShader (fragment);
+	GLint linked = GL_FALSE;
+	glGetProgramiv (this->m_shadowProgram, GL_LINK_STATUS, &linked);
+	if (linked != GL_TRUE) {
+	    sLog.error ("Shadow map program failed to link");
+	}
+
+	glGenTextures (1, &this->m_shadowMap);
+	glActiveTexture (GL_TEXTURE0 + SHADOW_MAP_UNIT);
+	glBindTexture (GL_TEXTURE_2D_ARRAY, this->m_shadowMap);
+	glTexImage3D (
+	    GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT32F, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE, 3, 0, GL_DEPTH_COMPONENT,
+	    GL_FLOAT, nullptr
+	);
+	glTexParameteri (GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri (GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri (GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri (GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri (GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+	glTexParameteri (GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+	glGenFramebuffers (1, &this->m_shadowFramebuffer);
+    }
+
+    // the four corner rays of the view, scaled to reach 1 along the view direction
+    const glm::dvec3 eye (this->getCamera ().getWorldEye ());
+    const glm::dmat4 inverse = glm::inverse (glm::dmat4 (this->getCamera ().getWorldViewProjection ()));
+    const auto unproject = [&] (double x, double y) {
+	const glm::dvec4 p = inverse * glm::dvec4 (x, y, 0.0, 1.0);
+	return glm::dvec3 (p) / p.w - eye;
+    };
+    const glm::dvec3 forward = glm::normalize (unproject (0.0, 0.0));
+    glm::dvec3 rays[4] = { unproject (-1, -1), unproject (1, -1), unproject (-1, 1), unproject (1, 1) };
+    for (auto& ray : rays) {
+	ray /= glm::dot (ray, forward);
+    }
+
+    const glm::dvec3 direction (light->getWorldDirection ());
+    const glm::dvec3 up = std::abs (direction.y) > 0.99 ? glm::dvec3 (1, 0, 0) : glm::dvec3 (0, 1, 0);
+    const glm::dmat4 rotation = glm::lookAt (glm::dvec3 (0.0), direction, up);
+
+    glBindFramebuffer (GL_FRAMEBUFFER, this->m_shadowFramebuffer);
+    glDrawBuffer (GL_NONE);
+    glReadBuffer (GL_NONE);
+    glViewport (0, 0, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+    glUseProgram (this->m_shadowProgram);
+    glUniform1i (glGetUniformLocation (this->m_shadowProgram, "albedo"), 0);
+    const GLint uMatrix = glGetUniformLocation (this->m_shadowProgram, "matrix");
+    const GLint uAlphaTest = glGetUniformLocation (this->m_shadowProgram, "alphaTest");
+    glDisable (GL_BLEND);
+    glDisable (GL_CULL_FACE);
+    glEnable (GL_DEPTH_TEST);
+    glDepthMask (true);
+    glDepthFunc (GL_LESS);
+    // what stands between the light and the box lands on its near side
+    glEnable (GL_DEPTH_CLAMP);
+    glEnable (GL_POLYGON_OFFSET_FILL);
+    // the nine taps reach 1.5 texels out, so a slope needs more than that or it shades itself in rings
+    glPolygonOffset (4.0f, 4.0f);
+
+    double from = 0.0;
+    for (int cascade = 0; cascade < 3; cascade++) {
+	const double to = std::max (static_cast<double> (light->getLight ().cascades[cascade]), from + 0.001);
+	glm::dvec3 centre (0.0);
+	for (const auto& ray : rays) {
+	    centre += (ray * from + ray * to) / 8.0;
+	}
+	double radius = 0.0;
+	for (const auto& ray : rays) {
+	    radius = std::max ({ radius, glm::length (ray * from - centre), glm::length (ray * to - centre) });
+	}
+	from = to;
+
+	glm::dvec3 middle (rotation * glm::dvec4 (eye + centre, 1.0));
+	const double texel = 2.0 * radius / SHADOW_MAP_SIZE;
+	middle.x = std::floor (middle.x / texel) * texel;
+	middle.y = std::floor (middle.y / texel) * texel;
+	const glm::dmat4 projection = glm::ortho (
+	    middle.x - radius, middle.x + radius, middle.y - radius, middle.y + radius, -middle.z - radius,
+	    -middle.z + radius
+	);
+	this->m_shadowMatrices[cascade] = glm::mat4 (projection * rotation);
+
+	glFramebufferTextureLayer (GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, this->m_shadowMap, 0, cascade);
+	glClear (GL_DEPTH_BUFFER_BIT);
+	for (const auto* object : this->m_objectsByRenderOrder) {
+	    if (object->is<Objects::CModel> () && !this->isHiddenByParent (*object)
+		&& !this->isFilteredOut (object->getObject ())) {
+		object->as<Objects::CModel> ()->renderShadow (this->m_shadowMatrices[cascade], uMatrix, uAlphaTest);
+	    }
+	}
+    }
+
+    glDisable (GL_POLYGON_OFFSET_FILL);
+    glDisable (GL_DEPTH_CLAMP);
+    glDisable (GL_DEPTH_TEST);
+    glBindVertexArray (0);
+    glActiveTexture (GL_TEXTURE0 + SHADOW_MAP_UNIT);
+    glBindTexture (GL_TEXTURE_2D_ARRAY, this->m_shadowMap);
+    glActiveTexture (GL_TEXTURE0);
+}
+
 void CScene::addObjectToRenderOrder (const Object& object) {
     const auto obj = this->m_objects.find (object.id);
 
@@ -834,6 +982,10 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 #if !NDEBUG
 	glPopDebugGroup ();
 #endif
+    }
+
+    if (this->m_shadowedDirectional >= 0) {
+	this->renderShadows ();
     }
 
     // bind the vertex array

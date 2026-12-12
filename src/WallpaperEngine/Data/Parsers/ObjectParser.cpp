@@ -96,7 +96,13 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
     } else if (const auto modelIt = it.find ("model");
 	       modelIt != it.end () && modelIt->is_string () && modelIt->get<std::string> ().ends_with (".mdl")) {
 	// a standalone 3D model (3354366708's orbit rings round the globe): drawn by CModel
-	return std::make_unique<MeshObject> (std::move (basedata), MeshObjectData { .model = modelIt->get<std::string> () });
+	return std::make_unique<MeshObject> (
+	    std::move (basedata),
+	    MeshObjectData {
+		.model = modelIt->get<std::string> (),
+		.castshadow = it.optional ("castshadow", true),
+	    }
+	);
     } else if (shapeIt != it.end ()) {
 	sLog.error ("VolumeLight objects are not supported yet");
     } else {
@@ -157,6 +163,8 @@ LightUniquePtr ObjectParser::parseLight (const JSON& it, const Project& project,
 	    .innercone = it.user ("innercone", project.properties, 15.0f),
 	    .outercone = it.user ("outercone", project.properties, 30.0f),
 	    .castshadow = it.optional ("castshadow", false),
+	    .cascades = { it.optional ("cascadedistance0", 2.0f), it.optional ("cascadedistance1", 8.0f),
+			  it.optional ("cascadedistance2", 50.0f) },
 	}
     );
 }

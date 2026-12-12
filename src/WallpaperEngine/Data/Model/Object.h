@@ -166,6 +166,7 @@ struct SoundData {
  */
 struct MeshObjectData {
     std::string model;
+    bool castshadow = true;
 };
 
 class MeshObject : public Object, public MeshObjectData {
@@ -763,6 +764,8 @@ struct LightData {
     UserSettingUniquePtr innercone;
     UserSettingUniquePtr outercone;
     bool castshadow = false;
+    /** directional shadows: how far from the camera each of the three cascades reaches */
+    glm::vec3 cascades = { 2.0f, 8.0f, 50.0f };
 };
 
 class Light : public Object, public LightData {

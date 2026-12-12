@@ -1,4 +1,5 @@
 #include "CPass.h"
+#include "WallpaperEngine/Render/ShadowMap.h"
 #include <sstream>
 #include <utility>
 
@@ -664,6 +665,9 @@ void CPass::setupShaders () {
 	    this->m_combos.insert_or_assign ("TEX0FORMAT", 8);
 	} else if (texture0->getFormat () == TextureFormat_R8) {
 	    this->m_combos.insert_or_assign ("TEX0FORMAT", 9);
+	if (const int shadowed = this->m_renderable.getScene ().getShadowedDirectional (); shadowed >= 0) {
+	    this->m_combos.insert_or_assign ("LIGHTS_DIRECTIONAL_SHADOWED", shadowed + 1);
+	}
 	}
     }
 
@@ -1009,6 +1013,12 @@ void CPass::setupUniforms () {
 	for (const auto* constants : { &this->m_pass.constants, &this->m_override.constants }) {
 	    for (const auto& [name, value] : *constants) {
 		const auto [vertex, fragment] = this->m_shader->findParameter (name);
+	if (scene.getShadowedDirectional () >= 0) {
+	    this->addUniform ("g_ShadowMap", SHADOW_MAP_UNIT);
+	    this->addUniform ("g_ShadowMatrix0", &scene.getShadowMatrix (0));
+	    this->addUniform ("g_ShadowMatrix1", &scene.getShadowMatrix (1));
+	    this->addUniform ("g_ShadowMatrix2", &scene.getShadowMatrix (2));
+	}
 		if ((vertex != nullptr && vertex->getName () == uniform) || (fragment != nullptr && fragment->getName () == uniform)) {
 		    return true;
 		}

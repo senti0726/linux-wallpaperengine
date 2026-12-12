@@ -108,6 +108,7 @@ public:
 	glDeleteBuffers (1, &m_ebo);
 	glDeleteBuffers (1, &m_vbo);
 	glDeleteVertexArrays (1, &m_vao);
+	glDeleteVertexArrays (1, &m_shadowVao);
     }
 
     [[nodiscard]] BlendingMode getBlending () const { return m_material.passes.front ()->blending; }
@@ -198,6 +199,18 @@ public:
 	if ((mask & 0x6) == 0x6) {
 	    attribute ("a_Tangent4", 4, 24);
 	}
+
+	// the same mesh for the shadow map, at fixed locations
+	glGenVertexArrays (1, &m_shadowVao);
+	glBindVertexArray (m_shadowVao);
+	glBindBuffer (GL_ARRAY_BUFFER, m_vbo);
+	glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, m_ebo);
+	glEnableVertexAttribArray (0);
+	glVertexAttribPointer (0, 3, GL_FLOAT, GL_FALSE, static_cast<GLsizei> (stride), nullptr);
+	glEnableVertexAttribArray (1);
+	glVertexAttribPointer (
+	    1, 2, GL_FLOAT, GL_FALSE, static_cast<GLsizei> (stride), reinterpret_cast<void*> (uvOffset)
+	);
 	glBindVertexArray (previous);
 
 	m_pass->setGeometryCallback (
@@ -230,6 +243,19 @@ public:
 	glDisable (GL_DEPTH_TEST);
     }
 
+    void drawShadow (const glm::mat4& matrix, GLint uMatrix, GLint uAlphaTest) const {
+	const BlendingMode blending = this->getBlending ();
+	if (blending != BlendingMode_Normal && blending != BlendingMode_AlphaToCoverage) {
+	    return;
+	}
+	glUniformMatrix4fv (uMatrix, 1, GL_FALSE, glm::value_ptr (matrix));
+	glUniform1i (uAlphaTest, blending == BlendingMode_AlphaToCoverage ? 1 : 0);
+	glActiveTexture (GL_TEXTURE0);
+	glBindTexture (GL_TEXTURE_2D, m_texture->getTextureID (0));
+	glBindVertexArray (m_shadowVao);
+	glDrawElements (GL_TRIANGLES, m_indexCount, m_indexType, nullptr);
+    }
+
     [[nodiscard]] const float& getBrightness () const override { return m_one; }
     [[nodiscard]] const float& getUserAlpha () const override { return m_one; }
     [[nodiscard]] const float& getAlpha () const override { return m_one; }
@@ -254,6 +280,7 @@ private:
     glm::vec3 m_white = glm::vec3 (1.0f);
     glm::vec4 m_white4 = glm::vec4 (1.0f);
     GLuint m_vao = 0;
+    GLuint m_shadowVao = 0;
     GLuint m_vbo = 0;
     GLuint m_ebo = 0;
     GLint m_previousVao = 0;
@@ -514,6 +541,16 @@ bool CModel::isTransparent () const {
     return std::ranges::none_of (m_parts, [] (const auto& part) {
 	return part->getBlending () == BlendingMode_Normal || part->getBlending () == BlendingMode_AlphaToCoverage;
     });
+}
+
+void CModel::renderShadow (const glm::mat4& lightViewProjection, GLint uMatrix, GLint uAlphaTest) const {
+    if (m_parts.empty () || !m_mesh.castshadow || !m_mesh.groupVisible->value->getBool ()) {
+	return;
+    }
+    const glm::mat4 matrix = lightViewProjection * this->worldMatrix (m_mesh);
+    for (const auto& part : m_parts) {
+	part->drawShadow (matrix, uMatrix, uAlphaTest);
+    }
 }
 
 void CModel::render () {

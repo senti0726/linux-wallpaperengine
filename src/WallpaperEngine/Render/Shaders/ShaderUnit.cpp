@@ -1,5 +1,6 @@
 #include <sstream>
 #include "ShaderUnit.h"
+#include "WallpaperEngine/Render/ShadowMap.h"
 
 #include "WallpaperEngine/Logging/Log.h"
 #include <exception>
@@ -442,6 +443,8 @@ std::string ShaderUnit::generateLightingV1 () const {
     const int spots = count ("LIGHTS_SPOT");
     const int tubes = count ("LIGHTS_TUBE");
     const int directionals = count ("LIGHTS_DIRECTIONAL");
+    // slot + 1 of the directional light CScene::renderShadows draws the shadow map of, 0 = none
+    const int shadowed = count ("LIGHTS_DIRECTIONAL_SHADOWED");
 
     std::ostringstream out;
     out << "// begin of generated module LightingV1\n";
@@ -463,6 +466,25 @@ std::string ShaderUnit::generateLightingV1 () const {
     if (directionals > 0) {
 	out << "uniform vec4 g_LDirectional_Color[" << directionals << "];\n"
 	    << "uniform vec4 g_LDirectional_Direction[" << directionals << "];\n";
+    }
+    if (shadowed > 0) {
+	// WE's rule: the first cascade whose box holds the point, lit outside the last one, which fades out at its
+	// edge; nine taps one texel apart (common_pbr_2.h, PerformFixedShadowMapping)
+	out << "uniform sampler2DArrayShadow g_ShadowMap;\n"
+	    << "uniform mat4 g_ShadowMatrix0;\nuniform mat4 g_ShadowMatrix1;\nuniform mat4 g_ShadowMatrix2;\n"
+	    << "float ShadowFactor_V1(vec3 worldPos)\n{\n"
+	    << "\tvec4 world = vec4(worldPos, 1.0);\n"
+	    << "\tvec3 p = (g_ShadowMatrix0 * world).xyz;\n\tfloat layer = 0.0;\n"
+	    << "\tif (max(abs(p.x), abs(p.y)) >= 0.99 || abs(p.z) >= 0.99) { p = (g_ShadowMatrix1 * world).xyz; layer = 1.0; }\n"
+	    << "\tif (max(abs(p.x), abs(p.y)) >= 0.99 || abs(p.z) >= 0.99) { p = (g_ShadowMatrix2 * world).xyz; layer = 2.0; }\n"
+	    << "\tfloat edge = max(abs(p.x), abs(p.y));\n"
+	    << "\tif (edge >= 0.99 || abs(p.z) >= 0.99) return 1.0;\n"
+	    << "\tvec3 uv = p * 0.5 + vec3(0.5, 0.5, 0.5);\n"
+	    << "\tfloat texel = 1.0 / " << SHADOW_MAP_SIZE << ".0;\n\tfloat lit = 0.0;\n"
+	    << "\tfor (int y = -1; y <= 1; y++)\n\t\tfor (int x = -1; x <= 1; x++)\n"
+	    << "\t\t\tlit += texture(g_ShadowMap, vec4(uv.xy + vec2(float(x), float(y)) * texel, layer, uv.z));\n"
+	    << "\tlit /= 9.0;\n"
+	    << "\treturn layer > 1.5 ? mix(lit, 1.0, smoothstep(0.89, 0.99, edge)) : lit;\n}\n";
     }
     out << "vec3 PerformLighting_V1(vec3 worldPos, vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, "
 	   "vec3 ambient, float roughness, float metallic)\n{\n"
@@ -491,7 +513,8 @@ std::string ShaderUnit::generateLightingV1 () const {
     for (int i = 0; i < directionals; i++) {
 	out << "\t{\n\tconst uint i = " << i << "u;\n"
 	    << "\tlight += ComputePBRLightShadowInfinite(normal, g_LDirectional_Direction[i].xyz, viewVector, color, "
-	       "g_LDirectional_Color[i].rgb, specularTint, ambient, roughness, metallic, 1.0);\n\t}\n";
+	       "g_LDirectional_Color[i].rgb, specularTint, ambient, roughness, metallic, "
+	    << (i + 1 == shadowed ? "ShadowFactor_V1(worldPos)" : "1.0") << ");\n\t}\n";
     }
     out << "\treturn light;\n}\n// end of generated module LightingV1\n";
     return out.str ();

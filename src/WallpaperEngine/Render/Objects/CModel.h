@@ -45,6 +45,8 @@ public:
     void render () override;
     /** false when a mesh's material is opaque ("normal" or "alphatocoverage"), WE's rule for the sorted pass */
     [[nodiscard]] bool isTransparent () const;
+    /** depth only, for the shadow map: the opaque meshes, with the caller's program bound (position at 0, uv at 1) */
+    void renderShadow (const glm::mat4& lightViewProjection, GLint uMatrix, GLint uAlphaTest) const;
 
 private:
     bool loadMesh ();

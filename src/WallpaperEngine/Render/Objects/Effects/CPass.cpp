@@ -233,7 +233,9 @@ std::shared_ptr<const TextureProvider> CPass::resolveTexture0 () {
 	return texture0;
     }
 
-    auto& chain = it->second;
+    // a copy: walking the map's own entry would drop textures that are not ready yet (an album cover
+    // that only arrives once music plays) for good
+    auto chain = it->second;
 
     do {
 	texture0 = chain->texture;

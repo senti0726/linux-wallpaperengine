@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <algorithm>
+#include <map>
 #include <regex>
 #include "GLSLContext.h"
 #include "WallpaperEngine/Logging/Log.h"
@@ -211,6 +212,37 @@ void copyAssignedVaryings (std::string& vertex, std::string& fragment) {
 	return;
     }
 }
+
+/**
+ * The same for the vertex shader's inputs (3450697231's shadow effect scales a_TexCoord in place, and both texts
+ * with it were dropped). The attribute keeps its name, the buffers are bound by it; the code gets the copy
+ */
+void copyAssignedAttributes (std::string& vertex) {
+    static const std::regex declaration (R"(\battribute\s+(\w+)\s+(\w+)\s*;)");
+    static const std::regex main (R"(\bvoid\s+main\s*\(\s*(void)?\s*\)\s*\{)");
+    std::map<std::string, std::string> assigned;
+
+    for (auto it = std::sregex_iterator (vertex.begin (), vertex.end (), declaration);
+	 it != std::sregex_iterator (); ++it) {
+	const std::string name = (*it)[2];
+
+	if (std::regex_search (
+		vertex, std::regex ("\\b" + name + R"((\.\w+|\[[^\]]*\])?\s*([-+*/]?=)(?!=))")
+	    )) {
+	    assigned.emplace (name, (*it)[1]);
+	}
+    }
+
+    for (const auto& [name, type] : assigned) {
+	const std::string copy = name + "_weCopy";
+	const std::string declared = "attribute " + type + " " + name + ";";
+	vertex = std::regex_replace (vertex, std::regex ("\\b" + name + "\\b"), copy);
+	vertex = std::regex_replace (
+	    vertex, std::regex (R"(\battribute\s+\w+\s+)" + copy + R"(\s*;)"), declared + "\n" + type + " " + copy + ";"
+	);
+	vertex = std::regex_replace (vertex, main, "void main () {\n\t" + copy + " = " + name + ";");
+    }
+}
 } // namespace
 
 namespace {
@@ -229,6 +261,7 @@ std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vert
     std::string vertex = dropUnmatchedEndifs (vertexIn);
     std::string fragment = dropUnmatchedEndifs (fragmentIn);
     copyAssignedVaryings (vertex, fragment);
+    copyAssignedAttributes (vertex);
 
     if (this->m_overlayBackdrop.has_value ()) {
 	// the fragment colour is out_FragColor by now (ShaderUnit renames gl_FragColor)

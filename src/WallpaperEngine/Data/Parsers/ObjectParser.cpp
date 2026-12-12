@@ -556,7 +556,16 @@ ParticleUniquePtr ObjectParser::parseParticle (const JSON& it, const Project& pr
 		    childObject["name"] = base.name + "/" + parsed.particleFile;
 		    childObject["particle"] = parsed.particleFile;
 		    if (const auto ovr = it.optional ("instanceoverride"); ovr.has_value ()) {
-			childObject["instanceoverride"] = *ovr;
+			auto childOverride = *ovr;
+			// the scripts run once, on the parent's values; the child's follow them (below)
+			if (childOverride.is_object ()) {
+			    for (auto& [key, value] : childOverride.items ()) {
+				if (value.is_object ()) {
+				    value.erase ("script");
+				}
+			    }
+			}
+			childObject["instanceoverride"] = childOverride;
 		    }
 		    childDepth++;
 		    try {
@@ -588,6 +597,22 @@ ParticleUniquePtr ObjectParser::parseParticle (const JSON& it, const Project& pr
 	const auto instanceOverrideIt = it.optional ("instanceoverride");
 	if (instanceOverrideIt.has_value ()) {
 	    instanceOverride = parseParticleInstanceOverride (*instanceOverrideIt, project.properties);
+
+	    for (const auto& child : children) {
+		if (!child.data) {
+		    continue;
+		}
+		std::map<std::string, DynamicValue*> childValues;
+		child.data->instanceOverride.forEach ([&] (const std::string& name, const UserSettingUniquePtr& setting) {
+		    childValues[name] = setting->value.get ();
+		});
+		instanceOverride.forEach ([&] (const std::string& name, const UserSettingUniquePtr& setting) {
+		    const auto own = childValues.find (name);
+		    if (own != childValues.end () && setting->value->getScriptSource ().has_value ()) {
+			own->second->connect (setting->value.get ());
+		    }
+		});
+	    }
 	}
 
 	// Parse material - particles reference materials directly, not models

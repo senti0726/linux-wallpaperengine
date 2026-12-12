@@ -27,6 +27,13 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     this->registerProperty ("angles", *particle.angles->value);
     this->registerProperty ("visible", *particle.visible->value);
     this->registerProperty ("parallaxDepth", *particle.parallaxDepth->value);
+    // scripts on the instanceoverride: 3151551777's day birds have a `count` script that returns 0 at night. A child
+    // system's copy has no script of its own, it follows its parent's values (ObjectParser::parseParticle)
+    particle.instanceOverride.forEach ([this] (const std::string& name, const UserSettingUniquePtr& setting) {
+	if (setting->value->getScriptSource ().has_value ()) {
+	    this->registerProperty ("instanceoverride." + name, *setting->value);
+	}
+    });
 
     this->detectTexture ();
     // Random seed per run, as WE does. WPE_SEED=N makes a render repeatable (A/B tests): each system gets
@@ -855,7 +862,8 @@ void CParticle::setupEmitters () {
 EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
     // WE binds emitter "rate" to instanceoverride "count" (rate x count); override "rate" is a
     // timescale on the whole system instead (see render ())
-    float rate = emitter.rate * m_particle.instanceOverride.count->value->getFloat ();
+    // (read every frame: a script can drive it)
+    const DynamicValue* countOverride = m_particle.instanceOverride.count->value.get ();
 
     glm::vec3 transformedEmitterOrigin = emitter.origin;
     transformedEmitterOrigin.y = -transformedEmitterOrigin.y;
@@ -875,7 +883,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
     bool randomPeriodicEmission = (emitter.flags & 4) != 0;
 
     return
-	[this, emitter, transformedEmitterOrigin, controlPointIndex, rate, flippedDirections, limitOnePerFrame,
+	[this, emitter, transformedEmitterOrigin, controlPointIndex, countOverride, flippedDirections, limitOnePerFrame,
 	 randomPeriodicEmission, emissionTimer = 0.0f, delayTimer = emitter.delay, durationTimer = 0.0f,
 	 periodicTimer = 0.0f, periodicDuration = 0.0f, periodicDelay = 0.0f, emitting = false,
 	 instantaneousEmitted = false] (std::vector<ParticleInstance>& particles, uint32_t& count, float dt) mutable {
@@ -932,7 +940,8 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 
 	    // Rate-based emission with optional cap at 1 per frame
 	    if (emitter.rate > 0.0f) {
-		emissionTimer += dt * rate * emitterAudioResponse (getScene (), emitter);
+		emissionTimer
+		+= dt * emitter.rate * countOverride->getFloat () * emitterAudioResponse (getScene (), emitter);
 		uint32_t rateEmit = static_cast<uint32_t> (emissionTimer);
 		emissionTimer -= static_cast<float> (rateEmit);
 		// limitOnePerFrame (flags bit 1): cap at 1 to prevent rope artifacts
@@ -1010,8 +1019,9 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
     // WE binds emitter "rate" to instanceoverride "count" (rate x count); override "rate" is a
     // timescale on the whole system instead (see render ())
-    float rate = emitter.rate * m_particle.instanceOverride.count->value->getFloat ();
-    float lifetime = 1.0f * m_particle.instanceOverride.lifetime->value->getFloat ();
+    // (read every frame: a script can drive it)
+    const DynamicValue* countOverride = m_particle.instanceOverride.count->value.get ();
+    const DynamicValue* lifetimeOverride = m_particle.instanceOverride.lifetime->value.get ();
 
     // Convert emitter origin from screen space (Y down) to centered space (Y up)
     glm::vec3 transformedEmitterOrigin = emitter.origin;
@@ -1029,7 +1039,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 
     bool limitOnePerFrame = (emitter.flags & 2) != 0;
 
-    return [this, emitter, transformedEmitterOrigin, controlPointIndex, rate, lifetime, limitOnePerFrame,
+    return [this, emitter, transformedEmitterOrigin, controlPointIndex, countOverride, lifetimeOverride, limitOnePerFrame,
 	    emissionTimer = 0.0f,
 	    remaining
 	    = emitter.instantaneous] (std::vector<ParticleInstance>& particles, uint32_t& count, float dt) mutable {
@@ -1038,7 +1048,8 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	}
 
 	// Rate-based emission with optional cap at 1 per frame
-	emissionTimer += dt * rate * emitterAudioResponse (getScene (), emitter);
+	emissionTimer
+		+= dt * emitter.rate * countOverride->getFloat () * emitterAudioResponse (getScene (), emitter);
 	uint32_t toEmit = static_cast<uint32_t> (emissionTimer);
 	emissionTimer -= static_cast<float> (toEmit);
 	// limitOnePerFrame (flags bit 1): cap at 1 to prevent rope artifacts
@@ -1126,7 +1137,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    p.color = ovr.multiplied ? ovr.target : glm::vec3 (1.0f);
 	    p.alpha = 1.0f * m_particle.instanceOverride.alpha->value->getFloat ();
 	    p.size = 20.0f * m_particle.instanceOverride.size->value->getFloat ();
-	    p.lifetime = lifetime;
+	    p.lifetime = lifetimeOverride->getFloat ();
 	    p.age = 0.0f;
 	    p.alive = true;
 	    p.frame = -1.0f;

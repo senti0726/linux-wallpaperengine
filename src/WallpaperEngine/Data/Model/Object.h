@@ -624,6 +624,23 @@ struct ParticleInstanceOverride {
     bool colornSet = false;
     /** "controlpoint0".."controlpoint7": replaces the preset's control point offset; null when not set */
     std::array<UserSettingUniquePtr, 8> controlPoints = {};
+
+    /** callback (name in the scene's instanceoverride, setting) for every value that is set */
+    template <typename F> void forEach (F&& callback) const {
+	const std::pair<const char*, const UserSettingUniquePtr*> settings[]
+	    = { { "enabled", &enabled }, { "alpha", &alpha }, { "size", &size },   { "lifetime", &lifetime }, { "rate", &rate },
+		{ "speed", &speed },     { "count", &count }, { "color", &color }, { "colorn", &colorn } };
+	for (const auto& [name, setting] : settings) {
+	    if (*setting) {
+		callback (std::string (name), *setting);
+	    }
+	}
+	for (size_t i = 0; i < controlPoints.size (); i++) {
+	    if (controlPoints[i]) {
+		callback ("controlpoint" + std::to_string (i), controlPoints[i]);
+	    }
+	}
+    }
 };
 
 struct ParticleData {

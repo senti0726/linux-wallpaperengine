@@ -75,6 +75,7 @@ public:
     const glm::vec2* getMousePosition () const;
     const glm::vec2* getMousePositionLast () const;
     const glm::vec2* getMousePositionNormalized () const;
+    const glm::vec4* getPointerState () const;
     const glm::vec2* getParallaxDisplacement () const;
     const glm::vec2* getParallaxPosition () const;
 
@@ -165,6 +166,8 @@ private:
     glm::vec2 m_mousePosition = {};
     glm::vec2 m_mousePositionLast = {};
     glm::vec2 m_mousePositionNormalized = {};
+    /** g_PointerState: left button down, down, pressed this frame, 0 */
+    glm::vec4 m_pointerState = {};
     glm::vec2 m_parallaxDisplacement = {};
     /** g_ParallaxPosition: camera parallax point in 0..1, (0.5, 0.5) at rest */
     glm::vec2 m_parallaxPosition = { 0.5f, 0.5f };

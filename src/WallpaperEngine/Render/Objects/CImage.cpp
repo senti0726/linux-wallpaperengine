@@ -1722,6 +1722,17 @@ void CImage::setupPasses () {
 	pass->setTexCoord (texcoord);
 	pass->setModelViewProjectionMatrix (projection);
 	pass->setModelViewProjectionMatrixInverse (inverseProjection);
+	if (drawTo == this->getScene ().getFBO ()) {
+	    pass->setEffectMatrices (
+		projection, inverseProjection, meshPass ? &this->m_lightModelCopy : &this->m_lightModelScreenLocal
+	    );
+	} else {
+	    const EffectMatrices& effect = isFirstPass ? this->m_effectCopy : this->m_effectPass;
+	    pass->setEffectMatrices (&effect.mvp, &effect.mvpInverse, &effect.model);
+	}
+	pass->setLayerMatrices (
+	    &this->m_effectTextureProjection, &this->m_effectTextureProjectionInverse, &this->m_layerModel
+	);
 
 	texcoord = this->getTexCoordPass ();
 
@@ -1987,6 +1998,7 @@ void CImage::renderDependencyComposite () {
 	pass->setModelMatrix (&this->m_lightModelCopy);
 	pass->setViewProjectionMatrix (&litViewProjection);
     }
+    pass->setEffectMatrices (&this->m_effectPass.mvp, &this->m_effectPass.mvpInverse, &this->m_effectPass.model);
     glColorMask (true, true, true, true);
     pass->render ();
 
@@ -2003,6 +2015,7 @@ void CImage::renderDependencyComposite () {
 	pass->setModelMatrix (&this->m_modelMatrix);
 	pass->setViewProjectionMatrix (&this->m_viewProjectionMatrix);
     }
+    pass->setEffectMatrices (mvp, inv, &this->m_lightModelScreenLocal);
 
     if (this->m_finalOffscreenFBO == this->m_subFBO) {
 	const auto w = static_cast<GLint> (this->m_subFBO->getRealWidth ());
@@ -2326,6 +2339,44 @@ void CImage::updateScreenSpacePosition () {
 	this->m_modelViewProjectionCopyInverse = this->m_modelViewProjectionScreenInverse;
     }
     this->updateLightPassMatrices ();
+    this->updateEffectMatrices (transform.scale);
+}
+
+// WE (FUN_1401ebf60): g_EffectTextureProjectionMatrix is the layer's MVP times its half size, so it takes the +-1
+// quad of an effect pass to the screen, and effects find the cursor on the layer with its inverse. In WE up is +1 on
+// both sides; here the top of a buffer and of the scene is -1, hence the two flips
+void CImage::updateEffectMatrices (const glm::vec3& scale) {
+    const glm::vec2 p (this->m_rotationPivot);
+    const float x0 = this->m_pos.x - p.x, x1 = this->m_pos.z - p.x;
+    const float y0 = p.y - this->m_pos.y, y1 = p.y - this->m_pos.w;
+    // the corners uploadLocalScenePosition gives the last pass; a buffer's (-1, -1) is the image's top left
+    glm::mat4 localFromPass
+	= glm::translate (glm::mat4 (1.0f), { (x0 + x1) / 2.0f, (y0 + y1) / 2.0f, 0.0f });
+    localFromPass = glm::scale (localFromPass, { (x1 - x0) / 2.0f, (y0 - y1) / 2.0f, 1.0f });
+
+    this->m_layerModel = glm::scale (this->m_lightModelScreenLocal, scale);
+    const glm::mat4 screenFromPass = this->m_modelViewProjectionScreenLocal * localFromPass;
+    const float det = glm::determinant (screenFromPass);
+    const bool usable = std::isfinite (det) && det != 0.0f;
+
+    const glm::mat4 flip = glm::scale (glm::mat4 (1.0f), { 1.0f, -1.0f, 1.0f });
+    this->m_effectTextureProjection = usable ? flip * screenFromPass * flip : glm::mat4 (1.0f);
+    this->m_effectTextureProjectionInverse = glm::inverse (this->m_effectTextureProjection);
+
+    const auto fill = [&] (EffectMatrices& out, const glm::mat4& pass) {
+	out.mvp = usable ? screenFromPass * pass : pass;
+	out.mvpInverse = glm::inverse (out.mvp);
+	out.model = this->m_lightModelScreenLocal * localFromPass * pass;
+    };
+    fill (this->m_effectPass, this->m_modelViewProjectionPass);
+    if (this->getImage ().model->passthrough) {
+	// the copy draws scene positions, its own matrices already say where
+	this->m_effectCopy = {
+	    this->m_modelViewProjectionCopy, this->m_modelViewProjectionCopyInverse, this->m_lightModelCopy
+	};
+    } else {
+	fill (this->m_effectCopy, this->m_modelViewProjectionCopy);
+    }
 }
 
 const Image& CImage::getImage () const { return this->m_image; }

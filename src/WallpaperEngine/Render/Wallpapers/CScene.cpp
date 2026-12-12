@@ -1399,6 +1399,11 @@ void CScene::updateMouse (const glm::ivec4& viewport) {
 
     this->m_mousePosition.x = this->m_mousePositionNormalized.x;
     this->m_mousePosition.y = uvs.vstart + mouseY * (uvs.vend - uvs.vstart);
+
+    const bool down = this->getContext ().getApp ().getContext ().settings.mouse.enabled
+	&& this->getContext ().getInputContext ().getMouseInput ().leftClick () == Input::MouseClickStatus::Clicked;
+    const bool pressed = down && this->m_pointerState.x == 0.0f;
+    this->m_pointerState = { down ? 1.0f : 0.0f, down ? 1.0f : 0.0f, pressed ? 1.0f : 0.0f, 0.0f };
 }
 
 const Scene& CScene::getScene () const { return *this->getWallpaperData ().as<Scene> (); }
@@ -1434,6 +1439,8 @@ const glm::vec2* CScene::getMousePosition () const { return &this->m_mousePositi
 const glm::vec2* CScene::getMousePositionLast () const { return &this->m_mousePositionLast; }
 
 const glm::vec2* CScene::getMousePositionNormalized () const { return &this->m_mousePositionNormalized; }
+
+const glm::vec4* CScene::getPointerState () const { return &this->m_pointerState; }
 
 const glm::vec2* CScene::getParallaxDisplacement () const { return &this->m_parallaxDisplacement; }
 const glm::vec2* CScene::getParallaxPosition () const { return &this->m_parallaxPosition; }

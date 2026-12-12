@@ -37,6 +37,7 @@
 
 float g_Time;
 float g_TimeLast;
+float g_Frametime;
 float g_Daytime;
 
 using namespace WallpaperEngine::Assets;
@@ -1159,6 +1160,8 @@ void WallpaperApplication::render () {
 	    g_Time = static_cast<float> (this->m_videoDriver->getFrameCounter ())
 		/ this->m_context.settings.render.maximumFPS;
 	}
+	// the shader uniform: nothing to measure on the first frame
+	g_Frametime = g_TimeLast > 0.0f ? std::max (g_Time - g_TimeLast, 0.0f) : 0.0f;
 	// update audio recorder
 	m_audioDriver->update ();
 	// update the media source

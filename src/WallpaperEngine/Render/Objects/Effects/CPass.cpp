@@ -28,10 +28,12 @@ using namespace WallpaperEngine::Render::Shaders::Variables;
 using namespace WallpaperEngine::Render::Objects::Effects;
 
 extern float g_Time;
+extern float g_Frametime;
 extern float g_Daytime;
 
 const TextureMap DEFAULT_BINDS = {};
 const ImageEffectPassOverride DEFAULT_OVERRIDE = {};
+const glm::mat4 IDENTITY (1.0f);
 
 namespace {
 std::string textureSizeLabel (const std::shared_ptr<const TextureProvider>& texture) {
@@ -53,6 +55,7 @@ CPass::CPass (
     m_pass (pass), m_binds (binds.has_value () ? binds.value ().get () : DEFAULT_BINDS),
     m_override (override.has_value () ? override.value ().get () : DEFAULT_OVERRIDE), m_target (target),
     m_blendingmode (pass.blending), m_vao (GL_NONE) {
+    this->setLayerMatrices (&IDENTITY, &IDENTITY, &IDENTITY);
     this->setupShaders ();
     glGenVertexArrays (1, &m_vao);
 }
@@ -543,13 +546,32 @@ void CPass::setPreviousInput (std::shared_ptr<const TextureProvider> input) {
 
 void CPass::setModelViewProjectionMatrix (const glm::mat4* projection) {
     this->m_modelViewProjectionMatrix = projection;
+    this->m_effectModelViewProjectionMatrix = projection;
 }
 
 void CPass::setModelViewProjectionMatrixInverse (const glm::mat4* projection) {
     this->m_modelViewProjectionMatrixInverse = projection;
+    this->m_effectModelViewProjectionMatrixInverse = projection;
 }
 
-void CPass::setModelMatrix (const glm::mat4* model) { this->m_modelMatrix = model; }
+void CPass::setModelMatrix (const glm::mat4* model) {
+    this->m_modelMatrix = model;
+    this->m_effectModelMatrix = model;
+}
+
+void CPass::setEffectMatrices (const glm::mat4* mvp, const glm::mat4* mvpInverse, const glm::mat4* model) {
+    this->m_effectModelViewProjectionMatrix = mvp;
+    this->m_effectModelViewProjectionMatrixInverse = mvpInverse;
+    this->m_effectModelMatrix = model;
+}
+
+void CPass::setLayerMatrices (
+    const glm::mat4* projection, const glm::mat4* projectionInverse, const glm::mat4* model
+) {
+    this->m_effectTextureProjectionMatrix = projection;
+    this->m_effectTextureProjectionMatrixInverse = projectionInverse;
+    this->m_layerModelMatrix = model;
+}
 
 void CPass::setViewProjectionMatrix (const glm::mat4* viewProjection) { this->m_viewProjectionMatrix = viewProjection; }
 
@@ -1041,19 +1063,25 @@ void CPass::setupUniforms () {
     // add some external variables
     this->addUniform ("g_Time", &g_Time);
     this->addUniform ("g_Daytime", &g_Daytime);
+    this->addUniform ("g_Frametime", &g_Frametime);
     // add model-view-projection matrix
     this->addUniform ("g_ModelViewProjectionMatrixInverse", &this->m_modelViewProjectionMatrixInverse);
     this->addUniform ("g_ModelViewProjectionMatrix", &this->m_modelViewProjectionMatrix);
-    this->addUniform ("g_EffectModelViewProjectionMatrix", &this->m_modelViewProjectionMatrix);
+    this->addUniform ("g_EffectModelViewProjectionMatrix", &this->m_effectModelViewProjectionMatrix);
+    this->addUniform ("g_EffectModelViewProjectionMatrixInverse", &this->m_effectModelViewProjectionMatrixInverse);
     this->addUniform ("g_ModelMatrix", &this->m_modelMatrix);
-    this->addUniform ("g_EffectModelMatrix", &this->m_modelMatrix);
+    this->addUniform ("g_EffectModelMatrix", &this->m_effectModelMatrix);
+    this->addUniform ("g_LayerModelMatrix", &this->m_layerModelMatrix);
     this->addUniform ("g_NormalModelMatrix", glm::identity<glm::mat3> ());
     this->addUniform ("g_ViewProjectionMatrix", &this->m_viewProjectionMatrix);
     this->addUniform ("g_PointerPosition", scene.getMousePosition ());
     this->addUniform ("g_PointerPositionLast", scene.getMousePositionLast ());
+    this->addUniform ("g_PointerState", scene.getPointerState ());
     this->addUniform ("g_ParallaxPosition", scene.getParallaxPosition ());
-    this->addUniform ("g_EffectTextureProjectionMatrix", glm::mat4 (1.0));
-    this->addUniform ("g_EffectTextureProjectionMatrixInverse", glm::mat4 (1.0));
+    this->addUniform ("g_EffectTextureProjectionMatrix", &this->m_effectTextureProjectionMatrix);
+    this->addUniform ("g_EffectTextureProjectionMatrixInverse", &this->m_effectTextureProjectionMatrixInverse);
+    const glm::vec2 pixels (scene.getPixelWidth (), scene.getPixelHeight ());
+    this->addUniform ("g_Screen", glm::vec3 (pixels, pixels.x / pixels.y));
     this->addUniform ("g_TexelSize", glm::vec2 (1.0 / scene.getWidth (), 1.0 / scene.getHeight ()));
     this->addUniform ("g_TexelSizeHalf", glm::vec2 (0.5 / scene.getWidth (), 0.5 / scene.getHeight ()));
     this->addUniform ("g_AudioSpectrum16Left", recorder.audio16, 16);

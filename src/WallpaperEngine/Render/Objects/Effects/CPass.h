@@ -52,6 +52,11 @@ public:
 	return this->m_modelViewProjectionMatrixInverse;
     }
     void setModelMatrix (const glm::mat4* model);
+    /** g_EffectModelViewProjectionMatrix and g_EffectModelMatrix: where this pass's vertices land on the screen and
+     * in the world, also while the pass draws into a buffer. Setting the pass's own matrices puts them back to those */
+    void setEffectMatrices (const glm::mat4* mvp, const glm::mat4* mvpInverse, const glm::mat4* model);
+    /** g_EffectTextureProjectionMatrix (the layer's +-1 quad, y up, to the screen) and g_LayerModelMatrix */
+    void setLayerMatrices (const glm::mat4* projection, const glm::mat4* projectionInverse, const glm::mat4* model);
     void setViewProjectionMatrix (const glm::mat4* viewProjection);
     void setBlendingMode (BlendingMode blendingmode);
     [[nodiscard]] BlendingMode getBlendingMode () const;
@@ -200,6 +205,12 @@ private:
     const glm::mat4* m_modelViewProjectionMatrixInverse;
     const glm::mat4* m_modelMatrix;
     const glm::mat4* m_viewProjectionMatrix;
+    const glm::mat4* m_effectModelViewProjectionMatrix;
+    const glm::mat4* m_effectModelViewProjectionMatrixInverse;
+    const glm::mat4* m_effectModelMatrix;
+    const glm::mat4* m_effectTextureProjectionMatrix;
+    const glm::mat4* m_effectTextureProjectionMatrixInverse;
+    const glm::mat4* m_layerModelMatrix;
 
     /**
      * Contains the final map of textures to be used

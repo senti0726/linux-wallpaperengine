@@ -192,6 +192,19 @@ private:
     void renderInto (const std::shared_ptr<const CFBO>& fbo, const glm::mat4& toTarget, bool writeAlpha);
     void renderComposeChildren (const std::shared_ptr<const CFBO>& fbo);
     glm::mat4 m_lightModelScreenLocal = glm::mat4 (1.0f);
+    /** WE's effect matrices (updateEffectMatrices): a pass that draws into a buffer still tells its shader where the
+     * layer is on the screen and in the world */
+    struct EffectMatrices {
+	glm::mat4 mvp = glm::mat4 (1.0f);
+	glm::mat4 mvpInverse = glm::mat4 (1.0f);
+	glm::mat4 model = glm::mat4 (1.0f);
+    };
+    EffectMatrices m_effectPass = {};
+    EffectMatrices m_effectCopy = {};
+    glm::mat4 m_effectTextureProjection = glm::mat4 (1.0f);
+    glm::mat4 m_effectTextureProjectionInverse = glm::mat4 (1.0f);
+    glm::mat4 m_layerModel = glm::mat4 (1.0f);
+    void updateEffectMatrices (const glm::vec3& scale);
     GLuint m_copySpacePosition;
     GLuint m_passSpacePosition;
     GLuint m_texcoordCopy;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -341,6 +342,26 @@ public:
     UserSettingUniquePtr speedMax;
 };
 
+class MapSequenceBetweenControlPointsInitializer : public ParticleInitializerBase {
+public:
+    MapSequenceBetweenControlPointsInitializer (
+	float count, glm::vec2 bounds, bool mirror, int controlPointStart, int controlPointEnd, uint32_t flags,
+	float arcAmount, glm::vec3 arcDirection, float sizeReductionAmount
+    ) :
+	count (count), bounds (bounds), mirror (mirror), controlPointStart (controlPointStart),
+	controlPointEnd (controlPointEnd), flags (flags), arcAmount (arcAmount), arcDirection (arcDirection),
+	sizeReductionAmount (sizeReductionAmount) { }
+    float count;
+    glm::vec2 bounds;
+    bool mirror;
+    int controlPointStart;
+    int controlPointEnd;
+    uint32_t flags; // thinner toward both ends: 1 = position spread, 2 = velocity, 4 = size; 8 = arc
+    float arcAmount;
+    glm::vec3 arcDirection;
+    float sizeReductionAmount;
+};
+
 using ParticleInitializerUniquePtr = std::unique_ptr<ParticleInitializerBase>;
 
 /**
@@ -601,6 +622,8 @@ struct ParticleInstanceOverride {
     UserSettingUniquePtr colorn;
     /** "colorn" is present in the scene's instanceoverride (WE's "override colour" flag) */
     bool colornSet = false;
+    /** "controlpoint0".."controlpoint7": replaces the preset's control point offset; null when not set */
+    std::array<UserSettingUniquePtr, 8> controlPoints = {};
 };
 
 struct ParticleData {

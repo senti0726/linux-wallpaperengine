@@ -160,6 +160,11 @@ protected:
     InitializerFunc createTurbulentVelocityRandomInitializer (const TurbulentVelocityRandomInitializer& init);
     InitializerFunc
     createMapSequenceAroundControlPointInitializer (const MapSequenceAroundControlPointInitializer& init);
+    InitializerFunc
+    createMapSequenceBetweenControlPointsInitializer (const MapSequenceBetweenControlPointsInitializer& init);
+
+    /** Positions of the control points the cursor doesn't drive, in the system's own y-down space */
+    void updateControlPoints ();
 
     // Operator creators
     OperatorFunc createMovementOperator (const MovementOperator& op);

@@ -813,6 +813,17 @@ ParticleInitializerUniquePtr ObjectParser::parseParticleInitializer (const JSON&
 	    it.user ("controlpoint", properties, 0), it.user ("count", properties, 1),
 	    it.user ("speedmin", properties, glm::vec3 (0.0f)), it.user ("speedmax", properties, glm::vec3 (100.0f))
 	);
+    } else if (name == "mapsequencebetweencontrolpoints") {
+	return std::make_unique<MapSequenceBetweenControlPointsInitializer> (
+	    it.user ("count", properties, 32.0f)->value->getFloat (),
+	    it.user ("bounds", properties, glm::vec2 (0.0f, 1.0f))->value->getVec2 (),
+	    it.optional<std::string> ("limitbehavior", "repeat") == "mirror",
+	    std::clamp (it.optional ("controlpointstart", 0), 0, 7),
+	    std::clamp (it.optional ("controlpointend", 1), 0, 7), it.optional ("flags", 0u),
+	    it.user ("arcamount", properties, 0.3f)->value->getFloat (),
+	    it.user ("arcdirection", properties, glm::vec3 (0.0f, 1.0f, 0.0f))->value->getVec3 (),
+	    it.user ("sizereductionamount", properties, 0.9f)->value->getFloat ()
+	);
     }
 
     return nullptr;
@@ -1013,6 +1024,13 @@ ParticleChild ObjectParser::parseParticleChild (const JSON& it, const Project& p
 }
 
 ParticleInstanceOverride ObjectParser::parseParticleInstanceOverride (const JSON& it, const Properties& properties) {
+    std::array<UserSettingUniquePtr, 8> controlPoints;
+    for (size_t i = 0; i < controlPoints.size (); i++) {
+	const std::string key = "controlpoint" + std::to_string (i);
+	if (it.find (key) != it.end ()) {
+	    controlPoints[i] = it.user (key, properties, glm::vec3 (0.0f));
+	}
+    }
     // WE's particle loader (FUN_14022af30) rewrites a legacy 0-255 "color" into "colorn" as "%.5f %.5f %.5f" of
     // color / 255, replacing any colorn already there; the override then counts as set (1457581889's light shafts)
     if (it.find ("color") != it.end ()) {
@@ -1028,6 +1046,7 @@ ParticleInstanceOverride ObjectParser::parseParticleInstanceOverride (const JSON
 	    .color = it.user ("color", properties, glm::vec3 (1.0f)),
 	    .colorn = Builders::UserSettingBuilder::fromValue (glm::round (legacy / 255.0f * 100000.0f) / 100000.0f),
 	    .colornSet = true,
+	    .controlPoints = std::move (controlPoints),
 	};
 	return override;
     }
@@ -1042,5 +1061,6 @@ ParticleInstanceOverride ObjectParser::parseParticleInstanceOverride (const JSON
 	.color = it.user ("color", properties, glm::vec3 (1.0f)),
 	.colorn = it.user ("colorn", properties, glm::vec3 (1.0f)),
 	.colornSet = it.find ("colorn") != it.end (),
+	.controlPoints = std::move (controlPoints),
     };
 }

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <limits>
 #include <map>
 #include <random>
 
@@ -190,17 +191,6 @@ void CParticle::setup () {
 	    m_controlPoints[cp.id].linkMouse = (cp.flags & 1) != 0;
 	    m_controlPoints[cp.id].worldSpace = (cp.flags & 2) != 0;
 
-	    // Initialize position to offset for non-mouse-linked control points
-	    // Mouse-linked CPs will have their position updated in update()
-	    if (!m_controlPoints[cp.id].linkMouse) {
-		if (m_controlPoints[cp.id].worldSpace) {
-		    // World space: offset is in screen-centered coords, convert to particle local space
-		    m_controlPoints[cp.id].position = cp.offset - m_transformedOrigin;
-		} else {
-		    // Local space: offset is already relative to particle system center
-		    m_controlPoints[cp.id].position = cp.offset;
-		}
-	    }
 	}
     }
 
@@ -294,6 +284,42 @@ void CParticle::render () {
     renderChildren ();
 }
 
+void CParticle::updateControlPoints () {
+    // WE (FUN_14022bd40): an instanceoverride "controlpointN" replaces the preset's offset, except on a point the
+    // cursor drives. A world-space point (flags & 2) is in scene coordinates, (0, 0) at the canvas's bottom left
+    // corner, and goes through the inverse of the system's matrix: 3446971952 strings its lightning from the
+    // swordsman's hand to "877 0 0". Point 0 of a world-space system stays local
+    const auto& overrides = m_particle.instanceOverride.controlPoints;
+    const bool perspective = getScene ().getScene ().camera.projection.isPerspective;
+    bool matrices = false;
+
+    for (size_t i = 0; i < m_controlPoints.size (); i++) {
+	auto& cp = m_controlPoints[i];
+	if (cp.linkMouse) {
+	    continue;
+	}
+	glm::vec3 position = overrides[i] ? overrides[i]->value->getVec3 () : cp.offset;
+	position.y = -position.y;
+	if (cp.worldSpace && !(i == 0 && isWorldSpace ())) {
+	    if (!matrices) {
+		this->updateMatrices ();
+		matrices = true;
+	    }
+	    if (!perspective) {
+		position.x -= getScene ().getWidth () / 2.0f;
+		position.y += getScene ().getHeight () / 2.0f;
+	    }
+	    const auto local = glm::vec3 (m_modelMatrixInverse * glm::vec4 (position, 1.0f));
+	    // a zero scale has no inverse
+	    if (!std::isfinite (local.x) || !std::isfinite (local.y) || !std::isfinite (local.z)) {
+		continue;
+	    }
+	    position = local;
+	}
+	cp.position = position;
+    }
+}
+
 void CParticle::update (float dt) {
     m_simTime += dt;
     // Detect resolution changes and recalculate transformed origin
@@ -310,18 +336,11 @@ void CParticle::update (float dt) {
 	}
 	m_transformedOrigin = origin;
 
-	// Update world-space control points that aren't mouse-linked
-	for (size_t i = 0; i < m_controlPoints.size (); i++) {
-	    auto& cp = m_controlPoints[i];
-	    if (!cp.linkMouse && cp.worldSpace) {
-		// Recalculate position from offset using new transformed origin
-		cp.position = cp.offset - m_transformedOrigin;
-	    }
-	}
-
 	m_lastScreenWidth = screenWidth;
 	m_lastScreenHeight = screenHeight;
     }
+
+    this->updateControlPoints ();
 
     // Update control points with mouse position
     const glm::vec2* mousePos = getScene ().getMousePositionNormalized ();
@@ -342,7 +361,8 @@ void CParticle::update (float dt) {
 		// Into the particle's own space; a zero scale has no inverse
 		const auto local = glm::vec3 (m_modelMatrixInverse * glm::vec4 (position, 1.0f));
 		const bool valid = std::isfinite (local.x) && std::isfinite (local.y) && std::isfinite (local.z);
-		cp.position = (valid ? local : position - m_transformedOrigin) + cp.offset;
+		cp.position = (valid ? local : position - m_transformedOrigin)
+		    + cp.offset * glm::vec3 (1.0f, -1.0f, 1.0f);
 	    }
 	}
     }
@@ -1165,6 +1185,10 @@ void CParticle::setupInitializers () {
 	    func = createMapSequenceAroundControlPointInitializer (
 		*initializer->as<MapSequenceAroundControlPointInitializer> ()
 	    );
+	} else if (initializer->is<MapSequenceBetweenControlPointsInitializer> ()) {
+	    func = createMapSequenceBetweenControlPointsInitializer (
+		*initializer->as<MapSequenceBetweenControlPointsInitializer> ()
+	    );
 	} else {
 	    sLog.out ("Unknown initializer type");
 	}
@@ -1603,6 +1627,61 @@ CParticle::createMapSequenceAroundControlPointInitializer (const MapSequenceArou
     };
 }
 
+InitializerFunc CParticle::createMapSequenceBetweenControlPointsInitializer (
+    const MapSequenceBetweenControlPointsInitializer& init
+) {
+    // WE FUN_14023b340 case 0xe. "bounds" is kept as start and length, and the step walks 0..1 over count particles
+    const glm::vec3 arcDirection = init.arcDirection * glm::vec3 (1.0f, -1.0f, 1.0f);
+    float step = 1.0f / std::max (init.count - 1.0f, 0.0001f);
+    float sequence = 0.0f;
+
+    return [this, &init, arcDirection, step, sequence] (ParticleInstance& p) mutable {
+	const glm::vec3 start = m_controlPoints[init.controlPointStart].position;
+	glm::vec3 direction = m_controlPoints[init.controlPointEnd].position - start;
+	const float length = std::max (glm::length (direction), std::numeric_limits<float>::min ());
+	direction /= length;
+
+	// the emitter's offset across the line survives, the part along it is replaced
+	glm::vec3 across = p.position;
+	if (isWorldSpace ()) {
+	    across -= start;
+	}
+	across -= direction * glm::dot (across, direction);
+
+	const float along = init.bounds.x + sequence * (init.bounds.y - init.bounds.x);
+	// 1 in the middle of the line, 0 at both ends
+	const float middle = 1.0f - std::pow (std::abs (sequence * 2.0f - 1.0f), 2.0f);
+
+	if ((init.flags & 1) != 0) {
+	    across *= middle;
+	}
+	p.position = start + across + direction * along * length;
+	if ((init.flags & 8) != 0) {
+	    p.position += arcDirection * middle * length * init.arcAmount;
+	}
+	if ((init.flags & 2) != 0) {
+	    p.velocity *= middle;
+	}
+	if ((init.flags & 4) != 0) {
+	    p.size *= 1.0f - init.sizeReductionAmount + init.sizeReductionAmount * middle;
+	    p.initial.size = p.size;
+	}
+
+	sequence += step;
+	if (sequence > 1.0f) {
+	    if (init.mirror) {
+		step = -step;
+		sequence = 2.0f - sequence;
+	    } else {
+		sequence = 0.0f;
+	    }
+	} else if (sequence < 0.0f) {
+	    step = -step;
+	    sequence = -sequence;
+	}
+    };
+}
+
 // ========== OPERATORS ==========
 
 void CParticle::setupOperators () {
@@ -2000,6 +2079,7 @@ OperatorFunc CParticle::createVortexOperator (const VortexOperator& op) {
 
 	glm::vec3 axis = axisValue->getVec3 ();
 	glm::vec3 offset = offsetValue->getVec3 ();
+	offset.y = -offset.y;
 	float distanceInner = distanceInnerValue->getFloat ();
 	float distanceOuter = distanceOuterValue->getFloat ();
 	float speedInner = speedInnerValue->getFloat ();
@@ -2139,6 +2219,7 @@ OperatorFunc CParticle::createControlPointAttractOperator (const ControlPointAtt
 	    return;
 	}
 
+	origin.y = -origin.y;
 	glm::vec3 center = controlPoints[controlPoint].position + origin;
 
 	// Apply attraction force to all particles within threshold

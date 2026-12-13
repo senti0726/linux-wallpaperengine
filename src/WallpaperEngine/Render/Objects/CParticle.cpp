@@ -1616,7 +1616,8 @@ CParticle::createMapSequenceAroundControlPointInitializer (const MapSequenceArou
     return [this, controlPointValue, countValue, speedMinValue, speedMaxValue, sequenceIndex,
 	    speedOverride] (ParticleInstance& p) mutable {
 	int controlPoint = static_cast<int> (controlPointValue->getFloat ());
-	int count = static_cast<int> (countValue->getFloat ());
+	// WE steps by 1 / max (count, 0.0001) and wraps, so a count of 0 leaves every particle at angle 0
+	int count = std::max (static_cast<int> (countValue->getFloat ()), 1);
 
 	// Calculate angle for this particle in the sequence (evenly distributed around circle)
 	float angle = (static_cast<float> (sequenceIndex) / static_cast<float> (count)) * glm::two_pi<float> ();

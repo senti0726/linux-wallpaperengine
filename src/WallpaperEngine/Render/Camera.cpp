@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -46,6 +48,43 @@ float Camera::getFov () const { return this->m_camera.projection.fov->value->get
 
 float Camera::getPerspectiveOverrideFov () const {
     return this->m_camera.projection.perspectiveOverrideFov->value->getFloat ();
+}
+
+std::pair<glm::mat4, glm::vec3> Camera::getFlat () const {
+    // the flat camera's own eye is at z 0, level with the layers: ComputeParticleTrailTangents' cross (eyeDirection,
+    // velocity) would then be z only and the ribbon invisible, so the eye stands 1000 in front
+    return { this->m_projection * this->m_lookat, glm::vec3 (this->m_viewPosition.x, -this->m_viewPosition.y, 1000.0f) };
+}
+
+std::pair<glm::mat4, glm::vec3> Camera::getOverridePerspective () const {
+    // WE (decompile, session 32): an orthographic scene gives flags-4 systems general.perspectiveoverridefov
+    // (default 95), not the scene fov; near 5, far max(15000, eye distance + 1000). At the old 50 the
+    // eye sat 2.3x further back on 1444077782 and its perspective rain lost WE's few huge near streaks
+    float fov = glm::radians (this->getPerspectiveOverrideFov ());
+
+    // the eye sits where the z = 0 plane fills the view exactly as the orthographic layers do, so a
+    // particle at depth 0 lands where a 2D object at the same origin would. At the old fixed 1000 a
+    // 3072-high scene showed only +-466 units: 3103969893's stock snowperspective (WE: a clump of
+    // small flakes mid-frame) drew big flakes over the whole screen, and 3366554210's off-centre
+    // snow was pushed off screen
+    // WE takes the half height from the zoomed projection, so zooming in moves the eye closer
+    const float distance = (this->m_height / 2.0f) / this->m_zoom / std::tan (fov / 2.0f);
+    const float nearz = 5.0f;
+    const float farz = std::max (15000.0f, distance + 1000.0f);
+
+    glm::mat4 perspectiveProj = glm::perspective (fov, this->m_width / this->m_height, nearz, farz);
+    glm::mat4 perspectiveView = glm::lookAt (
+	glm::vec3 (0.0f, 0.0f, distance), glm::vec3 (0.0f, 0.0f, 0.0f), glm::vec3 (0.0f, 1.0f, 0.0f)
+    );
+
+    // the camera object's turn is about the canvas corner, as in Camera::setView
+    const glm::vec3 centre { this->m_width / 2.0f, -this->m_height / 2.0f, 0.0f };
+    glm::mat4 move = glm::translate (glm::mat4 (1.0f), -centre);
+    move = glm::rotate (move, this->m_viewAngle, glm::vec3 (0.0f, 0.0f, 1.0f));
+    move = glm::translate (move, centre - glm::vec3 (this->m_viewPosition.x, -this->m_viewPosition.y, 0.0f));
+
+    return { perspectiveProj * perspectiveView * move,
+	     glm::vec3 (glm::inverse (move) * glm::vec4 (0.0f, 0.0f, distance, 1.0f)) };
 }
 
 float Camera::getNearZ () const { return this->m_camera.projection.nearz->value->getFloat (); }

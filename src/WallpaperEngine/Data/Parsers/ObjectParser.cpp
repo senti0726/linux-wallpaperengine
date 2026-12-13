@@ -101,6 +101,7 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
 	    MeshObjectData {
 		.model = modelIt->get<std::string> (),
 		.castshadow = it.optional ("castshadow", true),
+		.perspective = it.optional ("perspective", false),
 	    }
 	);
     } else if (shapeIt != it.end ()) {

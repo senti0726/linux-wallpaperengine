@@ -25,50 +25,6 @@
 using namespace WallpaperEngine::Render::Objects;
 
 namespace {
-const char* kVertexShader = R"glsl(
-#version 330 core
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec2 aUV;
-uniform mat4 uMVP;
-out vec2 vUV;
-void main() {
-    vUV = aUV;
-    gl_Position = uMVP * vec4(aPos, 1.0);
-}
-)glsl";
-
-// generic4.frag with LIGHTING 0, REFLECTION 0 and no fog: albedo.rgb *= g_TintColor, albedo.a *=
-// g_TintAlpha, CombineLighting (0, albedo.rgb) = albedo.rgb, then *= g_Brightness
-const char* kFragmentShader = R"glsl(
-#version 330 core
-in vec2 vUV;
-uniform sampler2D uTexture;
-uniform int uHasTexture;
-uniform vec4 uTint;
-out vec4 FragColor;
-void main() {
-    vec4 albedo = uHasTexture != 0 ? texture(uTexture, vUV) : vec4(1.0);
-    FragColor = albedo * uTint;
-}
-)glsl";
-
-GLuint compileShader (GLenum type, const char* source) {
-    GLuint shader = glCreateShader (type);
-    glShaderSource (shader, 1, &source, nullptr);
-    glCompileShader (shader);
-
-    GLint status = GL_FALSE;
-    glGetShaderiv (shader, GL_COMPILE_STATUS, &status);
-    if (status != GL_TRUE) {
-	char log[1024];
-	glGetShaderInfoLog (shader, sizeof (log), nullptr, log);
-	sLog.error ("CModel shader compile failed: ", log);
-	glDeleteShader (shader);
-	return 0;
-    }
-    return shader;
-}
-
 uint32_t readU32 (const std::vector<char>& data, size_t offset) {
     uint32_t value;
     std::memcpy (&value, data.data () + offset, sizeof (value));
@@ -90,14 +46,10 @@ std::optional<std::pair<size_t, size_t>> meshLayout (uint32_t mask) {
     return std::make_pair (stride + 8, stride);
 }
 
-const DynamicValue* constant (const MaterialPass& pass, const char* name) {
-    const auto it = pass.constants.find (name);
-    return it != pass.constants.end () && it->second ? it->second->value.get () : nullptr;
-}
 } // namespace
 
 namespace WallpaperEngine::Render::Objects {
-/** one mesh of a .mdl in a perspective scene, drawn with its material's own shader */
+/** one mesh of a .mdl, drawn with its material's own shader */
 class CModelPart final : public CRenderable {
 public:
     CModelPart (Wallpapers::CScene& scene, const MeshObject& mesh, MaterialUniquePtr material) :
@@ -223,20 +175,35 @@ public:
 	);
     }
 
-    void draw (const glm::mat4& world) {
+    void draw (const glm::mat4& world, const bool perspective) {
 	const Camera& camera = this->getScene ().getCamera ();
+	const bool flat = camera.isOrthogonal ();
 	m_world = world;
-	m_viewProjection = camera.getWorldViewProjection ();
+	if (flat) {
+	    // from WE's scene space (y up, from the corner) to the fork's flat one (y down, centred)
+	    const glm::vec3 centre { camera.getWidth () / 2.0f, camera.getHeight () / 2.0f, 0.0f };
+	    const glm::mat4 toFlat = glm::translate (glm::scale (glm::mat4 (1.0f), { 1.0f, -1.0f, 1.0f }), -centre);
+	    const auto [viewProjection, eye] = perspective ? camera.getOverridePerspective () : camera.getFlat ();
+	    m_viewProjection = viewProjection * toFlat;
+	    m_eye = eye * glm::vec3 (1.0f, -1.0f, 1.0f) + centre;
+	} else {
+	    m_viewProjection = camera.getWorldViewProjection ();
+	    m_eye = camera.getWorldEye ();
+	}
 	m_mvp = m_viewProjection * m_world;
 	m_mvpInverse = glm::inverse (m_mvp);
 	m_normalMatrix = glm::transpose (glm::inverse (glm::mat3 (m_world)));
-	m_eye = camera.getWorldEye ();
 
 	// the scene buffer is upside down, which turns the winding over (as in CModel::render)
 	glFrontFace (GL_CW);
 	glCullFace (GL_BACK);
 	glColorMask (true, true, true, false);
+	if (flat) {
+	    // a layer at z 0 already sits outside the flat camera's near plane
+	    glEnable (GL_DEPTH_CLAMP);
+	}
 	m_pass->render ();
+	glDisable (GL_DEPTH_CLAMP);
 	glColorMask (true, true, true, true);
 	glFrontFace (GL_CCW);
 	glDisable (GL_CULL_FACE);
@@ -287,7 +254,7 @@ private:
 };
 } // namespace WallpaperEngine::Render::Objects
 
-void CModel::setupPerspective () {
+void CModel::loadMeshes () {
     const auto& project = this->getScene ().getScene ().project;
     const auto stream = project.assetLocator->read (m_mesh.model);
     const std::vector<char> data { std::istreambuf_iterator<char> (*stream), std::istreambuf_iterator<char> () };
@@ -360,179 +327,14 @@ void CModel::setupPerspective () {
 CModel::CModel (Wallpapers::CScene& scene, const MeshObject& mesh) :
     CObject (scene, mesh), ScriptableObject (scene, mesh), m_mesh (mesh) { }
 
-CModel::~CModel () {
-    if (m_ebo != 0) {
-	glDeleteBuffers (1, &m_ebo);
-    }
-    if (m_vbo != 0) {
-	glDeleteBuffers (1, &m_vbo);
-    }
-    if (m_vao != 0) {
-	glDeleteVertexArrays (1, &m_vao);
-    }
-    if (m_program != 0) {
-	glDeleteProgram (m_program);
-    }
-}
-
-bool CModel::loadMesh () {
-    const auto& project = this->getScene ().getScene ().project;
-    const auto stream = project.assetLocator->read (m_mesh.model);
-    const std::vector<char> data { std::istreambuf_iterator<char> (*stream), std::istreambuf_iterator<char> () };
-
-    // "MDLV00nn\0", three uint32s, then the material path as a C string
-    constexpr size_t markerSize = 9;
-    constexpr size_t materialOffset = markerSize + 3 * sizeof (uint32_t);
-    if (data.size () < materialOffset + 1 || std::strncmp (data.data (), "MDLV00", 6) != 0) {
-	sLog.error ("Unsupported model file ", m_mesh.model);
-	return false;
-    }
-    const char* materialStart = data.data () + materialOffset;
-    const size_t materialLength = strnlen (materialStart, data.size () - materialOffset);
-    const std::string materialPath (materialStart, materialLength);
-
-    m_material = Data::Parsers::MaterialParser::load (project, materialPath);
-    if (!m_material || m_material->passes.empty ()) {
-	sLog.error ("Model ", m_mesh.model, " has no usable material ", materialPath);
-	return false;
-    }
-    m_pass = m_material->passes.begin ()->get ();
-
-    // the mesh block: format mask, vertex bytes, vertices, index bytes, uint16 indices. Found by
-    // scanning, as the bytes between the material path and the block differ between files
-    const size_t mdls = [&data] {
-	for (size_t i = 0; i + 4 <= data.size (); i++) {
-	    if (std::memcmp (data.data () + i, "MDLS", 4) == 0) {
-		return i;
-	    }
-	}
-	return data.size ();
-    }();
-    for (size_t offset = materialOffset + materialLength; offset + 12 < mdls; offset++) {
-	const auto layout = meshLayout (readU32 (data, offset));
-	if (!layout.has_value ()) {
-	    continue;
-	}
-	const auto [stride, uvOffset] = *layout;
-	const size_t vertexBytes = readU32 (data, offset + 4);
-	const size_t verticesOffset = offset + 8;
-	if (vertexBytes == 0 || vertexBytes % stride != 0 || verticesOffset + vertexBytes + 4 > mdls) {
-	    continue;
-	}
-	const size_t indexBytes = readU32 (data, verticesOffset + vertexBytes);
-	const size_t indicesOffset = verticesOffset + vertexBytes + 4;
-	const size_t vertexCount = vertexBytes / stride;
-	if (indexBytes == 0 || indexBytes % 6 != 0 || indicesOffset + indexBytes > mdls) {
-	    continue;
-	}
-
-	std::vector<float> vertices;
-	vertices.reserve (vertexCount * 5);
-	for (size_t v = 0; v < vertexCount; v++) {
-	    const char* vertex = data.data () + verticesOffset + v * stride;
-	    float values[5];
-	    std::memcpy (values, vertex, sizeof (float) * 3);
-	    std::memcpy (values + 3, vertex + uvOffset, sizeof (float) * 2);
-	    vertices.insert (vertices.end (), values, values + 5);
-	}
-	std::vector<uint16_t> indices (indexBytes / 2);
-	std::memcpy (indices.data (), data.data () + indicesOffset, indexBytes);
-	bool inRange = true;
-	for (const uint16_t index : indices) {
-	    inRange = inRange && index < vertexCount;
-	}
-	if (!inRange) {
-	    continue;
-	}
-
-	glGenVertexArrays (1, &m_vao);
-	glGenBuffers (1, &m_vbo);
-	glGenBuffers (1, &m_ebo);
-	glBindVertexArray (m_vao);
-	glBindBuffer (GL_ARRAY_BUFFER, m_vbo);
-	glBufferData (GL_ARRAY_BUFFER, static_cast<GLsizeiptr> (vertices.size () * sizeof (float)), vertices.data (), GL_STATIC_DRAW);
-	glEnableVertexAttribArray (0);
-	glVertexAttribPointer (0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof (float), nullptr);
-	glEnableVertexAttribArray (1);
-	glVertexAttribPointer (1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof (float), reinterpret_cast<void*> (3 * sizeof (float)));
-	glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, m_ebo);
-	glBufferData (GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr> (indexBytes), indices.data (), GL_STATIC_DRAW);
-	glBindVertexArray (0);
-	m_indexCount = static_cast<GLsizei> (indices.size ());
-
-	sLog.out (
-	    "Loaded model ", m_mesh.model, " (", m_mesh.id, ") vertices=", vertexCount, " indices=", m_indexCount,
-	    " material=", materialPath
-	);
-	return true;
-    }
-
-    sLog.error ("Could not find a mesh block in model ", m_mesh.model);
-    return false;
-}
-
-void CModel::buildShader () {
-    const GLuint vs = compileShader (GL_VERTEX_SHADER, kVertexShader);
-    const GLuint fs = compileShader (GL_FRAGMENT_SHADER, kFragmentShader);
-    if (vs != 0 && fs != 0) {
-	m_program = glCreateProgram ();
-	glAttachShader (m_program, vs);
-	glAttachShader (m_program, fs);
-	glLinkProgram (m_program);
-	GLint status = GL_FALSE;
-	glGetProgramiv (m_program, GL_LINK_STATUS, &status);
-	if (status != GL_TRUE) {
-	    sLog.error ("CModel shader link failed");
-	    glDeleteProgram (m_program);
-	    m_program = 0;
-	}
-    }
-    if (vs != 0) {
-	glDeleteShader (vs);
-    }
-    if (fs != 0) {
-	glDeleteShader (fs);
-    }
-    if (m_program != 0) {
-	m_uMVP = glGetUniformLocation (m_program, "uMVP");
-	m_uTint = glGetUniformLocation (m_program, "uTint");
-	m_uTexture = glGetUniformLocation (m_program, "uTexture");
-	m_uHasTexture = glGetUniformLocation (m_program, "uHasTexture");
-    }
-}
+CModel::~CModel () = default;
 
 void CModel::setup () {
     try {
-	if (this->getScene ().getScene ().camera.projection.isPerspective) {
-	    this->setupPerspective ();
-	    return;
-	}
-	if (!this->loadMesh ()) {
-	    return;
-	}
+	this->loadMeshes ();
     } catch (const std::exception& e) {
 	sLog.error ("Could not load model ", m_mesh.model, ": ", e.what ());
-	return;
     }
-    this->buildShader ();
-    if (m_program == 0) {
-	return;
-    }
-
-    const auto comboOn = [this] (const char* name) {
-	const auto it = m_pass->combos.find (name);
-	return it != m_pass->combos.end () && it->second != 0;
-    };
-    // generic4's LIGHTING combo defaults to 1 when the material doesn't set it
-    if (!m_pass->combos.contains ("LIGHTING") || comboOn ("LIGHTING") || comboOn ("REFLECTION")) {
-	sLog.error ("Model ", m_mesh.model, " uses lighting or reflection: drawn unlit");
-    }
-
-    if (const auto texture = m_pass->textures.find (0);
-	texture != m_pass->textures.end () && !texture->second.empty () && texture->second != "util/white") {
-	m_texture = this->getContext ().resolveTexture (texture->second);
-    }
-    m_valid = true;
 }
 
 bool CModel::isTransparent () const {
@@ -552,90 +354,11 @@ void CModel::renderShadow (const glm::mat4& lightViewProjection, GLint uMatrix, 
 }
 
 void CModel::render () {
-    if (!m_parts.empty ()) {
-	if (m_mesh.groupVisible->value->getBool ()) {
-	    const glm::mat4 world = this->worldMatrix (m_mesh);
-	    for (const auto& part : m_parts) {
-		part->draw (world);
-	    }
-	}
+    if (m_parts.empty () || !m_mesh.groupVisible->value->getBool ()) {
 	return;
     }
-    if (!m_valid || !m_mesh.groupVisible->value->getBool ()) {
-	return;
+    const glm::mat4 world = this->worldMatrix (m_mesh);
+    for (const auto& part : m_parts) {
+	part->draw (world, m_mesh.perspective);
     }
-
-    // the parent chain's origin and scale, and its z turn folded into this object's z (exact while the
-    // parents' scale is uniform, as 3354366708's ring groups are)
-    const auto transform = this->resolveTransform (m_mesh);
-    const glm::vec3 angles = m_mesh.groupAngles->value->getVec3 ();
-    const float sceneWidth = getScene ().getCamera ().getWidth ();
-    const float sceneHeight = getScene ().getCamera ().getHeight ();
-
-    // scene space is centred and y-down (as CText/CParticle): the origin's y flips, the mesh's y flips
-    // (WE's model space is y-up) and the x and z turns change sign with it, as for particles
-    glm::mat4 model = glm::translate (
-	glm::mat4 (1.0f),
-	glm::vec3 (transform.origin.x - sceneWidth * 0.5f, sceneHeight * 0.5f - transform.origin.y, 0.0f)
-    );
-    model = glm::rotate (model, -transform.angle, glm::vec3 (0.0f, 0.0f, 1.0f));
-    model = glm::rotate (model, angles.y, glm::vec3 (0.0f, 1.0f, 0.0f));
-    model = glm::rotate (model, -angles.x, glm::vec3 (1.0f, 0.0f, 0.0f));
-    model = glm::scale (model, transform.scale * glm::vec3 (1.0f, -1.0f, 1.0f));
-
-    const glm::mat4 mvp = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt () * model;
-
-    const DynamicValue* color = constant (*m_pass, "color");
-    const DynamicValue* alpha = constant (*m_pass, "alpha");
-    const DynamicValue* brightness = constant (*m_pass, "brightness");
-    const glm::vec3 tint = (color != nullptr ? color->getVec3 () : glm::vec3 (1.0f))
-	* (brightness != nullptr ? brightness->getFloat () : 1.0f);
-    const float tintAlpha = alpha != nullptr ? alpha->getFloat () : 1.0f;
-
-    const bool transparent = this->getContext ().getApp ().getContext ().settings.render.transparent;
-    switch (m_pass->blending) {
-	case BlendingMode_Translucent:
-	    glEnable (GL_BLEND);
-	    glBlendFuncSeparate (
-		GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, transparent ? GL_ONE : GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA
-	    );
-	    break;
-	case BlendingMode_Additive:
-	    glEnable (GL_BLEND);
-	    glBlendFuncSeparate (GL_SRC_ALPHA, GL_ONE, transparent ? GL_ZERO : GL_SRC_ALPHA, GL_ONE);
-	    break;
-	default:
-	    glEnable (GL_BLEND);
-	    glBlendFuncSeparate (GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
-	    break;
-    }
-    // the mesh's y flip turns its winding over, as for puppets (CImage: GL_CW front faces)
-    if (m_pass->cullmode == CullingMode_Normal) {
-	glEnable (GL_CULL_FACE);
-	glCullFace (GL_BACK);
-	glFrontFace (GL_CW);
-    } else {
-	glDisable (GL_CULL_FACE);
-    }
-    glDisable (GL_DEPTH_TEST);
-    // the ring's own depth (hundreds of units at scale 700) would cross the ortho near/far planes
-    glEnable (GL_DEPTH_CLAMP);
-
-    glBindFramebuffer (GL_FRAMEBUFFER, getScene ().getFBO ()->getFramebuffer ());
-    glViewport (0, 0, getScene ().getFBO ()->getRealWidth (), getScene ().getFBO ()->getRealHeight ());
-    glUseProgram (m_program);
-    glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
-    glUniform4f (m_uTint, tint.r, tint.g, tint.b, tintAlpha);
-    glUniform1i (m_uHasTexture, m_texture != nullptr ? 1 : 0);
-    glActiveTexture (GL_TEXTURE0);
-    glBindTexture (GL_TEXTURE_2D, m_texture != nullptr ? m_texture->getTextureID (0) : 0);
-    glUniform1i (m_uTexture, 0);
-
-    glBindVertexArray (m_vao);
-    glDrawElements (GL_TRIANGLES, m_indexCount, GL_UNSIGNED_SHORT, nullptr);
-    glBindVertexArray (0);
-
-    glDisable (GL_DEPTH_CLAMP);
-    glDisable (GL_CULL_FACE);
-    glFrontFace (GL_CCW);
 }

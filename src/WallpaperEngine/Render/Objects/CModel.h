@@ -22,17 +22,10 @@ using namespace WallpaperEngine::Data::Model;
 /**
  * A standalone 3D model object ("model": "models/x/x.mdl" in scene.json).
  *
- * Draws the .mdl's first mesh straight into the scene buffer with the object's full 3D transform
- * (angles x/y/z, not only z like layers) under the scene's orthographic camera. The material is the
- * one the .mdl header names. Only WE's unlit generic4 path is reproduced (LIGHTING 0, REFLECTION 0):
- * albedo (texture 0, util/white when none) times "color", alpha times "alpha", times "brightness",
- * with the pass's blending and culling. Lit or reflective materials are drawn unlit and logged.
- * No skinning, morphing or several meshes per file. The scene buffer has no depth attachment, so
- * depthtest does nothing here: cullmode normal leaves one layer of a closed mesh, which is what a
- * thin ring needs (3354366708's orbit rings, the only ortho scene in the workshop folder with these).
- *
- * In a perspective scene every mesh of the file is a CModelPart instead: WE's own material shader (lights,
- * emissive mask) through CPass, with depth test and write as the material says.
+ * Every mesh of the file is a CModelPart: WE's own material shader (lights, emissive mask) through CPass, with the
+ * object's full 3D transform. In an orthographic scene a model with "perspective" is seen by the same camera as
+ * perspective particles ("perspectiveoverridefov"), any other by the flat one; that scene's buffer has no depth
+ * attachment, so depthtest does nothing there and models cover each other in scene order. No skinning or morphing.
  */
 class CModelPart;
 
@@ -49,25 +42,9 @@ public:
     void renderShadow (const glm::mat4& lightViewProjection, GLint uMatrix, GLint uAlphaTest) const;
 
 private:
-    bool loadMesh ();
-    void setupPerspective ();
-    void buildShader ();
+    void loadMeshes ();
 
     const MeshObject& m_mesh;
-    MaterialUniquePtr m_material;
-    const MaterialPass* m_pass = nullptr;
-    std::shared_ptr<const TextureProvider> m_texture;
-
     std::vector<std::unique_ptr<CModelPart>> m_parts;
-    bool m_valid = false;
-    GLuint m_program = 0;
-    GLuint m_vao = 0;
-    GLuint m_vbo = 0;
-    GLuint m_ebo = 0;
-    GLsizei m_indexCount = 0;
-    GLint m_uMVP = -1;
-    GLint m_uTint = -1;
-    GLint m_uTexture = -1;
-    GLint m_uHasTexture = -1;
 };
 } // namespace WallpaperEngine::Render::Objects

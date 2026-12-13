@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <tuple>
 #include <utility>
 
 extern float g_Time;
@@ -2910,50 +2911,9 @@ void CParticle::updateParticleViewProjection () {
 	m_eyePosition = camera.getWorldEye () * glm::vec3 (1.0f, -1.0f, 1.0f);
     } else if ((m_particle.flags & 4) != 0) {
 	// Perspective particles use a dedicated perspective projection
-	const auto& camera = getScene ().getCamera ();
-	float width = camera.getWidth ();
-	float height = camera.getHeight ();
-	float aspect = width / height;
-	// WE (decompile, session 32): an orthographic scene gives flags-4 systems general.perspectiveoverridefov
-	// (default 95), not the scene fov; near 5, far max(15000, eye distance + 1000). At the old 50 the
-	// eye sat 2.3x further back on 1444077782 and its perspective rain lost WE's few huge near streaks
-	float fov = glm::radians (camera.isOrthogonal () ? camera.getPerspectiveOverrideFov () : camera.getFov ());
-
-	// the eye sits where the z = 0 plane fills the view exactly as the orthographic layers do, so a
-	// particle at depth 0 lands where a 2D object at the same origin would. At the old fixed 1000 a
-	// 3072-high scene showed only +-466 units: 3103969893's stock snowperspective (WE: a clump of
-	// small flakes mid-frame) drew big flakes over the whole screen, and 3366554210's off-centre
-	// snow was pushed off screen
-	// WE takes the half height from the zoomed projection, so zooming in moves the eye closer
-	const float distance = (height / 2.0f) / camera.getZoom () / std::tan (fov / 2.0f);
-	const float nearz = 5.0f;
-	const float farz = std::max (15000.0f, distance + 1000.0f);
-
-	glm::mat4 perspectiveProj = glm::perspective (fov, aspect, nearz, farz);
-	glm::mat4 perspectiveView = glm::lookAt (
-	    glm::vec3 (0.0f, 0.0f, distance), glm::vec3 (0.0f, 0.0f, 0.0f), glm::vec3 (0.0f, 1.0f, 0.0f)
-	);
-
-	const glm::vec2 view = camera.getViewPosition ();
-	// the camera object's turn is about the canvas corner, as in Camera::setView
-	const glm::vec3 centre { width / 2.0f, -height / 2.0f, 0.0f };
-	glm::mat4 move = glm::translate (glm::mat4 (1.0f), -centre);
-	move = glm::rotate (move, camera.getViewAngle (), glm::vec3 (0.0f, 0.0f, 1.0f));
-	move = glm::translate (move, centre - glm::vec3 (view.x, -view.y, 0.0f));
-
-	m_viewProjectionMatrix = perspectiveProj * perspectiveView * move;
-	m_eyePosition = glm::vec3 (glm::inverse (move) * glm::vec4 (0.0f, 0.0f, distance, 1.0f));
+	std::tie (m_viewProjectionMatrix, m_eyePosition) = getScene ().getCamera ().getOverridePerspective ();
     } else {
-	// Orthographic projection from scene camera
-	m_viewProjectionMatrix = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();
-	// For 2D/orthographic scenes the camera eye is at (0,0,0). The shader's
-	// ComputeParticleTrailTangents uses cross(eyeDirection, velocity) to
-	// compute the trail ribbon width. With eye at z=0 and particles at z=0,
-	// eyeDirection is purely in XY — the cross product yields a Z-only vector
-	// that is invisible under orthographic projection. Place the eye at z=1000
-	// so the cross product produces a visible XY perpendicular direction.
-	const glm::vec2 view = getScene ().getCamera ().getViewPosition ();
-	m_eyePosition = glm::vec3 (view.x, -view.y, 1000.0f);
+	std::tie (m_viewProjectionMatrix, m_eyePosition) = getScene ().getCamera ().getFlat ();
     }
 }
 

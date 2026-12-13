@@ -4,6 +4,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <utility>
 
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
 
@@ -58,6 +59,10 @@ public:
     /** perspective scenes: WE world to clip space (y down on screen, as the scene buffer is), and the eye in it */
     [[nodiscard]] const glm::mat4& getWorldViewProjection () const { return this->m_worldViewProjection; }
     [[nodiscard]] const glm::vec3& getWorldEye () const { return this->m_worldEye; }
+    /** flat scenes: the fork's flat space (centred, y down) to clip space, and the eye in it, for plain layers */
+    [[nodiscard]] std::pair<glm::mat4, glm::vec3> getFlat () const;
+    /** the same for what WE shows in perspective inside a flat scene: flags-4 particles, models with "perspective" */
+    [[nodiscard]] std::pair<glm::mat4, glm::vec3> getOverridePerspective () const;
     [[nodiscard]] Wallpapers::CScene& getScene () const;
     [[nodiscard]] bool isOrthogonal () const;
     [[nodiscard]] float getWidth () const;

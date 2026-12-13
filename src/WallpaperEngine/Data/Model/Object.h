@@ -167,6 +167,8 @@ struct SoundData {
 struct MeshObjectData {
     std::string model;
     bool castshadow = true;
+    /** orthographic scenes: seen by the perspective camera ("perspectiveoverridefov") instead of the flat one */
+    bool perspective = false;
 };
 
 class MeshObject : public Object, public MeshObjectData {

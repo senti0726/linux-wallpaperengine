@@ -36,7 +36,8 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
     // and strength ~0.4 typically), not bloomstrength/bloomthreshold, which stay in the file from
     // the editor's LDR mode (3444010160: strength 10 over 0.59 blew every highlight out). The
     // scene then renders into half-float framebuffers and blooms through CScene::renderHdrBloom.
-    const bool hdr = general.optional ("hdr", false);
+    // Only with bloom on too: WE 2.9.23 leaves its HDR mode without it (measured: layer brightness stops counting)
+    const bool hdr = general.optional ("hdr", false) && general.user ("bloom", properties, false)->value->getBool ();
 
     // TODO: FIND IF THESE DEFAULTS ARE SENSIBLE OR NOT AND PERFORM PROPER VALIDATION WHEN CAMERA PREVIEW AND CAMERA
     // PARALLAX ARE PRESENT

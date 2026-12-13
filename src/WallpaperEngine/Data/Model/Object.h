@@ -622,6 +622,8 @@ struct ParticleInstanceOverride {
     UserSettingUniquePtr rate;
     UserSettingUniquePtr speed;
     UserSettingUniquePtr count;
+    /** Multiplies the spawn colour, in an HDR scene only (see CParticle::spawnColor) */
+    UserSettingUniquePtr brightness;
     UserSettingUniquePtr color; // Replaces particle color
     /** WE's override colour. With a colour initializer in the preset it hue/saturation/value-shifts that
      * initializer (see CParticle::createColorRandomInitializer); without one it tints the particles */
@@ -635,7 +637,8 @@ struct ParticleInstanceOverride {
     template <typename F> void forEach (F&& callback) const {
 	const std::pair<const char*, const UserSettingUniquePtr*> settings[]
 	    = { { "enabled", &enabled }, { "alpha", &alpha }, { "size", &size },   { "lifetime", &lifetime }, { "rate", &rate },
-		{ "speed", &speed },     { "count", &count }, { "color", &color }, { "colorn", &colorn } };
+		{ "speed", &speed },     { "count", &count }, { "color", &color }, { "colorn", &colorn },
+		{ "brightness", &brightness } };
 	for (const auto& [name, setting] : settings) {
 	    if (*setting) {
 		callback (std::string (name), *setting);
@@ -711,6 +714,8 @@ struct TextData {
     UserSettingUniquePtr color;
     /** Alpha multiplier */
     UserSettingUniquePtr alpha;
+    /** Colour multiplier, counts in an HDR scene only (as on images) */
+    UserSettingUniquePtr brightness;
     /** Whether the text is visible */
     UserSettingUniquePtr visible;
     /** Horizontal alignment: "left", "center", "right" */

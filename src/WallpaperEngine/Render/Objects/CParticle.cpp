@@ -175,12 +175,6 @@ void CParticle::setup () {
     if (m_particle.material && m_particle.material->material && !m_particle.material->material->passes.empty ()) {
 	auto& firstPass = *m_particle.material->material->passes.begin ();
 
-	// Read overbright constant (brightness multiplier for additive particles)
-	auto overbrightIt = firstPass->constants.find ("ui_editor_properties_overbright");
-	if (overbrightIt != firstPass->constants.end ()) {
-	    m_overbright = overbrightIt->second->value->getFloat ();
-	}
-
 	// REFRACT strength; without it every refracting particle used the shader default 0.05
 	// (3351179520's droplets ask for 0.01 and drew hard rings at 5x)
 	auto refractIt = firstPass->constants.find ("ui_editor_properties_refract_amount");
@@ -831,8 +825,6 @@ void CParticle::followParent () {
 
 const Particle& CParticle::getParticle () const { return m_particle; }
 
-const float& CParticle::getBrightness () const { return m_overbright; }
-
 const float& CParticle::getUserAlpha () const { return m_particle.instanceOverride.alpha->value->getFloat (); }
 
 const float& CParticle::getAlpha () const { return m_particle.instanceOverride.alpha->value->getFloat (); }
@@ -1051,8 +1043,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 		p.angularVelocity = glm::vec3 (0.0f);
 		p.angularAcceleration = glm::vec3 (0.0f);
 
-		const auto ovr = resolveColorOverride ();
-		p.color = ovr.multiplied ? ovr.target : glm::vec3 (1.0f);
+		p.color = this->spawnColor ();
 		p.alpha = 1.0f * m_particle.instanceOverride.alpha->value->getFloat ();
 		p.size = 20.0f * m_particle.instanceOverride.size->value->getFloat ();
 		p.lifetime = 1.0f * m_particle.instanceOverride.lifetime->value->getFloat ();
@@ -1200,8 +1191,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    p.angularVelocity = glm::vec3 (0.0f);
 	    p.angularAcceleration = glm::vec3 (0.0f);
 
-	    const auto ovr = resolveColorOverride ();
-	    p.color = ovr.multiplied ? ovr.target : glm::vec3 (1.0f);
+	    p.color = this->spawnColor ();
 	    p.alpha = 1.0f * m_particle.instanceOverride.alpha->value->getFloat ();
 	    p.size = 20.0f * m_particle.instanceOverride.size->value->getFloat ();
 	    p.lifetime = lifetimeOverride->getFloat ();
@@ -1384,6 +1374,16 @@ CParticle::ColorOverrideState CParticle::resolveColorOverride () const {
 	&& glm::any (glm::greaterThanEqual (glm::abs (state.target - state.reference), glm::vec3 (0.0035294117f)));
     state.multiplied = state.applied && (!state.hasColor || getScene ().getScene ().version < 5);
     return state;
+}
+
+// WE's FUN_1401e71b0 (2.9.23): in HDR mode the colour a particle starts with is the override's brightness, times the
+// override colour where that multiplies. Preset flag 8 (no colour override) switches the brightness off too
+glm::vec3 CParticle::spawnColor () const {
+    const ColorOverrideState ovr = resolveColorOverride ();
+    const float brightness = getScene ().getScene ().hdr && (m_particle.flags & 8) == 0
+	? m_particle.instanceOverride.brightness->value->getFloat ()
+	: 1.0f;
+    return (ovr.multiplied ? ovr.target : glm::vec3 (1.0f)) * brightness;
 }
 
 InitializerFunc CParticle::createColorRandomInitializer (const ColorRandomInitializer& init) {

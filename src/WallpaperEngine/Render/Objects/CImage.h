@@ -62,7 +62,6 @@ public:
     [[nodiscard]] GLuint getTexCoordCopy () const;
     [[nodiscard]] GLuint getTexCoordPass () const;
 
-    [[nodiscard]] const float& getBrightness () const override;
     [[nodiscard]] const float& getUserAlpha () const override;
     [[nodiscard]] const float& getAlpha () const override;
     [[nodiscard]] const glm::vec3& getColor () const override;
@@ -307,6 +306,7 @@ private:
     glm::vec3 m_sceneCenter = {};
     glm::vec3 m_rotationPivot = {};
     glm::vec4 m_neutralColor4 = { 1.0f, 1.0f, 1.0f, 1.0f };
+    glm::vec3 m_color3 = { 1.0f, 1.0f, 1.0f };
     glm::vec4 m_color4 = { 1.0f, 1.0f, 1.0f, 1.0f };
     glm::vec2 m_size = {};
 

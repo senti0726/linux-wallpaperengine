@@ -39,7 +39,6 @@ public:
 
     void setup () override;
 
-    [[nodiscard]] virtual const float& getBrightness () const = 0;
     [[nodiscard]] virtual const float& getUserAlpha () const = 0;
     [[nodiscard]] virtual const float& getAlpha () const = 0;
     [[nodiscard]] virtual const glm::vec3& getColor () const = 0;

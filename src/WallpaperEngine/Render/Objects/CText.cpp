@@ -136,6 +136,7 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
     CObject (scene, text), ScriptableObject (scene, text), m_text (text) {
     this->registerProperty ("color", *text.color->value);
     this->registerProperty ("alpha", *text.alpha->value);
+    this->registerProperty ("brightness", *text.brightness->value);
     this->registerProperty ("origin", *text.origin->value);
     this->registerProperty ("scale", *text.scale->value);
     this->registerProperty ("visible", *text.visible->value);
@@ -939,7 +940,10 @@ void CText::render () {
 	rebuildTextureFrom (renderedText);
     }
 
-    const glm::vec4 color = m_text.color->value->getVec4 ();
+    glm::vec4 color = m_text.color->value->getVec4 ();
+    if (getScene ().getScene ().hdr) {
+	color = glm::vec4 (glm::vec3 (color) * m_text.brightness->value->getFloat (), color.a);
+    }
     const float alpha = m_text.alpha->value->getFloat ();
     // text inside a group (clock widgets) takes the group's origin and scale
     const auto transform = this->resolveTransform (m_text);

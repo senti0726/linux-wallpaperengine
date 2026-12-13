@@ -170,6 +170,7 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     this->registerProperty ("visible", *image.visible->value);
     this->registerProperty ("alpha", *image.alpha->value);
     this->registerProperty ("color", *image.color->value);
+    this->registerProperty ("brightness", *image.brightness->value);
     this->registerProperty ("parallaxDepth", *image.parallaxDepth->value);
     this->registerProperty ("size", this->m_scriptSize);
     this->m_alignment.update (image.alignment, DynamicValue::UpdateSource::Initialization);
@@ -2086,20 +2087,22 @@ void CImage::renderHiddenDependency () {
     }
 }
 
-const float& CImage::getBrightness () const { return this->m_image.brightness->value->getFloat (); }
-
 const float& CImage::getUserAlpha () const { return this->m_image.alpha->value->getFloat (); }
 
 const float& CImage::getAlpha () const { return this->m_image.alpha->value->getFloat (); }
 
-const glm::vec3& CImage::getColor () const { return this->m_image.color->value->getVec3 (); }
+const glm::vec3& CImage::getColor () const { return this->m_color3; }
 
 const glm::vec4& CImage::getColor4 () const { return this->m_color4; }
 
 // WE's g_Color4 is the object colour with the object's alpha in w: 3413921910's full-screen "black"
 // layer (alpha bound to a 0 slider) came out opaque and blacked out the whole scene
+// In HDR mode WE multiplies the colour by the layer's brightness, alpha not; otherwise brightness does nothing
+// (measured in 2.9.23 on solid, genericimage4 and text layers; 3287715210's girl is at 0.9)
 void CImage::updateColor4 () {
-    this->m_color4 = glm::vec4 (this->m_image.color->value->getVec3 (), this->m_image.alpha->value->getFloat ());
+    const float brightness = this->getScene ().getScene ().hdr ? this->m_image.brightness->value->getFloat () : 1.0f;
+    this->m_color3 = this->m_image.color->value->getVec3 () * brightness;
+    this->m_color4 = glm::vec4 (this->m_color3, this->m_image.alpha->value->getFloat ());
 }
 
 const glm::vec3& CImage::getCompositeColor () const { return this->m_image.color->value->getVec3 (); }

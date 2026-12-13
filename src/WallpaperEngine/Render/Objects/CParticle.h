@@ -139,7 +139,6 @@ public:
 
     [[nodiscard]] const Particle& getParticle () const;
 
-    [[nodiscard]] const float& getBrightness () const override;
     [[nodiscard]] const float& getUserAlpha () const override;
     [[nodiscard]] const float& getAlpha () const override;
     [[nodiscard]] const glm::vec3& getColor () const override;
@@ -211,6 +210,7 @@ protected:
 	bool multiplied { false };
     };
     [[nodiscard]] ColorOverrideState resolveColorOverride () const;
+    [[nodiscard]] glm::vec3 spawnColor () const;
 
     // eventfollow / static / eventdeath children
     void setupChildren ();
@@ -316,7 +316,6 @@ private:
     void setupSpritesheetGeometry ();
 
     // Material shader constants
-    float m_overbright { 1.0f };
     float m_refractAmount { 0.05f }; // Default from shader annotation
 
     // Renderer configuration

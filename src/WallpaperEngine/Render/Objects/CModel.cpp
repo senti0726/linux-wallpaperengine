@@ -256,7 +256,6 @@ public:
 	glDrawElements (GL_TRIANGLES, m_indexCount, m_indexType, nullptr);
     }
 
-    [[nodiscard]] const float& getBrightness () const override { return m_one; }
     [[nodiscard]] const float& getUserAlpha () const override { return m_one; }
     [[nodiscard]] const float& getAlpha () const override { return m_one; }
     [[nodiscard]] const glm::vec3& getColor () const override { return m_white; }

@@ -550,8 +550,10 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	const size_t verticesOffset = meshBlock->headerOffset + meshHeaderSize;
 	const size_t indicesOffset = verticesOffset + meshBlock->vertexBytes + sizeof (uint32_t);
 	const size_t indexCount = meshBlock->indexBytes / sizeof (uint16_t);
-	std::vector<GLfloat> texcoords;
+	std::vector<GLfloat>& texcoords = this->m_puppetRawTexCoords;
 	std::vector<GLushort> indices;
+
+	texcoords.clear ();
 
 	this->m_puppetRawPositions.clear ();
 	this->m_puppetRawPositions.reserve (vertexCount * 3);
@@ -637,6 +639,30 @@ bool CImage::loadPuppetMesh (const glm::vec2& size) {
 	sLog.error ("Could not load puppet mesh ", *this->getImage ().model->puppet, ": ", ex.what ());
 	return false;
     }
+}
+
+void CImage::scalePuppetTexCoords () {
+    const auto texture = this->getTexture ();
+    if (!this->m_hasPuppetMesh || texture == nullptr || texture->isAnimated ()) {
+	return;
+    }
+
+    const glm::vec2 scale (
+	static_cast<float> (texture->getRealWidth ()) / static_cast<float> (texture->getTextureWidth (0)),
+	static_cast<float> (texture->getRealHeight ()) / static_cast<float> (texture->getTextureHeight (0))
+    );
+    if (scale == glm::vec2 (1.0f)) {
+	return;
+    }
+
+    std::vector<GLfloat> texcoords = this->m_puppetRawTexCoords;
+    for (size_t index = 0; index < texcoords.size (); index++) {
+	texcoords[index] *= scale[static_cast<int> (index % 2)];
+    }
+
+    glBindBuffer (GL_ARRAY_BUFFER, this->m_puppetTexCoord);
+    glBufferData (GL_ARRAY_BUFFER, texcoords.size () * sizeof (GLfloat), texcoords.data (), GL_STATIC_DRAW);
+    sLog.out ("puppet ", this->getImage ().id, ": texture coordinates scaled by ", scale.x, " x ", scale.y);
 }
 
 bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_t mdlsOffset) {
@@ -1529,6 +1555,7 @@ void CImage::setup () {
 	));
     } else {
 	this->m_atlasEffects = false;
+	this->scalePuppetTexCoords ();
     }
 
     // extra render pass if there's any blending to be done

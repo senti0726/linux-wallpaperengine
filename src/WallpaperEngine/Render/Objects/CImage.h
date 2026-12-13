@@ -152,6 +152,11 @@ private:
     };
 
     bool loadPuppetMesh (const glm::vec2& size);
+    /**
+     * The mesh's texture coordinates are relative to the image, and a texture can be stored padded: without
+     * atlas effects the mesh samples the texture itself, so they shrink to the part the image fills
+     */
+    void scalePuppetTexCoords ();
     bool loadPuppetAnimationData (const std::vector<char>& data, size_t mdlsOffset);
     [[nodiscard]] std::vector<PuppetLayer> activePuppetLayers () const;
     void updatePuppetAnimation ();
@@ -224,6 +229,7 @@ private:
     /** slot 0 = the previous pass, for the final mesh draw (its material names the raw texture) */
     TextureMap m_atlasBinds = { { 0, "previous" } };
     std::vector<GLfloat> m_puppetRawPositions = {};
+    std::vector<GLfloat> m_puppetRawTexCoords = {};
     std::vector<glm::uvec4> m_puppetVertexBones = {};
     std::vector<glm::vec4> m_puppetVertexWeights = {};
     std::vector<GLfloat> m_puppetSkinnedPositions = {};

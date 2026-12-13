@@ -1020,6 +1020,10 @@ bool ScriptEngine::runsBefore (std::size_t placeA, std::string_view x, std::size
 	    continue;
 	}
 	if (x[i] != y[j]) {
+	    // an effect's own "visible" comes before its passes' constants (measured in 2.9.23)
+	    if (const bool nested = x.find ('[', i) != x.npos; nested != (y.find ('[', j) != y.npos)) {
+		return !nested;
+	    }
 	    return x[i] < y[j];
 	}
 	i++;

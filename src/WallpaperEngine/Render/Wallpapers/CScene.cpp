@@ -1432,6 +1432,13 @@ void CScene::updateMouse (const glm::ivec4& viewport) {
     this->m_mousePosition.x = this->m_mousePositionNormalized.x;
     this->m_mousePosition.y = uvs.vstart + mouseY * (uvs.vend - uvs.vstart);
 
+    // no movement until there is a real position: the UVs are still empty on the first frame, which put the pointer
+    // at (0,0), and the jump from there made fluidsimulation draw a stroke across the screen (2997239055)
+    if (!this->m_mousePositionKnown) {
+	this->m_mousePositionLast = this->m_mousePosition;
+	this->m_mousePositionKnown = uvs.uend != uvs.ustart;
+    }
+
     const bool down = this->getContext ().getApp ().getContext ().settings.mouse.enabled
 	&& this->getContext ().getInputContext ().getMouseInput ().leftClick () == Input::MouseClickStatus::Clicked;
     const bool pressed = down && this->m_pointerState.x == 0.0f;

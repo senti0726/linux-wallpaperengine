@@ -2598,7 +2598,13 @@ void CParticle::setupGeometryCallbacks () {
 	    glBindVertexArray (m_vao);
 	},
 	// Draw geometry: indexed rendering
-	[this] () { glDrawElements (GL_TRIANGLES, m_activeIndexCount, GL_UNSIGNED_INT, nullptr); },
+	[this] () {
+	    // the quads arrive clockwise (y is flipped): with "cullmode": "normal" GL culled every one of them
+	    // (2978204069's birds); WE draws them
+	    glFrontFace (GL_CW);
+	    glDrawElements (GL_TRIANGLES, m_activeIndexCount, GL_UNSIGNED_INT, nullptr);
+	    glFrontFace (GL_CCW);
+	},
 	// Cleanup: restore previous VAO
 	[this] () { glBindVertexArray (m_prevVAO); }
     );

@@ -165,6 +165,7 @@ private:
     std::vector<DynamicValue*> m_scriptedValues = {};
     glm::vec2 m_mousePosition = {};
     glm::vec2 m_mousePositionLast = {};
+    bool m_mousePositionKnown = false;
     glm::vec2 m_mousePositionNormalized = {};
     /** g_PointerState: left button down, down, pressed this frame, 0 */
     glm::vec4 m_pointerState = {};

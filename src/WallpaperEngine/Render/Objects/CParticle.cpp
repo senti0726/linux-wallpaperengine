@@ -1325,10 +1325,11 @@ glm::vec3 hsvToRgb (const glm::vec3& hsv) {
 }
 
 // WE's override colour on a colour initializer: shift the colour by (override - reference) in HSV,
-// hue wrapping, saturation and value clamped
+// hue wrapping, saturation and value clamped. A near-grey colour has no hue of its own, so it takes the
+// override's (WE 2.9.23, FUN_1401e71b0; 2.8 shifted it too, which turned white under a blue override red)
 glm::vec3 shiftColour (const glm::vec3& colour, const glm::vec3& from, const glm::vec3& to) {
     glm::vec3 hsv = rgbToHsv (colour);
-    hsv.x = glm::fract (hsv.x + (to.x - from.x));
+    hsv.x = hsv.y < 0.01f ? to.x : glm::fract (hsv.x + (to.x - from.x));
     hsv.y = glm::clamp (hsv.y + (to.y - from.y), 0.0f, 1.0f);
     hsv.z = glm::clamp (hsv.z + (to.z - from.z), 0.0f, 1.0f);
     return hsvToRgb (hsv);

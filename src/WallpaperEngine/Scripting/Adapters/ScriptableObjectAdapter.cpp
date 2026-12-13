@@ -9,6 +9,7 @@
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
+#include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CRenderable.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
 
@@ -108,6 +109,39 @@ static JSValue sound_call (JSContext* ctx, JSValueConst, int, JSValueConst*, int
 	case SM_Stop:
 	case SM_Pause: sound->setPlaying (false); break;
 	case SM_IsPlaying: return JS_NewBool (ctx, sound->isPlaying ());
+	default: break;
+    }
+
+    return JS_UNDEFINED;
+}
+
+// a particle layer's play/pause/stop/isPlaying/emitParticles: data[0] = the layer
+enum ParticleMethod { PM_Play, PM_Pause, PM_Stop, PM_IsPlaying, PM_EmitParticles };
+
+static JSValue particle_call (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
+    int64_t address = 0;
+    JS_ToInt64 (ctx, &address, data [0]);
+    auto* particle = dynamic_cast<WallpaperEngine::Render::Objects::CParticle*> (
+	reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address)
+    );
+
+    if (particle == nullptr) {
+	return magic == PM_IsPlaying ? JS_FALSE : JS_UNDEFINED;
+    }
+
+    switch (magic) {
+	case PM_Play: particle->play (); break;
+	case PM_Pause: particle->pause (); break;
+	case PM_Stop: particle->stop (); break;
+	case PM_IsPlaying: return JS_NewBool (ctx, particle->isPlaying ());
+	case PM_EmitParticles: {
+	    int32_t count = 1;
+	    if (argc > 0 && !JS_IsUndefined (argv [0])) {
+		JS_ToInt32 (ctx, &count, argv [0]);
+	    }
+	    particle->emitParticles (static_cast<uint32_t> (std::clamp (count, 0, 100000)));
+	    break;
+	}
 	default: break;
     }
 
@@ -574,6 +608,17 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	    };
 	    for (const auto& [name, method] : methods) {
 		JS_SetPropertyStr (ctx, result, name, JS_NewCFunctionData (ctx, sound_call, 0, method, 1, data));
+	    }
+	}
+	if (dynamic_cast<WallpaperEngine::Render::Objects::CParticle*> (&object) != nullptr) {
+	    static const std::pair<const char*, int> methods[] = {
+		{ "play", PM_Play },           { "pause", PM_Pause }, { "stop", PM_Stop },
+		{ "isPlaying", PM_IsPlaying }, { "emitParticles", PM_EmitParticles },
+	    };
+	    for (const auto& [name, method] : methods) {
+		JS_SetPropertyStr (
+		    ctx, result, name, JS_NewCFunctionData (ctx, particle_call, method == PM_EmitParticles, method, 1, data)
+		);
 	    }
 	}
     }

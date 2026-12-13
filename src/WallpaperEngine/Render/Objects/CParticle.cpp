@@ -10,9 +10,11 @@
 #include <cmath>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <random>
+#include <utility>
 
 extern float g_Time;
 extern float g_Frametime;
@@ -392,8 +394,17 @@ void CParticle::update (float dt) {
 	emitFollowing (dt);
     } else {
 	const uint32_t firstNew = m_particleCount;
-	for (auto& emitter : m_emitters) {
-	    emitter (m_particles, m_particleCount, dt);
+	if (m_pendingEmit > 0) {
+	    m_forcedEmit = std::exchange (m_pendingEmit, 0);
+	    for (auto& emitter : m_emitters) {
+		emitter (m_particles, m_particleCount, 0.0f);
+	    }
+	    m_forcedEmit = 0;
+	}
+	if (!isPaused ()) {
+	    for (auto& emitter : m_emitters) {
+		emitter (m_particles, m_particleCount, dt);
+	    }
 	}
 	for (uint32_t i = firstNew; i < m_particleCount; i++) {
 	    m_particles[i].uid = ++m_nextUid;
@@ -619,6 +630,40 @@ void CParticle::spawnEventDeath (const glm::vec3& deadPosition) {
 	}
 
 	child.active.push_back (std::move (inst));
+    }
+}
+
+void CParticle::play () {
+    m_paused = false;
+    if (isEventFinished ()) {
+	resetForRespawn ();
+    }
+}
+
+void CParticle::stop () {
+    m_paused = true;
+    m_pendingEmit = 0;
+    clearParticles ();
+}
+
+bool CParticle::isPlaying () const {
+    if (!isPaused ()) {
+	return !isEventFinished ();
+    }
+    return m_particleCount > 0 || std::ranges::any_of (m_children, [] (const EventChild& child) {
+	return !child.active.empty () || (child.system && child.system->m_particleCount > 0);
+    });
+}
+
+void CParticle::clearParticles () {
+    m_particleCount = 0;
+    for (auto& child : m_children) {
+	std::ranges::move (child.active, std::back_inserter (child.pool));
+	child.active.clear ();
+	if (child.system) {
+	    child.system->m_followers.clear ();
+	    child.system->clearParticles ();
+	}
     }
 }
 
@@ -904,65 +949,69 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 		return;
 	    }
 
-	    // Handle delay
-	    if (delayTimer > 0.0f) {
-		delayTimer -= dt;
-		return;
-	    }
-
-	    // Handle duration
-	    if (emitter.duration > 0.0f) {
-		durationTimer += dt;
-		if (durationTimer >= emitter.duration) {
-		    return;
+	    const auto timedEmission = [&] () -> uint32_t {
+		// Handle delay
+		if (delayTimer > 0.0f) {
+		    delayTimer -= dt;
+		    return 0;
 		}
-	    }
 
-	    // Handle random periodic emission
-	    if (randomPeriodicEmission) {
-		periodicTimer += dt;
+		// Handle duration
+		if (emitter.duration > 0.0f) {
+		    durationTimer += dt;
+		    if (durationTimer >= emitter.duration) {
+			return 0;
+		    }
+		}
 
-		if (!emitting) {
-		    if (periodicTimer >= periodicDelay) {
-			emitting = true;
-			periodicTimer = 0.0f;
-			periodicDuration = WallpaperEngine::Maths::randomFloat (
-			    m_rng, emitter.minPeriodicDuration, emitter.maxPeriodicDuration
-			);
+		// Handle random periodic emission
+		if (randomPeriodicEmission) {
+		    periodicTimer += dt;
+
+		    if (!emitting) {
+			if (periodicTimer >= periodicDelay) {
+			    emitting = true;
+			    periodicTimer = 0.0f;
+			    periodicDuration = WallpaperEngine::Maths::randomFloat (
+				m_rng, emitter.minPeriodicDuration, emitter.maxPeriodicDuration
+			    );
+			} else {
+			    return 0;
+			}
 		    } else {
-			return;
-		    }
-		} else {
-		    if (periodicTimer >= periodicDuration) {
-			emitting = false;
-			periodicTimer = 0.0f;
-			periodicDelay = WallpaperEngine::Maths::randomFloat (
-			    m_rng, emitter.minPeriodicDelay, emitter.maxPeriodicDelay
-			);
-			return;
+			if (periodicTimer >= periodicDuration) {
+			    emitting = false;
+			    periodicTimer = 0.0f;
+			    periodicDelay = WallpaperEngine::Maths::randomFloat (
+				m_rng, emitter.minPeriodicDelay, emitter.maxPeriodicDelay
+			    );
+			    return 0;
+			}
 		    }
 		}
-	    }
 
-	    // Handle instantaneous emission
-	    uint32_t toEmit = 0;
-	    if (emitter.instantaneous > 0 && !instantaneousEmitted) {
-		toEmit = emitter.instantaneous;
-		instantaneousEmitted = true;
-	    }
-
-	    // Rate-based emission with optional cap at 1 per frame
-	    if (emitter.rate > 0.0f) {
-		emissionTimer
-		+= dt * emitter.rate * countOverride->getFloat () * emitterAudioResponse (getScene (), emitter);
-		uint32_t rateEmit = static_cast<uint32_t> (emissionTimer);
-		emissionTimer -= static_cast<float> (rateEmit);
-		// limitOnePerFrame (flags bit 1): cap at 1 to prevent rope artifacts
-		if (limitOnePerFrame && rateEmit > 1) {
-		    rateEmit = 1;
+		// Handle instantaneous emission
+		uint32_t toEmit = 0;
+		if (emitter.instantaneous > 0 && !instantaneousEmitted) {
+		    toEmit = emitter.instantaneous;
+		    instantaneousEmitted = true;
 		}
-		toEmit += rateEmit;
-	    }
+
+		// Rate-based emission with optional cap at 1 per frame
+		if (emitter.rate > 0.0f) {
+		    emissionTimer
+		    += dt * emitter.rate * countOverride->getFloat () * emitterAudioResponse (getScene (), emitter);
+		    uint32_t rateEmit = static_cast<uint32_t> (emissionTimer);
+		    emissionTimer -= static_cast<float> (rateEmit);
+		    // limitOnePerFrame (flags bit 1): cap at 1 to prevent rope artifacts
+		    if (limitOnePerFrame && rateEmit > 1) {
+			rateEmit = 1;
+		    }
+		    toEmit += rateEmit;
+		}
+		return toEmit;
+	    };
+	    const uint32_t toEmit = m_forcedEmit > 0 ? m_forcedEmit : timedEmission ();
 
 	    // Emit particles
 	    for (uint32_t i = 0; i < toEmit && count < particles.size (); i++) {
@@ -1070,7 +1119,9 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    toEmit = 1;
 	}
 
-	if (remaining > 0) {
+	if (m_forcedEmit > 0) {
+	    toEmit = m_forcedEmit;
+	} else if (remaining > 0) {
 	    toEmit = remaining;
 	    remaining = 0;
 	}

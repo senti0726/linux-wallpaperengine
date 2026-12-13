@@ -130,6 +130,13 @@ public:
     void render () override;
     void update (float dt);
 
+    // the script API's IParticleSystem
+    void play ();
+    void pause () { m_paused = true; }
+    void stop ();
+    [[nodiscard]] bool isPlaying () const;
+    void emitParticles (uint32_t count) { m_pendingEmit += count; }
+
     [[nodiscard]] const Particle& getParticle () const;
 
     [[nodiscard]] const float& getBrightness () const override;
@@ -231,6 +238,12 @@ private:
 
     double m_time { 0.0 };
     bool m_started { false };
+    bool m_paused { false }; // a script paused or stopped the emitters, see isPaused ()
+    uint32_t m_pendingEmit { 0 }; // emitParticles () calls since the last update
+    uint32_t m_forcedEmit { 0 }; // set while those run: each emitter spawns this many, whatever its timers say
+    /** a static child pauses with its parent */
+    [[nodiscard]] bool isPaused () const { return m_paused || (m_staticParent != nullptr && m_staticParent->isPaused ()); }
+    void clearParticles ();
     // Simulation clock: advances by the rate-scaled dt, like WE's per-system time (+0x3f0, FUN_1402308a0).
     // Operators and noise read this, not wall time
     double m_simTime { 0.0 };

@@ -1042,25 +1042,9 @@ void CPass::setupUniforms () {
     // by pointer, like g_Color4: alpha and colour are keyframe/script targets. Copied at setup they froze at
     // their load value (3624257712's intro: a black solidlayer, flat shader = g_Alpha, keyed 1 -> 0 over 3.5 s,
     // stayed opaque and hid the whole scene; 3444535389's black eye-cover, script alpha 1 -> 0, hid the cat's eyes)
-    // g_Brightness is a material constant only: WE's engine has no such uniform (a layer's brightness goes into
-    // its colour, CImage::updateColor4).
-    // g_UserAlpha carries a material key in WE's shaders ("alpha"): a constant the
-    // material or the effect sets wins; the layer's value only fills in. Overwriting it here made every
-    // opacity effect draw at the layer's alpha (3624257712's intro rose, keyed to 0.01, stayed on top)
-    auto boundByConstant = [this] (const std::string& uniform) {
-	for (const auto* constants : { &this->m_pass.constants, &this->m_override.constants }) {
-	    for (const auto& [name, value] : *constants) {
-		const auto [vertex, fragment] = this->m_shader->findParameter (name);
-		if ((vertex != nullptr && vertex->getName () == uniform) || (fragment != nullptr && fragment->getName () == uniform)) {
-		    return true;
-		}
-	    }
-	}
-	return false;
-    };
-    if (!boundByConstant ("g_UserAlpha")) {
-	this->addUniform ("g_UserAlpha", &renderable.getUserAlpha ());
-    }
+    // g_Brightness and g_UserAlpha are material constants only: WE's engine has no such uniforms. A layer's brightness
+    // goes into its colour (CImage::updateColor4); its alpha doesn't reach genericimage and unversioned genericimage2
+    // at all, with or without effects (measured in 2.9.23, test scene 9887000005)
     this->addUniform ("g_Alpha", &renderable.getAlpha ());
     this->addUniform ("g_Color", &renderable.getColor ());
     this->addUniform ("g_Color4", &renderable.getColor4 ());

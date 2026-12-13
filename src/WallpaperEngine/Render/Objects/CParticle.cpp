@@ -825,8 +825,6 @@ void CParticle::followParent () {
 
 const Particle& CParticle::getParticle () const { return m_particle; }
 
-const float& CParticle::getUserAlpha () const { return m_particle.instanceOverride.alpha->value->getFloat (); }
-
 const float& CParticle::getAlpha () const { return m_particle.instanceOverride.alpha->value->getFloat (); }
 
 const glm::vec3& CParticle::getColor () const {

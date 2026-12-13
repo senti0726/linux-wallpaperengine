@@ -2087,7 +2087,6 @@ void CImage::renderHiddenDependency () {
     }
 }
 
-const float& CImage::getUserAlpha () const { return this->m_image.alpha->value->getFloat (); }
 
 const float& CImage::getAlpha () const { return this->m_image.alpha->value->getFloat (); }
 

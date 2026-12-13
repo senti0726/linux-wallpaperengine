@@ -139,7 +139,6 @@ public:
 
     [[nodiscard]] const Particle& getParticle () const;
 
-    [[nodiscard]] const float& getUserAlpha () const override;
     [[nodiscard]] const float& getAlpha () const override;
     [[nodiscard]] const glm::vec3& getColor () const override;
     [[nodiscard]] const glm::vec4& getColor4 () const override;

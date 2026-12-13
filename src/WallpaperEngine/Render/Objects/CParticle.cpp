@@ -2729,6 +2729,37 @@ void CParticle::updateDrawMatrices () {
 	m_drawMvpMatrix = m_mvpMatrix;
 	m_drawMvpMatrixInverse = m_mvpMatrixInverse;
     }
+
+    if (const CParticle& root = this->drawRoot (); root.m_redirectFBO != nullptr) {
+	m_drawMvpMatrix = root.m_redirectToTarget * m_drawMvpMatrix;
+    }
+}
+
+const CParticle& CParticle::drawRoot () const {
+    const CParticle* current = this;
+
+    while (const CParticle* parent = current->m_follow != nullptr ? current->m_follow
+	       : current->m_staticParent != nullptr		       ? current->m_staticParent
+								       : current->m_eventParent) {
+	current = parent;
+    }
+
+    return *current;
+}
+
+void CParticle::drawPass () {
+    const CParticle& root = this->drawRoot ();
+
+    if (root.m_redirectFBO == nullptr) {
+	m_pass->render ();
+	return;
+    }
+
+    m_pass->setDestination (root.m_redirectFBO);
+    beginRedirectedDraw (root.m_redirectAlpha);
+    m_pass->render ();
+    endRedirectedDraw ();
+    m_pass->setDestination (getScene ().getFBO ());
 }
 
 void CParticle::applyParallaxToModelMatrix () {
@@ -3006,7 +3037,7 @@ void CParticle::renderSprites () {
     glEnable (GL_DEPTH_CLAMP);
 
     // CPass::render() handles: FBO binding, texture setup, uniforms, blending, draw call, cleanup
-    m_pass->render ();
+    this->drawPass ();
 
     glDisable (GL_DEPTH_CLAMP);
 
@@ -3387,7 +3418,7 @@ void CParticle::renderRope () {
     }
 
     glEnable (GL_DEPTH_CLAMP);
-    m_pass->render ();
+    this->drawPass ();
     glDisable (GL_DEPTH_CLAMP);
 
 #if !NDEBUG

@@ -266,6 +266,10 @@ private:
     glm::mat4 m_drawMvpMatrixInverse { 1.0f };
     bool isWorldSpace () const { return (m_particle.flags & 1) != 0; }
     void updateDrawMatrices ();
+    /** the top of the chain of child systems: the one a compose layer's renderInto () was called on */
+    [[nodiscard]] const CParticle& drawRoot () const;
+    /** the draw itself, into the scene or the compose layer's buffer */
+    void drawPass ();
     glm::mat4 m_viewProjectionMatrix { 1.0f };
     glm::vec3 m_orientationUp { 0.0f, -1.0f, 0.0f };
     glm::vec3 m_orientationRight { 1.0f, 0.0f, 0.0f };

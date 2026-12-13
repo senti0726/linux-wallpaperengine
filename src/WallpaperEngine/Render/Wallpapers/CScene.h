@@ -91,7 +91,7 @@ public:
     [[nodiscard]] bool isFilteredOut (const Object& object) const;
     /** true when some object names this id in its "dependencies" */
     [[nodiscard]] bool isDependency (int id) const;
-    /** image layers a compose (passthrough) layer draws into its own buffer, in render order, or nullptr */
+    /** layers a compose (passthrough) layer draws into its own buffer, in render order, or nullptr */
     [[nodiscard]] const std::vector<CObject*>* getComposeChildren (int id) const;
     /**
      * thisScene.createLayer (): adds a layer from scene.json-style data and starts its scripts. Returns nullptr when
@@ -118,13 +118,13 @@ protected:
 private:
     mutable std::map<int, bool> m_filteredOut;
     std::set<int> m_dependencyIds;
-    /** compose layer id -> the image layers it draws into its buffer; child id -> that compose layer's id */
+    /** compose layer id -> the layers it draws into its buffer; child id -> that compose layer's id */
     std::map<int, std::vector<CObject*>> m_composeChildren;
     std::map<int, int> m_composeOwner;
     Render::CObject* createObject (const Object& object);
     Render::CObject* dispatchObjectType (const Object& object);
     void addObjectToRenderOrder (const Object& object);
-    /** hands an image to the compose layer it is drawn in, if it has one */
+    /** hands an object to the compose layer it is drawn in, if it has one */
     void attachToComposeLayer (CObject* object);
     /** "hdr" scenes: WE's float bloom (hdr_downsample/hdr_upsample chain, combine_hdr) over the scene FBO */
     void setupHdrBloom ();

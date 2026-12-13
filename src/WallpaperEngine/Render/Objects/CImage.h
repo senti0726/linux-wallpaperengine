@@ -50,7 +50,7 @@ public:
     void resizeLayer (const glm::vec2& size);
     /** a text's effect layer: where the buffer's centre sits from the origin (layer units, y up) */
     void setLayerOffset (const glm::vec2& offset) { this->m_puppetOffset = offset; }
-    /** a visible compose layer with a visible effect: the scene leaves its image children to it */
+    /** a visible compose layer with a visible effect: the scene leaves its children to it */
     [[nodiscard]] bool drawsChildren () const;
 
     [[nodiscard]] const Image& getImage () const;
@@ -186,15 +186,11 @@ private:
     GLuint m_sceneLocalPosition = GL_NONE;
     glm::mat4 m_modelViewProjectionScreenLocal = {};
     glm::mat4 m_modelViewProjectionScreenLocalInverse = {};
-    /** set while a compose layer draws this layer into its buffer (renderInto) */
-    std::shared_ptr<const CFBO> m_redirectFBO = nullptr;
     // the buffer the final pass would draw to were it not the last; see renderDependencyComposite
     std::shared_ptr<const CFBO> m_finalOffscreenFBO = nullptr;
-    glm::mat4 m_redirectToTarget = glm::mat4 (1.0f);
+    // the last pass's matrix while a compose layer draws this layer into its buffer (renderInto)
     glm::mat4 m_redirectMVP = glm::mat4 (1.0f);
     glm::mat4 m_redirectMVPInverse = glm::mat4 (1.0f);
-    bool m_redirectAlpha = false;
-    void renderInto (const std::shared_ptr<const CFBO>& fbo, const glm::mat4& toTarget, bool writeAlpha);
     void renderComposeChildren (const std::shared_ptr<const CFBO>& fbo);
     glm::mat4 m_lightModelScreenLocal = glm::mat4 (1.0f);
     /** WE's effect matrices (updateEffectMatrices): a pass that draws into a buffer still tells its shader where the

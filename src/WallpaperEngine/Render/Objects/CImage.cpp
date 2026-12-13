@@ -1923,8 +1923,9 @@ void CImage::render () {
 	    (*cur)->setDestination (this->m_redirectFBO);
 	    (*cur)->setModelViewProjectionMatrix (&this->m_redirectMVP);
 	    (*cur)->setModelViewProjectionMatrixInverse (&this->m_redirectMVPInverse);
-	    glColorMask (true, true, true, this->m_redirectAlpha);
+	    beginRedirectedDraw (this->m_redirectAlpha);
 	    (*cur)->render ();
+	    endRedirectedDraw ();
 	    (*cur)->setDestination (dest);
 	    (*cur)->setModelViewProjectionMatrix (mvp);
 	    (*cur)->setModelViewProjectionMatrixInverse (inv);
@@ -1960,14 +1961,6 @@ bool CImage::drawsChildren () const {
 	&& std::ranges::any_of (this->m_image.effects, [] (const auto& e) { return e->visible->value->getBool (); });
 }
 
-void CImage::renderInto (const std::shared_ptr<const CFBO>& fbo, const glm::mat4& toTarget, const bool writeAlpha) {
-    this->m_redirectFBO = fbo;
-    this->m_redirectToTarget = toTarget;
-    this->m_redirectAlpha = writeAlpha;
-    this->render ();
-    this->m_redirectFBO = nullptr;
-}
-
 void CImage::renderComposeChildren (const std::shared_ptr<const CFBO>& fbo) {
     const auto* children = this->getScene ().getComposeChildren (this->getId ());
     if (children == nullptr) {
@@ -1990,16 +1983,10 @@ void CImage::renderComposeChildren (const std::shared_ptr<const CFBO>& fbo) {
     // copybackground false: WE draws the children with alpha MAX blending and alpha written (renderer +0xe8),
     // so they cover the cleared (0, 0, 0, 0) buffer; with the copied scene underneath alpha stays as copied
     const bool writeAlpha = !this->m_image.copyBackground;
-    if (writeAlpha) {
-	glBlendEquationSeparate (GL_FUNC_ADD, GL_MAX);
-    }
     for (CObject* child : *children) {
 	if (this->getScene ().shouldDraw (*child)) {
-	    child->as<CImage> ()->renderInto (fbo, toTarget, writeAlpha);
+	    child->renderInto (fbo, toTarget, writeAlpha);
 	}
-    }
-    if (writeAlpha) {
-	glBlendEquation (GL_FUNC_ADD);
     }
     glColorMask (true, true, true, true);
 }

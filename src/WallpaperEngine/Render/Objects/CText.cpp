@@ -978,7 +978,15 @@ void CText::render () {
     const float shiftX = (m_text.alignment == "left" || m_text.alignment == "right")
 	? m_inkWidth * 0.5f * (m_text.alignment == "left" ? 1.0f : -1.0f)
 	: 0.0f;
-    const glm::mat4 view = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();
+    glm::mat4 view = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();
+    // a compose layer draws this text into its own buffer
+    if (m_redirectFBO != nullptr) {
+	view = m_redirectToTarget * view;
+	glBindFramebuffer (GL_FRAMEBUFFER, m_redirectFBO->getFramebuffer ());
+	glViewport (0, 0, m_redirectFBO->getRealWidth (), m_redirectFBO->getRealHeight ());
+	glDisable (GL_DEPTH_TEST);
+	glDisable (GL_CULL_FACE);
+    }
     // where the centre of WE's text buffer lands on the screen
     const glm::mat4 bufferToScreen = view * glm::translate (model, glm::vec3 (shiftX, m_bufferOffset, 0.0f));
     if (shiftX != 0.0f || m_verticalOffset != 0.0f) {
@@ -1026,9 +1034,15 @@ void CText::render () {
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glUniform1i (m_uTexture, 0);
 
+    if (m_redirectFBO != nullptr) {
+	beginRedirectedDraw (m_redirectAlpha);
+    }
     glBindVertexArray (m_vao);
     glDrawArrays (GL_TRIANGLES, 0, 6);
     glBindVertexArray (0);
+    if (m_redirectFBO != nullptr) {
+	endRedirectedDraw ();
+    }
 #if !NDEBUG
     glPopDebugGroup ();
 #endif /* DEBUG */
@@ -1101,7 +1115,12 @@ void CText::renderThroughEffects (
     glBindVertexArray (0);
     glDisable (GL_BLEND);
 
-    m_effectLayer->render ();
+    if (m_redirectFBO != nullptr) {
+	// this layer's own matrices are screen ones, so it takes the same mapping
+	m_effectLayer->renderInto (m_redirectFBO, m_redirectToTarget, m_redirectAlpha);
+    } else {
+	m_effectLayer->render ();
+    }
 }
 
 namespace {

@@ -164,7 +164,7 @@ CScene::CScene (
 
     // WE draws a compose (passthrough) layer's children into the layer's own buffer, in its local space, before
     // its effects run (FUN_140207b50 -> the child loop of FUN_1401ecb20, gated on +0x120 bit 4, which the model
-    // loader sets for every passthrough layer). Only image children for now: they go to the nearest compose
+    // loader sets for every passthrough layer). Image, particle and text children go to the nearest compose
     // ancestor (WE also draws a non-compose child's own children there)
     for (CObject* cur : this->m_objectsByRenderOrder) {
 	this->attachToComposeLayer (cur);
@@ -287,7 +287,8 @@ CScene::~CScene () {
 }
 
 void CScene::attachToComposeLayer (CObject* object) {
-    if (!object->is<Objects::CImage> () || object->getId () == -1) {
+    if ((!object->is<Objects::CImage> () && !object->is<Objects::CParticle> () && !object->is<Objects::CText> ())
+	|| object->getId () == -1) {
 	return;
     }
 

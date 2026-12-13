@@ -12,6 +12,7 @@
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 #include "WallpaperEngine/Data/Model/Wallpaper.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Render/CFBO.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
 
 using namespace WallpaperEngine;
@@ -200,6 +201,28 @@ glm::mat4 CObject::worldMatrixYDown (const Object& object) const {
 
 void CObject::setup () { }
 void CObject::render () { }
+
+void CObject::renderInto (
+    const std::shared_ptr<const CFBO>& fbo, const glm::mat4& toTarget, const bool writeAlpha
+) {
+    this->m_redirectFBO = fbo;
+    this->m_redirectToTarget = toTarget;
+    this->m_redirectAlpha = writeAlpha;
+    this->render ();
+    this->m_redirectFBO = nullptr;
+}
+
+void CObject::beginRedirectedDraw (const bool writeAlpha) {
+    glColorMask (true, true, true, writeAlpha);
+    if (writeAlpha) {
+	glBlendEquationSeparate (GL_FUNC_ADD, GL_MAX);
+    }
+}
+
+void CObject::endRedirectedDraw () {
+    glColorMask (true, true, true, true);
+    glBlendEquation (GL_FUNC_ADD);
+}
 
 Wallpapers::CScene& CObject::getScene () const { return this->m_scene; }
 

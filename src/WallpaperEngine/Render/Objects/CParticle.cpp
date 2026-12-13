@@ -131,6 +131,9 @@ void CParticle::resizePool (uint32_t count) {
 
 CParticle::~CParticle () {
     delete m_pass;
+    for (const auto& extra : m_extraPasses) {
+	glDeleteVertexArrays (1, &extra->vao);
+    }
 
     if (m_vao != 0) {
 	glDeleteVertexArrays (1, &m_vao);
@@ -2616,50 +2619,98 @@ void CParticle::setupPass () {
 	    glVertexAttribPointer (loc6, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 22));
 	}
     } else {
-	// Sprite vertex layout: 5 attributes, 17 floats/vertex, stride=68 bytes
-	// a_Position(3) + a_TexCoordVec4(4) + a_Color(4) + a_TexCoordVec4C1(4) + a_TexCoordC2(2) = 17
-	const GLsizei stride = sizeof (float) * SPRITE_FLOATS_PER_VERTEX;
-
-	const GLint loc0 = glGetAttribLocation (program, "a_Position");
-	const GLint loc1 = glGetAttribLocation (program, "a_TexCoordVec4");
-	const GLint loc2 = glGetAttribLocation (program, "a_Color");
-	const GLint loc3 = glGetAttribLocation (program, "a_TexCoordVec4C1");
-	const GLint loc4 = glGetAttribLocation (program, "a_TexCoordC2");
-
-	if (loc0 >= 0) {
-	    glEnableVertexAttribArray (loc0);
-	    glVertexAttribPointer (loc0, 3, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 0));
-	}
-	if (loc1 >= 0) {
-	    glEnableVertexAttribArray (loc1);
-	    glVertexAttribPointer (loc1, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 3));
-	}
-	if (loc2 >= 0) {
-	    glEnableVertexAttribArray (loc2);
-	    glVertexAttribPointer (loc2, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 7));
-	}
-	if (loc3 >= 0) {
-	    glEnableVertexAttribArray (loc3);
-	    glVertexAttribPointer (loc3, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 11));
-	}
-	if (loc4 >= 0) {
-	    glEnableVertexAttribArray (loc4);
-	    glVertexAttribPointer (loc4, 2, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 15));
-	}
+	bindSpriteAttributes (program);
     }
 
     glBindVertexArray (prevVAO);
 
-    setupGeometryCallbacks ();
-    setupParticleUniforms ();
+    setupGeometryCallbacks (*m_pass, m_vao);
+    setupParticleUniforms (*m_pass, m_renderVar0);
+    setupExtraPasses (firstPass);
 }
 
-void CParticle::setupGeometryCallbacks () {
-    m_pass->setGeometryCallback (
+void CParticle::bindSpriteAttributes (GLuint program) {
+    // Sprite vertex layout: 5 attributes, 17 floats/vertex, stride=68 bytes
+    // a_Position(3) + a_TexCoordVec4(4) + a_Color(4) + a_TexCoordVec4C1(4) + a_TexCoordC2(2) = 17
+    const GLsizei stride = sizeof (float) * SPRITE_FLOATS_PER_VERTEX;
+
+    const GLint loc0 = glGetAttribLocation (program, "a_Position");
+    const GLint loc1 = glGetAttribLocation (program, "a_TexCoordVec4");
+    const GLint loc2 = glGetAttribLocation (program, "a_Color");
+    const GLint loc3 = glGetAttribLocation (program, "a_TexCoordVec4C1");
+    const GLint loc4 = glGetAttribLocation (program, "a_TexCoordC2");
+
+    if (loc0 >= 0) {
+	glEnableVertexAttribArray (loc0);
+	glVertexAttribPointer (loc0, 3, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 0));
+    }
+    if (loc1 >= 0) {
+	glEnableVertexAttribArray (loc1);
+	glVertexAttribPointer (loc1, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 3));
+    }
+    if (loc2 >= 0) {
+	glEnableVertexAttribArray (loc2);
+	glVertexAttribPointer (loc2, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 7));
+    }
+    if (loc3 >= 0) {
+	glEnableVertexAttribArray (loc3);
+	glVertexAttribPointer (loc3, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 11));
+    }
+    if (loc4 >= 0) {
+	glEnableVertexAttribArray (loc4);
+	glVertexAttribPointer (loc4, 2, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof (float) * 15));
+    }
+}
+
+void CParticle::setupExtraPasses (const MaterialPass& firstPass) {
+    // A system can list several renderers and WE draws each of them: 3465215190's snow is "sprite" plus
+    // "spritetrail", a dot with a streak through it. Both take the same quads, only TRAILRENDERER differs
+    for (size_t i = 1; i < m_particle.renderers.size (); i++) {
+	const auto& renderer = m_particle.renderers[i];
+	if (m_useRopeRenderer || (renderer.name != "sprite" && renderer.name != "spritetrail")) {
+	    sLog.error ("Particle ", m_particle.name, ": extra renderer not drawn: ", renderer.name);
+	    continue;
+	}
+
+	auto extra = std::make_unique<ExtraPass> ();
+	extra->passOverride.combos = m_passOverride->combos;
+	extra->passOverride.combos.erase ("TRAILRENDERER");
+	if (renderer.name == "spritetrail") {
+	    extra->passOverride.combos["TRAILRENDERER"] = 1;
+	}
+	extra->renderVar0 = glm::vec4 (renderer.length, renderer.maxLength, renderer.minLength, 0.0f);
+	extra->pass = std::make_unique<Effects::CPass> (
+	    *this, m_passFBOProvider, firstPass, extra->passOverride, m_passBinds, std::nullopt
+	);
+	extra->pass->setDestination (getScene ().getFBO ());
+	extra->pass->setInput (getTexture () ?: getScene ().getContext ().resolveTexture ("util/white"));
+	extra->pass->setModelViewProjectionMatrix (&m_drawMvpMatrix);
+	extra->pass->setModelViewProjectionMatrixInverse (&m_drawMvpMatrixInverse);
+	extra->pass->setModelMatrix (&m_drawModelMatrix);
+	extra->pass->setViewProjectionMatrix (&m_viewProjectionMatrix);
+
+	// the same buffers, but this program may place its attributes elsewhere
+	GLint prevVAO = 0;
+	glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &prevVAO);
+	glGenVertexArrays (1, &extra->vao);
+	glBindVertexArray (extra->vao);
+	glBindBuffer (GL_ARRAY_BUFFER, m_vbo);
+	glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, m_ebo);
+	bindSpriteAttributes (extra->pass->getProgramID ());
+	glBindVertexArray (prevVAO);
+
+	setupGeometryCallbacks (*extra->pass, extra->vao);
+	setupParticleUniforms (*extra->pass, extra->renderVar0);
+	m_extraPasses.push_back (std::move (extra));
+    }
+}
+
+void CParticle::setupGeometryCallbacks (Effects::CPass& pass, GLuint vao) {
+    pass.setGeometryCallback (
 	// Setup attribs: save current VAO, bind particle VAO
-	[this] () {
+	[this, vao] () {
 	    glGetIntegerv (GL_VERTEX_ARRAY_BINDING, &m_prevVAO);
-	    glBindVertexArray (m_vao);
+	    glBindVertexArray (vao);
 	},
 	// Draw geometry: indexed rendering
 	[this] () {
@@ -2674,22 +2725,22 @@ void CParticle::setupGeometryCallbacks () {
     );
 }
 
-void CParticle::setupParticleUniforms () {
+void CParticle::setupParticleUniforms (Effects::CPass& pass, const glm::vec4& renderVar0) {
     // Add particle-specific uniforms from common_particles.h that CPass doesn't provide
     // These are pointer-based: CPass reads the current value each frame
-    m_pass->addUniform ("g_ModelMatrixInverse", &m_drawModelMatrixInverse);
-    m_pass->addUniform ("g_OrientationUp", &m_orientationUp);
-    m_pass->addUniform ("g_OrientationRight", &m_orientationRight);
-    m_pass->addUniform ("g_OrientationForward", &m_orientationForward);
-    m_pass->addUniform ("g_ViewUp", &m_viewUp);
-    m_pass->addUniform ("g_ViewRight", &m_viewRight);
-    m_pass->addUniform ("g_EyePosition", &m_eyePosition);
-    m_pass->addUniform ("g_RenderVar0", &m_renderVar0);
-    m_pass->addUniform ("g_RenderVar1", &m_renderVar1);
+    pass.addUniform ("g_ModelMatrixInverse", &m_drawModelMatrixInverse);
+    pass.addUniform ("g_OrientationUp", &m_orientationUp);
+    pass.addUniform ("g_OrientationRight", &m_orientationRight);
+    pass.addUniform ("g_OrientationForward", &m_orientationForward);
+    pass.addUniform ("g_ViewUp", &m_viewUp);
+    pass.addUniform ("g_ViewRight", &m_viewRight);
+    pass.addUniform ("g_EyePosition", &m_eyePosition);
+    pass.addUniform ("g_RenderVar0", &renderVar0);
+    pass.addUniform ("g_RenderVar1", &m_renderVar1);
 
     // REFRACT: set g_RefractAmount (shader default 0.05, may not be applied by CPass's parameter system)
     if (m_hasRefract) {
-	m_pass->addUniform ("g_RefractAmount", &m_refractAmount);
+	pass.addUniform ("g_RefractAmount", &m_refractAmount);
     }
 }
 
@@ -2808,16 +2859,23 @@ const CParticle& CParticle::drawRoot () const {
 void CParticle::drawPass () {
     const CParticle& root = this->drawRoot ();
 
-    if (root.m_redirectFBO == nullptr) {
-	m_pass->render ();
-	return;
-    }
+    const auto draw = [&root, this] (Effects::CPass& pass) {
+	if (root.m_redirectFBO == nullptr) {
+	    pass.render ();
+	    return;
+	}
 
-    m_pass->setDestination (root.m_redirectFBO);
-    beginRedirectedDraw (root.m_redirectAlpha);
-    m_pass->render ();
-    endRedirectedDraw ();
-    m_pass->setDestination (getScene ().getFBO ());
+	pass.setDestination (root.m_redirectFBO);
+	beginRedirectedDraw (root.m_redirectAlpha);
+	pass.render ();
+	endRedirectedDraw ();
+	pass.setDestination (getScene ().getFBO ());
+    };
+
+    draw (*m_pass);
+    for (const auto& extra : m_extraPasses) {
+	draw (*extra->pass);
+    }
 }
 
 void CParticle::applyParallaxToModelMatrix () {
@@ -2916,6 +2974,11 @@ void CParticle::updateParticleRenderVars () {
 		m_pass->setTexture0ResolutionOverride (
 		    glm::vec4 (m_spritesheetTexture, m_spritesheetAtlas)
 		);
+		for (const auto& extra : m_extraPasses) {
+		    extra->pass->setTexture0ResolutionOverride (
+			glm::vec4 (m_spritesheetTexture, m_spritesheetAtlas)
+		    );
+		}
 	    }
 	}
 	float textureRatio = 1.0f;

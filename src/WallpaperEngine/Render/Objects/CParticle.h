@@ -194,8 +194,10 @@ protected:
     // "starttime" warm-up: run the system starttime seconds ahead before its first frame
     void warmUp (double endTime);
     void setupPass ();
-    void setupGeometryCallbacks ();
-    void setupParticleUniforms ();
+    void setupGeometryCallbacks (Effects::CPass& pass, GLuint vao);
+    void setupParticleUniforms (Effects::CPass& pass, const glm::vec4& renderVar0);
+    static void bindSpriteAttributes (GLuint program);
+    void setupExtraPasses (const MaterialPass& firstPass);
     void updateMatrices ();
     void applyParallaxToModelMatrix ();
     void updateParticleViewProjection ();
@@ -253,6 +255,14 @@ private:
     std::unique_ptr<ImageEffectPassOverride> m_passOverride;
     std::shared_ptr<FBOProvider> m_passFBOProvider;
     TextureMap m_passBinds;
+    // the second and later entries of the system's renderer list, drawn over the first with the same quads
+    struct ExtraPass {
+	ImageEffectPassOverride passOverride;
+	glm::vec4 renderVar0 { 0.0f };
+	std::unique_ptr<Effects::CPass> pass;
+	GLuint vao { 0 };
+    };
+    std::vector<std::unique_ptr<ExtraPass>> m_extraPasses;
     GLsizei m_activeIndexCount { 0 };
 
     // REFRACT support: copy of scene FBO to avoid read-write conflict

@@ -124,9 +124,7 @@ void TimelineAnimation::stop () {
 }
 
 void TimelineAnimation::setFrame (float frame) {
-    // an ended one shows the new frame but waits for play ()
-    this->paused = this->paused || this->ended;
-    this->ended = false;
+    // an ended one shows the new frame and stays ended: play () then starts over, as WE's
     this->position = this->fps > 0.0f ? std::clamp (frame, 0.0f, this->length) / this->fps : 0.0;
     this->since = animationNow;
 }

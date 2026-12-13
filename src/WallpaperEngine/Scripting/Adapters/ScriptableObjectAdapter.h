@@ -17,6 +17,9 @@ public:
     /** frees the cached JS object of a layer being deleted (ScriptEngine::forgetObject) */
     void forget (ScriptableObject& object);
     JSValue instantiate (Data::Model::DynamicValue& value) override;
+    /** WE's IAnimation for a layer's timeline: the one named `name` (or on that property), or without a name the one
+     * on `bound`. null when the layer has none */
+    JSValue animation (const ScriptableObject& object, const Data::Model::DynamicValue* bound, const char* name);
 
 private:
     JSClassExoticMethods m_exoticMethods;

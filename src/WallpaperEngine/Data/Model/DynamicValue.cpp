@@ -17,6 +17,9 @@ std::vector<DynamicValue*>& animatedValues () {
     return values;
 }
 
+/** the scene time of the last tickAnimations (): what a script's play () counts from */
+double animationNow = 0.0;
+
 float bezierAt (const TimelineKey& a, const TimelineKey& b, float frame) {
     const float span = b.frame - a.frame;
     if (span <= 0.0f) {
@@ -74,11 +77,78 @@ float TimelineAnimation::sample (size_t c, float frame) const {
     return bezierAt (*(next - 1), *next, frame);
 }
 
+double TimelineAnimation::getPosition () const {
+    return this->isPlaying () ? this->position + (animationNow - this->since) * this->rate : this->position;
+}
+
+float TimelineAnimation::getFrame () const {
+    const auto frame = static_cast<float> (this->getPosition () * this->fps);
+    if (this->length <= 0.0f) {
+	return frame;
+    }
+    // a negative rate runs backwards through the same loop
+    const auto wrap = [] (float value, float by) {
+	const float m = std::fmod (value, by);
+	return m < 0.0f ? m + by : m;
+    };
+    switch (this->mode) {
+	case Mirror: {
+	    const float m = wrap (frame, 2.0f * this->length);
+	    return m > this->length ? 2.0f * this->length - m : m;
+	}
+	case Single: return std::clamp (frame, 0.0f, this->length);
+	default: return wrap (frame, this->length);
+    }
+}
+
+void TimelineAnimation::play () {
+    if (this->isPlaying ()) {
+	return;
+    }
+    if (this->ended) {
+	this->position = 0.0;
+    }
+    this->paused = this->ended = false;
+    this->since = animationNow;
+}
+
+void TimelineAnimation::pause () {
+    this->position = this->getPosition ();
+    this->paused = true;
+}
+
+void TimelineAnimation::stop () {
+    this->position = 0.0;
+    this->paused = true;
+    this->ended = false;
+}
+
+void TimelineAnimation::setFrame (float frame) {
+    // an ended one shows the new frame but waits for play ()
+    this->paused = this->paused || this->ended;
+    this->ended = false;
+    this->position = this->fps > 0.0f ? std::clamp (frame, 0.0f, this->length) / this->fps : 0.0;
+    this->since = animationNow;
+}
+
+void TimelineAnimation::setRate (double newRate) {
+    this->position = this->getPosition ();
+    this->since = animationNow;
+    this->rate = newRate;
+}
+
+TimelineAnimation* DynamicValue::findAnimation (const DynamicValue* value) {
+    const auto& values = animatedValues ();
+    const auto found = std::find (values.begin (), values.end (), value);
+    return found == values.end () ? nullptr : &*(*found)->m_animation;
+}
+
 void DynamicValue::setAnimation (const TimelineAnimation& animation) {
     if (!this->m_animation.has_value ()) {
 	animatedValues ().push_back (this);
     }
     this->m_animation = animation;
+    this->m_animation->since = animationNow;
     switch (this->getType ()) {
 	case Vec2: this->m_animation->base = glm::vec4 (this->getVec2 (), 0.0f, 0.0f); break;
 	case Vec3: this->m_animation->base = glm::vec4 (this->getVec3 (), 0.0f); break;
@@ -91,23 +161,21 @@ void DynamicValue::setAnimation (const TimelineAnimation& animation) {
 const std::optional<TimelineAnimation>& DynamicValue::getAnimation () const { return this->m_animation; }
 
 void DynamicValue::tickAnimations (double time) {
+    animationNow = time;
     for (DynamicValue* value : animatedValues ()) {
-	const auto& anim = *value->m_animation;
+	auto& anim = *value->m_animation;
 	if (anim.channels.empty ()) {
 	    continue;
 	}
-	float frame = static_cast<float> (time * anim.fps);
-	if (anim.length > 0.0f) {
-	    switch (anim.mode) {
-		case TimelineAnimation::Loop: frame = std::fmod (frame, anim.length); break;
-		case TimelineAnimation::Mirror: {
-		    const float m = std::fmod (frame, 2.0f * anim.length);
-		    frame = m > anim.length ? 2.0f * anim.length - m : m;
-		    break;
-		}
-		case TimelineAnimation::Single: frame = std::min (frame, anim.length); break;
+	if (anim.mode == TimelineAnimation::Single && anim.length > 0.0f && anim.fps > 0.0f && anim.isPlaying ()) {
+	    const double end = anim.length / anim.fps;
+	    const double position = anim.getPosition ();
+	    if (anim.rate < 0.0 ? position <= 0.0 : position >= end) {
+		anim.position = anim.rate < 0.0 ? 0.0 : end;
+		anim.ended = true;
 	    }
 	}
+	const float frame = anim.getFrame ();
 
 	auto vec = [&] (int n) {
 	    glm::vec4 v = anim.base;

@@ -136,6 +136,22 @@ DynamicValueParser::parse (const json& data, const Properties& properties, bool 
 	    anim.fps = num (*opts, "fps", 30.0f);
 	    anim.length = num (*opts, "length", 0.0f);
 	    anim.wrapLoop = flag (*opts, "wraploop", false);
+	    anim.paused = flag (*opts, "startpaused", false);
+	    const auto text = [] (const auto& o, const char* k) {
+		const auto it = o.find (k);
+		return it != o.end () && it->is_string () ? it->template get<std::string> () : std::string ();
+	    };
+	    anim.name = text (*opts, "name");
+	    if (const auto parent = opts->find ("parent"); parent != opts->end () && parent->is_object ()) {
+		anim.parent = text (*parent, "key");
+	    }
+	    if (const auto children = opts->find ("children"); children != opts->end () && children->is_array ()) {
+		for (const auto& child : *children) {
+		    if (child.is_object ()) {
+			anim.children.push_back (text (child, "key"));
+		    }
+		}
+	    }
 	    const auto modeIt = opts->find ("mode");
 	    const std::string mode = modeIt != opts->end () && modeIt->is_string () ? modeIt->get<std::string> () : "loop";
 	    anim.mode = mode == "mirror" ? TimelineAnimation::Mirror

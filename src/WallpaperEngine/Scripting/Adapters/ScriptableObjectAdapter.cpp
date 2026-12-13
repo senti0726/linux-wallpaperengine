@@ -563,9 +563,134 @@ static JSValue animationlayercount_get (JSContext* ctx, JSValueConst, int, JSVal
     return JS_NewInt32 (ctx, image == nullptr ? 0 : static_cast<int32_t> (image->getPuppetLayerCount ()));
 }
 
-// thisLayer.getAnimation (): the fork can't change a timeline animation's rate or restart it, so it reports none,
-// which every script seen handles (3448877775: "No animation found on this layer"; its rate slider is 1 anyway)
-static JSValue animation_get (JSContext*, JSValueConst, int, JSValueConst*) { return JS_NULL; }
+// getAnimation (): WE's IAnimation, a property's keyframe timeline. Data: [how many, value addresses...], the
+// timeline itself first, then the ones linked to it
+enum AnimationMethod { AM_Play, AM_Stop, AM_Pause, AM_IsPlaying, AM_GetFrame, AM_SetFrame, AM_GetRate, AM_SetRate };
+
+static JSValue animation_call (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
+    int32_t count = 0;
+    JS_ToInt32 (ctx, &count, data[0]);
+    double number = 0.0;
+    if (argc > 0) {
+	JS_ToFloat64 (ctx, &number, argv[0]);
+    }
+    if (!std::isfinite (number)) {
+	return JS_UNDEFINED;
+    }
+
+    for (int32_t i = 1; i <= count; i++) {
+	int64_t address = 0;
+	JS_ToInt64 (ctx, &address, data[i]);
+	auto* animation = DynamicValue::findAnimation (reinterpret_cast<const DynamicValue*> (address));
+	if (animation == nullptr) {
+	    continue;
+	}
+	switch (magic) {
+	    case AM_Play: animation->play (); break;
+	    case AM_Stop: animation->stop (); break;
+	    case AM_Pause: animation->pause (); break;
+	    case AM_SetFrame: animation->setFrame (static_cast<float> (number)); break;
+	    case AM_SetRate: animation->setRate (number); break;
+	    case AM_IsPlaying: return JS_NewBool (ctx, animation->isPlaying ());
+	    case AM_GetFrame: return JS_NewFloat64 (ctx, animation->getFrame ());
+	    case AM_GetRate: return JS_NewFloat64 (ctx, animation->rate);
+	    default: break;
+	}
+    }
+
+    return JS_UNDEFINED;
+}
+
+static JSValue animationToJs (JSContext* ctx, const std::vector<const DynamicValue*>& values) {
+    std::vector<JSValue> data = { JS_NewInt32 (ctx, static_cast<int32_t> (values.size ())) };
+    for (const auto* value : values) {
+	data.push_back (JS_NewInt64 (ctx, reinterpret_cast<int64_t> (value)));
+    }
+    const auto method = [&] (int length, int magic) {
+	return JS_NewCFunctionData (ctx, animation_call, length, magic, static_cast<int> (data.size ()), data.data ());
+    };
+
+    JSValue result = JS_NewObject (ctx);
+    JS_SetPropertyStr (ctx, result, "play", method (0, AM_Play));
+    JS_SetPropertyStr (ctx, result, "stop", method (0, AM_Stop));
+    JS_SetPropertyStr (ctx, result, "pause", method (0, AM_Pause));
+    JS_SetPropertyStr (ctx, result, "isPlaying", method (0, AM_IsPlaying));
+    JS_SetPropertyStr (ctx, result, "getFrame", method (0, AM_GetFrame));
+    JS_SetPropertyStr (ctx, result, "setFrame", method (1, AM_SetFrame));
+    const JSAtom rate = JS_NewAtom (ctx, "rate");
+    JS_DefinePropertyGetSet (ctx, result, rate, method (0, AM_GetRate), method (1, AM_SetRate), JS_PROP_ENUMERABLE);
+    JS_FreeAtom (ctx, rate);
+
+    const auto& animation = *values.front ()->getAnimation ();
+    JS_SetPropertyStr (ctx, result, "name", JS_NewString (ctx, animation.name.c_str ()));
+    JS_SetPropertyStr (ctx, result, "fps", JS_NewFloat64 (ctx, animation.fps));
+    JS_SetPropertyStr (ctx, result, "frameCount", JS_NewFloat64 (ctx, animation.length));
+    JS_SetPropertyStr (
+	ctx, result, "duration", JS_NewFloat64 (ctx, animation.fps > 0.0f ? animation.length / animation.fps : 0.0)
+    );
+    return result;
+}
+
+JSValue ScriptableObjectAdapter::animation (const ScriptableObject& object, const DynamicValue* bound, const char* name) {
+    const auto& properties = object.getProperties ();
+    auto found = properties.end ();
+    for (auto it = properties.begin (); it != properties.end (); ++it) {
+	const auto& animation = it->second.value.getAnimation ();
+	if (!animation.has_value ()) {
+	    continue;
+	}
+	if (name == nullptr ? &it->second.value == bound : animation->name == name) {
+	    found = it;
+	    break;
+	}
+	// a property's name counts too, an animation's own name first
+	if (name != nullptr && it->first == name) {
+	    found = it;
+	}
+    }
+    if (found == properties.end ()) {
+	return JS_NULL;
+    }
+
+    // linked timelines sit beside each other: in the layer, or in the same pass of an effect
+    const auto beside = [&] (const std::string& property) {
+	const auto dot = found->first.rfind ("].");
+	return properties.find ((dot == std::string::npos ? "" : found->first.substr (0, dot + 2)) + property);
+    };
+    if (const auto& parent = found->second.value.getAnimation ()->parent; !parent.empty ()) {
+	if (const auto owner = beside (parent); owner != properties.end () && owner->second.value.getAnimation ().has_value ()) {
+	    found = owner;
+	}
+    }
+    std::vector<const DynamicValue*> values = { &found->second.value };
+    for (const auto& child : found->second.value.getAnimation ()->children) {
+	if (const auto it = beside (child); it != properties.end () && it != found) {
+	    values.push_back (&it->second.value);
+	}
+    }
+    return animationToJs (this->getEngine ().getContext (), values);
+}
+
+// thisLayer.getAnimation (name), data: [layer, adapter]. Without a name it is the running script's own property
+static JSValue animation_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+    int64_t address = 0, adapterAddress = 0;
+    JS_ToInt64 (ctx, &address, data[0]);
+    JS_ToInt64 (ctx, &adapterAddress, data[1]);
+    const auto& object = *reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address);
+    auto& adapter = *reinterpret_cast<ScriptableObjectAdapter*> (adapterAddress);
+
+    if (argc < 1 || JS_IsUndefined (argv[0])) {
+	const auto* running = adapter.getEngine ().getRunningModule ();
+	return running == nullptr ? JS_NULL : adapter.animation (object, &running->value, nullptr);
+    }
+    const char* name = JS_ToCString (ctx, argv[0]);
+    if (name == nullptr) {
+	return JS_EXCEPTION;
+    }
+    JSValue result = adapter.animation (object, nullptr, name);
+    JS_FreeCString (ctx, name);
+    return result;
+}
 
 void ScriptableObjectAdapter::forget (ScriptableObject& object) {
     if (const auto it = this->m_instances.find (&object); it != this->m_instances.end ()) {
@@ -596,7 +721,7 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	JS_SetPropertyStr (ctx, result, "getChildren", JS_NewCFunctionData (ctx, layer_graph, 0, 1, 2, graph));
 	JS_SetPropertyStr (ctx, result, "getVideoTexture", JS_NewCFunction (ctx, videotexture_get, "getVideoTexture", 0));
 	JS_SetPropertyStr (ctx, result, "getEffect", JS_NewCFunctionData (ctx, effect_get, 1, 0, 2, graph));
-	JS_SetPropertyStr (ctx, result, "getAnimation", JS_NewCFunction (ctx, animation_get, "getAnimation", 0));
+	JS_SetPropertyStr (ctx, result, "getAnimation", JS_NewCFunctionData (ctx, animation_get, 0, 0, 2, graph));
 	JS_SetPropertyStr (ctx, result, "getAnimationLayer", JS_NewCFunctionData (ctx, animationlayer_get, 1, 0, 1, data));
 	JS_SetPropertyStr (
 	    ctx, result, "getAnimationLayerCount", JS_NewCFunctionData (ctx, animationlayercount_get, 0, 0, 1, data)

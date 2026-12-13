@@ -206,6 +206,25 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
     return JS_NULL;
 }
 
+// thisScene.getAnimation (name): the first layer's timeline with that name (3444535389's "ckk")
+JSValue get_animation (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto* container = get_opaque (this_val);
+    const char* name = argc > 0 ? JS_ToCString (ctx, argv[0]) : nullptr;
+    JSValue result = JS_NULL;
+
+    for (auto object : container->getScene ().getObjectsByRenderOrder ()) {
+	if (name == nullptr || !JS_IsNull (result)) {
+	    break;
+	}
+	if (object->is<ScriptableObject> ()) {
+	    result = container->getEngine ().getAdapters ().object->animation (*object->as<ScriptableObject> (), nullptr, name);
+	}
+    }
+
+    JS_FreeCString (ctx, name);
+    return result;
+}
+
 // thisScene.enumerateLayers (): every layer in draw order. getLayerIndex (layer): its place in that list
 JSValue enumerate_layers (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     auto* container = get_opaque (this_val);
@@ -639,6 +658,10 @@ SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scen
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "getLayer",
 	JS_NewCFunction (this->m_engine.getContext (), get_layer, "getLayer", 1), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "getAnimation",
+	JS_NewCFunction (this->m_engine.getContext (), get_animation, "getAnimation", 1), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "enumerateLayers",

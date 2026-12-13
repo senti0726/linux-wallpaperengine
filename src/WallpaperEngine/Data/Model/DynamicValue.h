@@ -51,6 +51,31 @@ struct TimelineAnimation {
      * base = the value when the animation was attached */
     bool relative = false;
     glm::vec4 base = {};
+    /** "name": what scripts' getAnimation (name) looks up */
+    std::string name;
+    /** "parent" and "children": timelines linked in the editor, by property name. Scripts control the owner and
+     * its children follow */
+    std::string parent;
+    std::vector<std::string> children;
+
+    /** its own clock, as WE 2.9.23: position (seconds) + time since `since` * rate while it plays. "startpaused"
+     * and stop () hold it at 0, an ended "single" one at its end; a held timeline still drives its value */
+    double position = 0.0;
+    double since = 0.0;
+    double rate = 1.0;
+    bool paused = false;
+    bool ended = false;
+
+    [[nodiscard]] double getPosition () const;
+    /** the frame shown: the position folded into [0, length] by the mode */
+    [[nodiscard]] float getFrame () const;
+    [[nodiscard]] bool isPlaying () const { return !this->paused && !this->ended; }
+    /** continues, or starts over when it had ended */
+    void play ();
+    void pause ();
+    void stop ();
+    void setFrame (float frame);
+    void setRate (double newRate);
 
     /** value of channel `c` at `frame` (already folded into [0, length] by the caller) */
     [[nodiscard]] float sample (size_t c, float frame) const;
@@ -171,6 +196,8 @@ public:
      */
     void setAnimation (const TimelineAnimation& animation);
     [[nodiscard]] const std::optional<TimelineAnimation>& getAnimation () const;
+    /** the same one for scripts to control, or nullptr; safe to call with a value that is already gone */
+    [[nodiscard]] static TimelineAnimation* findAnimation (const DynamicValue* value);
     /**
      * Evaluates every animated value at the given scene time (seconds)
      */

@@ -15,10 +15,23 @@
 #include <random>
 
 extern float g_Time;
+extern float g_Frametime;
 
 using namespace WallpaperEngine::Render::Objects;
 using namespace WallpaperEngine::Render::Utils;
 using namespace WallpaperEngine::Data::Model;
+
+namespace {
+// What one step of drag leaves of a velocity. WE weakens drag below 40 fps: FUN_140236cd0 multiplies its time step by
+// min (1, 0.025 / frametime) ^ 0.7, so at 30 fps 2978204069's birds settle 22 % faster than at 60.
+// WPE_DRAG_FPS=30 gives a render at another rate the drag of WE's 30 fps captures.
+float dragFactor (float drag, float dt) {
+    static const char* fps = getenv ("WPE_DRAG_FPS");
+    const float frametime = fps != nullptr && atof (fps) > 0.0 ? 1.0f / static_cast<float> (atof (fps)) : g_Frametime;
+    const float scale = frametime > 0.025f ? std::pow (0.025f / frametime, 0.7f) : 1.0f;
+    return std::max (1.0f - drag * dt * scale, 0.0f);
+}
+}
 
 CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
     CObject (scene, particle), CRenderable (scene, particle, *particle.material->material),
@@ -1761,6 +1774,8 @@ OperatorFunc CParticle::createMovementOperator (const MovementOperator& op) {
 	    gravity = glm::mat3 (m_modelMatrixInverse) * gravity;
 	}
 
+	const float decay = dragFactor (drag, dt);
+
 	for (uint32_t i = 0; i < count; i++) {
 	    auto& p = particles[i];
 	    if (!p.alive) {
@@ -1776,12 +1791,7 @@ OperatorFunc CParticle::createMovementOperator (const MovementOperator& op) {
 	    p.velocity += gravity * dt * speed;
 
 	    // Apply drag (velocity decay)
-	    // Clamp to prevent velocity reversal if drag*dt > 1.0
-	    float dragFactor = 1.0f - (drag * dt);
-	    if (dragFactor < 0.0f) {
-		dragFactor = 0.0f;
-	    }
-	    p.velocity *= dragFactor;
+	    p.velocity *= decay;
 	}
     };
 }
@@ -1798,6 +1808,7 @@ OperatorFunc CParticle::createAngularMovementOperator (const AngularMovementOper
 	float drag = dragValue->getFloat ();
 	float speed = speedOverride->getFloat ();
 	glm::vec3 force = forceValue->getVec3 ();
+	const float decay = dragFactor (drag, dt);
 
 	for (uint32_t i = 0; i < count; i++) {
 	    auto& p = particles[i];
@@ -1813,12 +1824,7 @@ OperatorFunc CParticle::createAngularMovementOperator (const AngularMovementOper
 
 	    // Apply drag (angular velocity decay)
 	    // Positive drag slows down, negative drag speeds up
-	    // Clamp to prevent velocity reversal if drag*dt > 1.0
-	    float dragFactor = 1.0f - (drag * dt);
-	    if (dragFactor < 0.0f) {
-		dragFactor = 0.0f;
-	    }
-	    p.angularVelocity *= dragFactor;
+	    p.angularVelocity *= decay;
 
 	    // Wrap rotation to prevent floating-point precision issues
 	    const float pi = glm::pi<float> ();

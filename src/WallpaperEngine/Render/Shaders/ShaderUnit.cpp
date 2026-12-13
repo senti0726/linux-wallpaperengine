@@ -647,8 +647,32 @@ void ShaderUnit::parseParameterConfiguration (
     try {
 	data = JSON::parse (content);
     } catch (const std::exception& e) {
-	sLog.error ("Cannot parse parameter metadata for ", name, " in shader ", this->m_file, ": ", e.what ());
-	return;
+	// like the combos above: 2530355779's hue shift speed has "range":[0,01], WE takes it, and without its
+	// material name the speed stayed 0 and the colours froze. Keep the plain fields
+	static const std::regex fieldRe (R"re("(material|default|combo|mode|label)"\s*:\s*(?:"([^"]*)"|(-?[\d.]+)\s*[,}]))re");
+
+	data = JSON::object ();
+
+	for (std::sregex_iterator it (content.begin (), content.end (), fieldRe), end; it != end; ++it) {
+	    const auto& field = *it;
+
+	    if (data.contains (field[1].str ())) {
+		continue;
+	    }
+
+	    if (field[3].matched) {
+		data[field[1].str ()] = std::strtod (field[3].str ().c_str (), nullptr);
+	    } else {
+		data[field[1].str ()] = field[2].str ();
+	    }
+	}
+
+	if (!data.contains ("material") && !data.contains ("default")) {
+	    sLog.error ("Cannot parse parameter metadata for ", name, " in shader ", this->m_file, ": ", e.what ());
+	    return;
+	}
+
+	sLog.out ("Malformed parameter metadata for ", name, " in shader ", this->m_file, ", plain fields kept");
     }
     const auto material = data.optional ("material");
     const auto defvalue = data.optional ("default");

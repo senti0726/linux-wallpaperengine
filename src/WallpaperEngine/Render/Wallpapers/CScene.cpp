@@ -458,6 +458,16 @@ public:
 	this->registerProperty ("zoom", *camera.zoom->value);
     }
 };
+
+/** carries the scripts of an HDR scene's bloom settings; draws nothing */
+class CSceneBloom final : public Scripting::ScriptableObject {
+public:
+    CSceneBloom (CScene& scene, const Object& object) : CObject (scene, object), ScriptableObject (scene, object) {
+	const auto& bloom = scene.getScene ().camera.bloom;
+	this->registerProperty ("bloomhdrstrength", *bloom.strength->value);
+	this->registerProperty ("bloomhdrthreshold", *bloom.threshold->value);
+    }
+};
 } // namespace
 
 Render::CObject* CScene::dispatchObjectType (const Object& object) {
@@ -1155,7 +1165,19 @@ void hdrDraw (const GLuint program, const CFBO& target, const GLuint source, con
 void CScene::setupHdrBloom () {
     const uint32_t width = this->m_sceneFBO->getRealWidth ();
     const uint32_t height = this->m_sceneFBO->getRealHeight ();
-    const int iterations = glm::clamp (this->getScene ().camera.bloom.hdrIterations, 1, 12);
+    const auto& bloom = this->getScene ().camera.bloom;
+    const int iterations = glm::clamp (bloom.hdrIterations, 1, 12);
+
+    // the HDR bloom has no layer whose passes run these scripts (the LDR one does): 2530355779 ties its strength to
+    // audio, a tenth of the editor value with nothing playing, and its jellyfish burned out white
+    if (bloom.strength->value->getScriptSource ().has_value ()
+	|| bloom.threshold->value->getScriptSource ().has_value ()) {
+	this->m_bloomObjectData = ObjectParser::parse (
+	    JSON { { "id", -1 }, { "name", "bloomimagewpenginelinux" }, { "origin", "0 0 0" } }, this->getScene ().project
+	);
+	this->m_bloomObject = new CSceneBloom (*this, *this->m_bloomObjectData);
+	this->m_objects.emplace (-1, this->m_bloomObject);
+    }
 
     for (int i = 0; i < iterations; i++) {
 	const uint32_t w = std::max (1u, width >> (i + 1));

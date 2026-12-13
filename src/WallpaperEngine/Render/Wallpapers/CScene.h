@@ -148,6 +148,8 @@ private:
     ObjectUniquePtr m_bloomObjectData;
     CObject* m_bloomObject = nullptr;
     std::map<int, CObject*> m_objects = {};
+    /** Objects createObject is in the middle of creating */
+    std::set<int> m_creating = {};
     /** the data of layers scripts created */
     std::vector<ObjectUniquePtr> m_createdLayers = {};
     std::set<int> m_destroyedLayers = {};

@@ -407,6 +407,11 @@ Render::CObject* CScene::createObject (const Object& object) {
 	return current->second;
     }
 
+    // a layer can depend on its own child (3554161528): the inner call leaves the one being created to the outer one
+    if (!this->m_creating.insert (object.id).second) {
+	return nullptr;
+    }
+
     // check dependencies too!
     for (const auto& cur : object.dependencies) {
 	// self-dependency is a possibility...
@@ -438,6 +443,7 @@ Render::CObject* CScene::createObject (const Object& object) {
     }
 
     renderObject = this->dispatchObjectType (object);
+    this->m_creating.erase (object.id);
 
     if (renderObject != nullptr) {
 	this->m_objects.emplace (renderObject->getId (), renderObject);

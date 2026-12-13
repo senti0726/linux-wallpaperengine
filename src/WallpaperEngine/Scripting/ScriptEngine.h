@@ -57,6 +57,10 @@ public:
 	bool degrees = false;
 	/** its layer was destroyed: never called again */
 	bool retired = false;
+	/** its start phases are over: only update () and events from here on */
+	bool started = false;
+	/** its layer's place in scene.json; layers the file doesn't list come after, by id */
+	std::size_t place = 0;
     };
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
@@ -198,8 +202,28 @@ private:
     bool m_splitInit = false;
     std::vector<std::string> m_initQueue;
 
-    /** init (), applyUserProperties, applyGeneralSettings and the first update () of a loaded script */
-    void startScript (const std::string& key);
+    using ScriptEntry = std::pair<const std::string, LoadedModule>;
+    /**
+     * init (), applyUserProperties, applyGeneralSettings, mediaStatusChanged and the first update () of loaded
+     * scripts: each phase runs over all of them before the next one starts, as in WE
+     */
+    void startScripts (const std::vector<std::string>& keys);
+    void initScripts (const std::vector<std::string>& keys);
+    /** runs the top level of every queued script; returns their keys in run order */
+    std::vector<std::string> loadPendingModules ();
+    /** calls a handler of the script and logs its throw; frees the argument */
+    void notifyScript (ScriptEntry& script, const char* name, JSValue argument);
+    void notifyMediaStatus (ScriptEntry& script);
+    /** startScripts () is running */
+    bool m_starting = false;
+    /** makes this script's layer the global thisLayer / thisObject, and the script the running one */
+    void enterScript (LoadedModule& loaded);
+    void initScript (const std::string& key, LoadedModule& loaded);
+    void updateScript (const std::string& key, LoadedModule& loaded);
+    /** WE's script order: the layers as scene.json lists them, the properties of one layer by name */
+    static bool runsBefore (std::size_t placeA, std::string_view x, std::size_t placeB, std::string_view y);
+    static bool entryRunsBefore (const ScriptEntry* a, const ScriptEntry* b);
+    [[nodiscard]] std::size_t scriptPlace (const ScriptableObject& object) const;
 
     JSValue call (JSValue module, int argc, JSValueConst argv[], const char* name);
 
@@ -225,6 +249,8 @@ private:
 
     std::map<std::string, std::unique_ptr<Modules::ScriptModule>> m_modules = {};
     std::map<std::string, LoadedModule> m_scriptModules = {};
+    /** every entry of m_scriptModules in the order its scripts run (runsBefore) */
+    std::vector<ScriptEntry*> m_scriptOrder;
 
     LoadedModule* m_runningModule = nullptr;
 

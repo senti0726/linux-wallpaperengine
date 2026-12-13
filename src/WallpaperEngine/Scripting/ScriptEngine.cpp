@@ -906,6 +906,11 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	return;
     }
 
+    inserted.first->second.place = this->scriptPlace (object);
+    this->m_scriptOrder.insert (
+	std::ranges::upper_bound (this->m_scriptOrder, &*inserted.first, entryRunsBefore), &*inserted.first
+    );
+
     // one global `thisLayer`, set per script: set once at load, every script's update () saw the layer
     // loaded last (3363252053's fireworks called getTextureAnimation on a layer without one)
     inserted.first->second.layer = this->m_adapters.object->instantiate (object);
@@ -974,83 +979,169 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	this->m_initQueue.push_back (key);
 	return;
     }
-    this->startScript (key);
+    this->startScripts ({ key });
 }
 
-void ScriptEngine::startScript (const std::string& key) {
-    const auto found = this->m_scriptModules.find (key);
-    if (found == this->m_scriptModules.end ()) {
-	return;
+std::size_t ScriptEngine::scriptPlace (const ScriptableObject& object) const {
+    const auto& objects = this->m_scene.getScene ().objects;
+    const int id = object.getId ();
+    const auto listed = std::ranges::find_if (objects, [id] (const auto& o) { return o->id == id; });
+    const auto place = static_cast<std::size_t> (listed - objects.begin ());
+    return listed == objects.end () ? place + static_cast<std::size_t> (std::max (id, 0)) : place;
+}
+
+bool ScriptEngine::entryRunsBefore (const ScriptEntry* a, const ScriptEntry* b) {
+    return runsBefore (a->second.place, a->first, b->second.place, b->first);
+}
+
+bool ScriptEngine::runsBefore (std::size_t placeA, std::string_view x, std::size_t placeB, std::string_view y) {
+    if (placeA != placeB) {
+	return placeA < placeB;
     }
-    auto& loaded = found->second;
-    DynamicValue& currentValue = loaded.value;
-    JSValue module = loaded.module;
+    // the layer's own properties come before its effects' and animation layers' (measured in 2.9.23)
+    if (const bool nested = x.find ('[') != x.npos; nested != (y.find ('[') != y.npos)) {
+	return !nested;
+    }
+    // "effects[10]" comes after "effects[2]"
+    std::size_t i = 0, j = 0;
+    const auto digit = [] (char c) { return c >= '0' && c <= '9'; };
+    while (i < x.size () && j < y.size ()) {
+	if (digit (x[i]) && digit (y[j])) {
+	    unsigned long n = 0, m = 0;
+	    for (; i < x.size () && digit (x[i]); i++) {
+		n = n * 10 + (x[i] - '0');
+	    }
+	    for (; j < y.size () && digit (y[j]); j++) {
+		m = m * 10 + (y[j] - '0');
+	    }
+	    if (n != m) {
+		return n < m;
+	    }
+	    continue;
+	}
+	if (x[i] != y[j]) {
+	    return x[i] < y[j];
+	}
+	i++;
+	j++;
+    }
+    return x.size () - i < y.size () - j;
+}
+
+void ScriptEngine::enterScript (LoadedModule& loaded) {
     this->m_runningModule = &loaded;
     JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, loaded.layer));
     JS_SetPropertyStr (
 	this->m_context, this->m_globalThis, "thisObject",
 	JS_DupValue (this->m_context, JS_IsUndefined (loaded.object) ? loaded.layer : loaded.object)
     );
+}
 
+void ScriptEngine::startScripts (const std::vector<std::string>& keys) {
+    const bool starting = this->m_starting;
+    this->m_starting = true;
+
+    // WE runs each phase over every script before the next phase (measured in 2.9.23, 2026-12-14). One script at a
+    // time, an update () ran before the init () of a later script that fills the `shared` it reads
+    this->initScripts (keys);
+
+    // the scripts of a layer an init () here created ran theirs in createLayer () and join the phases below, last
+    const auto forEachNew = [this] (const auto& run) {
+	// by index: a script can create layers, which are added at the end
+	for (std::size_t i = 0; i < this->m_scriptOrder.size (); i++) {
+	    auto* script = this->m_scriptOrder[i];
+	    if (!script->second.started && !script->second.retired) {
+		this->enterScript (script->second);
+		run (*script);
+	    }
+	}
+    };
+
+    // WE calls applyUserProperties once at load, after init, with every user property (WE's own
+    // lib.sceneScript.d.ts: "called once initially when the wallpaper is loaded"), and likewise
+    // applyGeneralSettings. Scripts that set up state only there (3302695207's hover scale: `speed`
+    // and `newScale`) fed undefined into WEMath.mix every frame
+    forEachNew ([this] (ScriptEntry& script) {
+	this->notifyScript (script, "applyUserProperties", this->userPropertiesToJs ());
+    });
+    forEachNew ([this] (ScriptEntry& script) {
+	JSValue settings = JS_NewObject (this->m_context);
+	JS_SetPropertyStr (this->m_context, settings, "language", JS_NewString (this->m_context, "en-us"));
+	this->notifyScript (script, "applyGeneralSettings", settings);
+    });
+    forEachNew ([this] (ScriptEntry& script) { this->notifyMediaStatus (script); });
+
+    this->feedAudio ();
+    forEachNew ([this] (ScriptEntry& script) { this->updateScript (script.first, script.second); });
+
+    for (auto* script : this->m_scriptOrder) {
+	script->second.started = true;
+    }
+    this->m_starting = starting;
+}
+
+void ScriptEngine::initScripts (const std::vector<std::string>& keys) {
+    for (const auto& key : keys) {
+	const auto found = this->m_scriptModules.find (key);
+	if (found != this->m_scriptModules.end () && !found->second.retired) {
+	    this->enterScript (found->second);
+	    this->initScript (key, found->second);
+	}
+    }
+}
+
+void ScriptEngine::notifyScript (ScriptEntry& script, const char* name, JSValue argument) {
+    JSValue result = this->call (script.second.module, 1, &argument, name);
+    if (JS_IsException (result)) {
+	logJSException (this->m_context, (script.first + "." + name).c_str ());
+    }
+    JS_FreeValue (this->m_context, result);
+    JS_FreeValue (this->m_context, argument);
+}
+
+void ScriptEngine::notifyMediaStatus (ScriptEntry& script) {
+    JSValue event = JS_NewObject (this->m_context);
+    JS_SetPropertyStr (this->m_context, event, "enabled", JS_NewBool (this->m_context, true));
+    this->notifyScript (script, "mediaStatusChanged", event);
+}
+
+void ScriptEngine::initScript (const std::string& key, LoadedModule& loaded) {
     // WE calls init (value) with the property's own value before the first update; the audio scale
     // scripts keep it as the size to scale (initialValue), which stayed undefined and made the scale NaN
-    const bool degrees = loaded.degrees;
-    JSValue initArgs[] = { this->propertyToJs (currentValue, degrees) };
-    JSValue initResult = this->call (module, 1, initArgs, "init");
+    JSValue initArgs[] = { this->propertyToJs (loaded.value, loaded.degrees) };
+    JSValue initResult = this->call (loaded.module, 1, initArgs, "init");
     if (JS_IsException (initResult)) {
 	logJSException (this->m_context, key.c_str ());
     } else if (!JS_IsUndefined (initResult)) {
 	// and a value init () returns becomes the property's starting value (WE's template ends in `return value`).
 	// 3351179520's audio-fade opacity returns 0 when there is no audio: dropped, it stayed at its editor 1 and
 	// a circular-text layer painted an opaque quad over the ground
-	this->jsToProperty (initResult, currentValue, degrees);
+	this->jsToProperty (initResult, loaded.value, loaded.degrees);
     }
     JS_FreeValue (this->m_context, initResult);
     JS_FreeValue (this->m_context, initArgs[0]);
+}
 
-    // WE calls applyUserProperties once at load, after init, with every user property (WE's own
-    // lib.sceneScript.d.ts: "called once initially when the wallpaper is loaded"), and likewise
-    // applyGeneralSettings. Scripts that set up state only there (3302695207's hover scale: `speed`
-    // and `newScale`) fed undefined into WEMath.mix every frame
-    {
-	JSValue userProps = this->userPropertiesToJs ();
-	JSValue upResult = this->call (module, 1, &userProps, "applyUserProperties");
-	if (JS_IsException (upResult)) {
-	    logJSException (this->m_context, (key + ".applyUserProperties").c_str ());
-	}
-	JS_FreeValue (this->m_context, upResult);
-	JS_FreeValue (this->m_context, userProps);
-
-	JSValue settings = JS_NewObject (this->m_context);
-	JS_SetPropertyStr (this->m_context, settings, "language", JS_NewString (this->m_context, "en-us"));
-	JSValue gsResult = this->call (module, 1, &settings, "applyGeneralSettings");
-	if (JS_IsException (gsResult)) {
-	    logJSException (this->m_context, (key + ".applyGeneralSettings").c_str ());
-	}
-	JS_FreeValue (this->m_context, gsResult);
-	JS_FreeValue (this->m_context, settings);
-    }
-
-    // check if there's an update method and run it
-    this->feedAudio ();
-    JSValue args[] = { this->propertyToJs (currentValue, degrees) };
-    JSValue result = this->call (module, 1, args, "update");
-
-    ScopeGuard guard2 ([this, args, result] () {
-	JS_FreeValue (this->m_context, result);
-	JS_FreeValue (this->m_context, args[0]);
-    });
+void ScriptEngine::updateScript (const std::string& key, LoadedModule& loaded) {
+    JSValue args[] = { this->propertyToJs (loaded.value, loaded.degrees) };
+    JSValue result = this->call (loaded.module, 1, args, "update");
 
     if (JS_IsException (result)) {
-	logJSException (this->m_context, key.c_str ());
-	return;
-    }
-    // no update (), or one that returns nothing: the value stays as it is (a text shows its authored value, tick ())
-    if (JS_IsUndefined (result)) {
-	return;
+	// update () throws were dropped without clearing the exception, so no render log showed them
+	// (3363252053's whale controller failed every frame unseen). Log the first one per script
+	if (!loaded.updateFailed) {
+	    loaded.updateFailed = true;
+	    logJSException (this->m_context, (key + ".update").c_str ());
+	} else {
+	    JS_FreeValue (this->m_context, JS_GetException (this->m_context));
+	}
+    } else if (!JS_IsUndefined (result)) {
+	// no update (), or one that returns nothing, changes nothing, for texts too (measured in real WE, 2026-12-13)
+	this->jsToProperty (result, loaded.value, loaded.degrees);
     }
 
-    this->jsToProperty (result, currentValue, degrees);
+    JS_FreeValue (this->m_context, result);
+    JS_FreeValue (this->m_context, args[0]);
 }
 
 void ScriptEngine::jsToDynamic (JSValue value, DynamicValue& target) const {
@@ -1110,7 +1201,22 @@ void ScriptEngine::buildLayer (const std::function<void ()>& build) {
     this->m_initQueue.clear ();
     this->m_deferLoads = true;
     build ();
-    this->loadPendingScripts ();
+    // WE runs the top level and init () inside createLayer (). The first update () comes at the end of this frame's
+    // updates, and applyUserProperties / applyGeneralSettings only come when the wallpaper itself is still starting
+    // (measured in 2.9.23, 2026-12-14)
+    const auto keys = this->loadPendingModules ();
+    this->initScripts (keys);
+    if (!this->m_starting) {
+	for (const auto& key : keys) {
+	    const auto found = this->m_scriptModules.find (key);
+	    if (found == this->m_scriptModules.end ()) {
+		continue;
+	    }
+	    found->second.started = true;
+	    this->enterScript (found->second);
+	    this->notifyMediaStatus (*found);
+	}
+    }
 
     this->m_deferLoads = deferLoads;
     this->m_splitInit = splitInit;
@@ -1130,20 +1236,24 @@ void ScriptEngine::retireScripts (int id) {
     }
 }
 
-void ScriptEngine::loadPendingScripts () {
+void ScriptEngine::loadPendingScripts () { this->startScripts (this->loadPendingModules ()); }
+
+std::vector<std::string> ScriptEngine::loadPendingModules () {
     this->m_deferLoads = false;
     auto pending = std::move (this->m_pendingScripts);
     this->m_pendingScripts.clear ();
     this->m_splitInit = true;
+    // the top levels run in WE's order too; queued, the scripts stand in the order their layers were built
+    std::ranges::stable_sort (pending, [this] (const PendingScript& a, const PendingScript& b) {
+	return runsBefore (this->scriptPlace (*a.object), a.key, this->scriptPlace (*b.object), b.key);
+    });
     for (const auto& script : pending) {
 	this->queueScript (script.key, *script.value, *script.object);
     }
     this->m_splitInit = false;
     auto starts = std::move (this->m_initQueue);
     this->m_initQueue.clear ();
-    for (const auto& key : starts) {
-	this->startScript (key);
-    }
+    return starts;
 }
 
 void ScriptEngine::tick () {
@@ -1154,42 +1264,15 @@ void ScriptEngine::tick () {
 
     this->feedAudio ();
 
-    // run all update methods
-    for (auto& [key, module] : this->m_scriptModules) {
-	if (module.retired) {
+    // run all update methods. By index: an update () can create layers, whose scripts are added at the end and get
+    // their first update () in this same pass, as in WE
+    for (std::size_t i = 0; i < this->m_scriptOrder.size (); i++) {
+	auto* script = this->m_scriptOrder[i];
+	if (script->second.retired) {
 	    continue;
 	}
-	this->m_runningModule = &module;
-	JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, module.layer));
-	JS_SetPropertyStr (
-	    this->m_context, this->m_globalThis, "thisObject",
-	    JS_DupValue (this->m_context, JS_IsUndefined (module.object) ? module.layer : module.object)
-	);
-
-	JSValue args[] = { this->propertyToJs (module.value, module.degrees) };
-	JSValue result = this->call (module.module, 1, args, "update");
-	ScopeGuard guard ([result, args, this] () {
-	    JS_FreeValue (this->m_context, result);
-	    JS_FreeValue (this->m_context, args[0]);
-	});
-
-	if (JS_IsException (result)) {
-	    // update () throws were dropped without clearing the exception, so no render log showed them
-	    // (3363252053's whale controller failed every frame unseen). Log the first one per script
-	    if (!module.updateFailed) {
-		module.updateFailed = true;
-		logJSException (this->m_context, (key + ".update").c_str ());
-	    } else {
-		JS_FreeValue (this->m_context, JS_GetException (this->m_context));
-	    }
-	    continue;
-	}
-	if (JS_IsUndefined (result)) {
-	    // returning nothing changes nothing, for texts too (measured in real WE, 2026-12-13)
-	    continue;
-	}
-
-	this->jsToProperty (result, module.value, module.degrees);
+	this->enterScript (script->second);
+	this->updateScript (script->first, script->second);
     }
 }
 
@@ -1247,23 +1330,21 @@ void ScriptEngine::notifyMediaUpdate (const Media::MediaSource::MediaInfo& media
     JS_SetPropertyStr (ctx, mediaThumbnailEvent, "highContrastColor", highContrastColor);
     JS_SetPropertyStr (ctx, mediaThumbnailEvent, "textColor", textColor);
 
-    JSValue propertiesArgs[] = { propertiesEvent };
-    JSValue playbackArgs[] = { playbackEvent };
-    JSValue mediaTimelineArgs[] = { mediaTimelineEvent };
-    JSValue mediaThumbnailArgs[] = { mediaThumbnailEvent };
-
-    for (auto& module : this->m_scriptModules | std::views::values) {
-	// call all methods
-	JSValue result1 = this->call (module.module, 1, propertiesArgs, "mediaPropertiesChanged");
-	JSValue result2 = this->call (module.module, 1, playbackArgs, "mediaPlaybackChanged");
-	JSValue result3 = this->call (module.module, 1, mediaTimelineArgs, "mediaTimelineChanged");
-	JSValue result4 = this->call (module.module, 1, mediaThumbnailArgs, "mediaThumbnailChanged");
-
-	JS_FreeValue (ctx, result1);
-	JS_FreeValue (ctx, result2);
-	JS_FreeValue (ctx, result3);
-	JS_FreeValue (ctx, result4);
-    }
+    // each event goes to every script before the next event does, with the script's own thisLayer
+    const auto scripts = this->m_scriptOrder;
+    const auto notify = [&] (const char* name, JSValue event) {
+	for (auto* script : scripts) {
+	    if (script->second.retired) {
+		continue;
+	    }
+	    this->enterScript (script->second);
+	    this->notifyScript (*script, name, JS_DupValue (ctx, event));
+	}
+    };
+    notify ("mediaPropertiesChanged", propertiesEvent);
+    notify ("mediaPlaybackChanged", playbackEvent);
+    notify ("mediaTimelineChanged", mediaTimelineEvent);
+    notify ("mediaThumbnailChanged", mediaThumbnailEvent);
 
     // free all created objects as we don't keep a ref to them anymore
     JS_FreeValue (ctx, propertiesEvent);

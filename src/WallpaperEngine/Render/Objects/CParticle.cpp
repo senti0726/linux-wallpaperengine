@@ -1654,52 +1654,58 @@ InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const Turbu
 
 InitializerFunc
 CParticle::createMapSequenceAroundControlPointInitializer (const MapSequenceAroundControlPointInitializer& init) {
-    DynamicValue* controlPointValue = init.controlPoint->value.get ();
-    DynamicValue* countValue = init.count->value.get ();
-    DynamicValue* speedMinValue = init.speedMin->value.get ();
-    DynamicValue* speedMaxValue = init.speedMax->value.get ();
+    // WE FUN_14023b340 case 0xd: the particle keeps its distance from the control point and its place along the axis,
+    // and is turned to the sequence's angle (0 = up, clockwise). The speed is added to what it had, in that frame
     DynamicValue* speedOverride = m_particle.instanceOverride.speed->value.get ();
 
-    // Sequence counter shared across all particles spawned with this initializer
-    // This creates the circular distribution pattern
-    int sequenceIndex = 0;
+    // the ring's frame, y up like WE (FUN_1401c19e0)
+    const glm::vec3 axis = glm::length (init.axis) > 0.0f ? glm::normalize (init.axis) : glm::vec3 (0.0f, 0.0f, 1.0f);
+    glm::vec3 right (1.0f, 0.0f, 0.0f);
+    glm::vec3 up (0.0f, 1.0f, 0.0f);
+    if (axis.x != 0.0f || axis.y != 0.0f) {
+	right = glm::normalize (glm::vec3 (axis.y, -axis.x, 0.0f));
+	up = glm::normalize (glm::cross (axis, right));
+    }
 
-    return [this, controlPointValue, countValue, speedMinValue, speedMaxValue, sequenceIndex,
-	    speedOverride] (ParticleInstance& p) mutable {
-	int controlPoint = static_cast<int> (controlPointValue->getFloat ());
-	// WE steps by 1 / max (count, 0.0001) and wraps, so a count of 0 leaves every particle at angle 0
-	int count = std::max (static_cast<int> (countValue->getFloat ()), 1);
+    float step = 1.0f / std::max (init.count->value->getFloat (), 0.0001f);
+    float sequence = 0.0f;
 
-	// Calculate angle for this particle in the sequence (evenly distributed around circle)
-	float angle = (static_cast<float> (sequenceIndex) / static_cast<float> (count)) * glm::two_pi<float> ();
-	sequenceIndex = (sequenceIndex + 1) % count; // Wrap around after reaching count
-
-	// Get control point position to spawn around
-	glm::vec3 centerPos = glm::vec3 (0.0f);
-	if (controlPoint >= 0 && controlPoint < static_cast<int> (m_controlPoints.size ())) {
-	    centerPos = m_controlPoints[controlPoint].position;
-	}
-
-	// Set particle position in circular pattern around control point
-	// This creates the natural clustering seen in the original
-	p.position = centerPos;
-
-	// Set velocity based on angle and speed range
-	glm::vec3 speedMin = speedMinValue->getVec3 ();
-	glm::vec3 speedMax = speedMaxValue->getVec3 ();
-	glm::vec3 speed = WallpaperEngine::Maths::randomVec3 (m_rng, speedMin, speedMax);
-
-	// Flip Y before rotation to convert to centered space
-	speed.y = -speed.y;
-
-	// Rotate velocity based on sequence angle (creates outward radial pattern)
-	glm::mat3 rotationMatrix = glm::mat3 (
-	    std::cos (angle), -std::sin (angle), 0.0f, std::sin (angle), std::cos (angle), 0.0f, 0.0f, 0.0f, 1.0f
+    return [this, &init, speedOverride, axis, right, up, step, sequence] (ParticleInstance& p) mutable {
+	const glm::vec3 flip (1.0f, -1.0f, 1.0f);
+	const int controlPoint = std::clamp (
+	    static_cast<int> (init.controlPoint->value->getFloat ()), 0, static_cast<int> (m_controlPoints.size ()) - 1
 	);
-	glm::vec3 rotatedSpeed = rotationMatrix * speed * speedOverride->getFloat ();
+	const glm::vec3 center = controlPoint >= 0 ? m_controlPoints[controlPoint].position : glm::vec3 (0.0f);
 
-	// Set velocity (speed override applied in movement operator)
-	p.velocity = rotatedSpeed;
+	const glm::vec3 offset = (p.position - center) * flip;
+	const float along = glm::dot (offset, axis);
+	const float distance = glm::length (offset - axis * along);
+
+	const float angle
+	    = (init.bounds.x + sequence * (init.bounds.y - init.bounds.x)) * glm::two_pi<float> ();
+	const glm::vec3 outward = up * std::cos (angle) + right * std::sin (angle);
+	const glm::vec3 around = right * std::cos (angle) - up * std::sin (angle);
+
+	const glm::vec3 speed = WallpaperEngine::Maths::randomVec3 (
+				    m_rng, init.speedMin->value->getVec3 (), init.speedMax->value->getVec3 ()
+				)
+	    * speedOverride->getFloat ();
+
+	p.position = center + (outward * distance + axis * along) * flip;
+	p.velocity += (around * speed.x + outward * speed.y + axis * speed.z) * flip;
+
+	sequence += step;
+	if (sequence > 1.0f) {
+	    if (init.mirror) {
+		step = -step;
+		sequence = 2.0f - sequence;
+	    } else {
+		sequence = std::fmod (sequence, 1.0f);
+	    }
+	} else if (sequence < 0.0f) {
+	    step = -step;
+	    sequence = -sequence;
+	}
     };
 }
 

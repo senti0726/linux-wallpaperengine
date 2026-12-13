@@ -335,14 +335,17 @@ class MapSequenceAroundControlPointInitializer : public ParticleInitializerBase 
 public:
     MapSequenceAroundControlPointInitializer (
 	UserSettingUniquePtr controlPoint, UserSettingUniquePtr count, UserSettingUniquePtr speedMin,
-	UserSettingUniquePtr speedMax
+	UserSettingUniquePtr speedMax, glm::vec3 axis, glm::vec2 bounds, bool mirror
     ) :
 	controlPoint (std::move (controlPoint)), count (std::move (count)), speedMin (std::move (speedMin)),
-	speedMax (std::move (speedMax)) { }
+	speedMax (std::move (speedMax)), axis (axis), bounds (bounds), mirror (mirror) { }
     UserSettingUniquePtr controlPoint;
     UserSettingUniquePtr count;
-    UserSettingUniquePtr speedMin;
+    UserSettingUniquePtr speedMin; // x along the ring, y outwards, z along the axis
     UserSettingUniquePtr speedMax;
+    glm::vec3 axis;
+    glm::vec2 bounds; // the part of the full turn the sequence covers
+    bool mirror;
 };
 
 class MapSequenceBetweenControlPointsInitializer : public ParticleInitializerBase {

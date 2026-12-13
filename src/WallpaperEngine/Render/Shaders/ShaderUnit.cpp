@@ -3,8 +3,10 @@
 #include "WallpaperEngine/Render/ShadowMap.h"
 
 #include "WallpaperEngine/Logging/Log.h"
+#include <cctype>
 #include <exception>
 #include <regex>
+#include <set>
 #include <stack>
 #include <string>
 #include <utility>
@@ -194,6 +196,63 @@ static std::pair<std::string, std::string> enclosingConditions (const std::strin
     return {open, close};
 }
 
+// Start of the first top-level statement or function in src that uses a name the includes define, or npos. The includes
+// normally go after the last uniform/varying, and a shader can declare varyings below functions that already use
+// M_PI (3462491575's auto_sway.vert, whose second half sits in "#if AA_VERSION == 3").
+static size_t firstUseOfIncludes (const std::string& src, const std::string& includes) {
+    static const std::regex definition (
+	R"((?:^|\n)[ \t]*(?:#define[ \t]+(\w+)|(?:void|bool|int|float|[biu]?vec[234]|mat[234](?:x[234])?|float[234](?:x[234])?)[ \t]+(\w+)[ \t]*\())"
+    );
+    std::set<std::string> names;
+
+    for (std::sregex_iterator it (includes.begin (), includes.end (), definition), last; it != last; ++it)
+	names.insert ((*it) [1].matched ? (*it) [1].str () : (*it) [2].str ());
+    // a name the shader defines itself says nothing about the includes
+    for (std::sregex_iterator it (src.begin (), src.end (), definition), last; it != last; ++it)
+	names.erase ((*it) [1].matched ? (*it) [1].str () : (*it) [2].str ());
+
+    const auto isWord = [] (char c) { return std::isalnum (static_cast<unsigned char> (c)) || c == '_'; };
+    size_t lineStart = 0, statement = std::string::npos;
+    int depth = 0;
+
+    for (size_t i = 0; i < src.size ();) {
+	const char c = src [i];
+
+	if (c == '\n') {
+	    lineStart = ++i;
+	} else if (std::isspace (static_cast<unsigned char> (c))) {
+	    i++;
+	} else if (src.compare (i, 2, "//") == 0 || (c == '#' && src.find_first_not_of (" \t", lineStart) == i)) {
+	    i = std::min (src.find ('\n', i), src.size ());
+	} else if (src.compare (i, 2, "/*") == 0) {
+	    const size_t close = src.find ("*/", i + 2);
+	    i = close == std::string::npos ? src.size () : close + 2;
+	} else {
+	    if (statement == std::string::npos)
+		statement = lineStart;
+
+	    if (isWord (c)) {
+		const size_t word = i;
+		while (i < src.size () && isWord (src [i]))
+		    i++;
+		if (names.contains (src.substr (word, i - word)))
+		    return statement;
+		continue;
+	    }
+
+	    if (c == '{')
+		depth++;
+	    else if (c == '}')
+		depth = std::max (depth - 1, 0);
+	    if (depth == 0 && (c == ';' || c == '}'))
+		statement = std::string::npos;
+	    i++;
+	}
+    }
+
+    return std::string::npos;
+}
+
 void ShaderUnit::preprocessIncludes () {
     size_t start = 0, end = 0;
     // prepare the include content
@@ -308,6 +367,11 @@ void ShaderUnit::preprocessIncludes () {
 	} else {
 	    // find the end of the previous line
 	    latest = this->m_preprocessed.rfind ('\n', start);
+	}
+
+	if (const size_t use = firstUseOfIncludes (this->m_preprocessed, this->m_includes); use > 0 && use < latest) {
+	    sLog.out ("Includes are used above the last declaration, placing them higher in shader ", this->m_file);
+	    latest = use - 1;
 	}
 
 	// update the function start to point to the end of the previous line

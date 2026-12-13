@@ -110,6 +110,27 @@ JSValue ScriptEngine::dynamicToJs (DynamicValue& value) const {
     }
 }
 
+JSValue ScriptEngine::userPropertiesToJs () const {
+    JSValue result = JS_NewObject (this->m_context);
+
+    for (const auto& [name, property] : this->m_scene.getProperties ()) {
+	if (property == nullptr) {
+	    continue;
+	}
+
+	// WE's lib.sceneScript.d.ts: "Colors are Vec3 values". A copy, so a script can't change the setting itself
+	const auto type = property->getType ();
+	const bool color = type == DynamicValue::Vec3 || type == DynamicValue::Vec4;
+
+	JS_SetPropertyStr (
+	    this->m_context, result, name.c_str (),
+	    color ? this->m_adapters.vec3->instantiate (*property, true) : this->dynamicToJs (*property)
+	);
+    }
+
+    return result;
+}
+
 static void jsToDynamicValue (JSContext* ctx, JSValue val, DynamicValue& source) {
     if (JS_IsException (val)) {
 	return;
@@ -699,12 +720,7 @@ void ScriptEngine::tickLayer (ScriptLayerHandle handle, double time, double delt
 	// then applyUserProperties with every user property, as for object scripts (font pickers)
 	JSValue apply = JS_GetPropertyStr (ctx, layerObj, "_apply");
 	if (JS_IsFunction (ctx, apply)) {
-	    JSValue userProps = JS_NewObject (ctx);
-	    for (const auto& [name, property] : this->getScene ().getProperties ()) {
-		if (property != nullptr) {
-		    JS_SetPropertyStr (ctx, userProps, name.c_str (), this->dynamicToJs (*property));
-		}
-	    }
+	    JSValue userProps = this->userPropertiesToJs ();
 	    JSValue ret = JS_Call (ctx, apply, layerObj, 1, &userProps);
 	    if (JS_IsException (ret)) {
 		logJSException (ctx, "layer.applyUserProperties");
@@ -997,13 +1013,7 @@ void ScriptEngine::startScript (const std::string& key) {
     // applyGeneralSettings. Scripts that set up state only there (3302695207's hover scale: `speed`
     // and `newScale`) fed undefined into WEMath.mix every frame
     {
-	JSValue userProps = JS_NewObject (this->m_context);
-	for (const auto& [name, property] : this->getScene ().getProperties ()) {
-	    if (property == nullptr) {
-		continue;
-	    }
-	    JS_SetPropertyStr (this->m_context, userProps, name.c_str (), this->dynamicToJs (*property));
-	}
+	JSValue userProps = this->userPropertiesToJs ();
 	JSValue upResult = this->call (module, 1, &userProps, "applyUserProperties");
 	if (JS_IsException (upResult)) {
 	    logJSException (this->m_context, (key + ".applyUserProperties").c_str ());

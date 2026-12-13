@@ -53,7 +53,7 @@ JSValue engine_get_canvas_size (JSContext* ctx, JSValueConst this_val, int argc,
     auto& scene = it->second.getScene ();
     const bool is3D = scene.getScene ().camera.projection.isPerspective;
 
-    JSValue result = JS_NewObject (ctx);
+    JSValue result = scene.getScriptEngine ().getAdapters ().vec2->instantiate ();
     JS_SetPropertyStr (ctx, result, "x", JS_NewFloat64 (ctx, is3D ? 0 : scene.getWidth ()));
     JS_SetPropertyStr (ctx, result, "y", JS_NewFloat64 (ctx, is3D ? 0 : scene.getHeight ()));
     return result;
@@ -96,31 +96,7 @@ JSValue engine_get_user_properties (
 	return JS_UNDEFINED;
     }
 
-    JSValue result = JS_NewObject (ctx);
-
-    for (const auto& [name, property] : it->second.getScene ().getProperties ()) {
-	if (property == nullptr) {
-	    continue;
-	}
-
-	JSValue value;
-
-	switch (property->getType ()) {
-	    case WallpaperEngine::Data::Model::DynamicValue::Boolean: value = JS_NewBool (ctx, property->getBool ()); break;
-	    case WallpaperEngine::Data::Model::DynamicValue::Int: value = JS_NewInt32 (ctx, property->getInt ()); break;
-	    case WallpaperEngine::Data::Model::DynamicValue::Float: value = JS_NewFloat64 (ctx, property->getFloat ()); break;
-	    case WallpaperEngine::Data::Model::DynamicValue::String:
-		value = JS_NewString (ctx, property->getString ().c_str ());
-		break;
-	    // vectors and colors come through as their "x y z" textual form, which is what the
-	    // scripts that consume them expect to be able to split
-	    default: value = JS_NewString (ctx, property->toString ().c_str ()); break;
-	}
-
-	JS_SetPropertyStr (ctx, result, name.c_str (), value);
-    }
-
-    return result;
+    return it->second.getScene ().getScriptEngine ().userPropertiesToJs ();
 }
 
 JSValue engine_stop_interval (

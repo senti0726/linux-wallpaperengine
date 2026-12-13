@@ -909,7 +909,24 @@ JSValue vector_toString (JSContext* ctx, JSValueConst this_val, int argc, JSValu
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
-    return JS_NewString (ctx, container->value.toString ().c_str ());
+    // WE prints "1920 2073.60009765625 0": each component as JavaScript prints a number, joined by spaces
+    const auto vector = vector_get<components> (container->value);
+    std::string text;
+
+    for (int i = 0; i < components; i++) {
+	JSValue number = JS_NewFloat64 (ctx, vector[i]);
+	const char* part = JS_ToCString (ctx, number);
+	JS_FreeValue (ctx, number);
+
+	if (part == nullptr) {
+	    return JS_EXCEPTION;
+	}
+
+	text += (i > 0 ? " " : "") + std::string (part);
+	JS_FreeCString (ctx, part);
+    }
+
+    return JS_NewString (ctx, text.c_str ());
 }
 
 template JSValue vector_toString<2> (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);

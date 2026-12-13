@@ -75,6 +75,8 @@ public:
     JSValue getGlobalThis () const { return m_globalThis; }
     LoadedModule* getRunningModule () const { return m_runningModule; }
     JSValue dynamicToJs (DynamicValue& value) const;
+    /** every user property by name, for engine.userProperties and applyUserProperties */
+    JSValue userPropertiesToJs () const;
     /** writes a script value into a property (a layer property assignment) */
     void jsToDynamic (JSValue value, DynamicValue& target) const;
     /**

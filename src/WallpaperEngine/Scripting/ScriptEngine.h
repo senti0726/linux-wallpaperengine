@@ -57,6 +57,8 @@ public:
 	bool degrees = false;
 	/** its layer was destroyed: never called again */
 	bool retired = false;
+	/** its top level is running: scriptProperties still has the script's own defaults */
+	bool loading = false;
 	/** its start phases are over: only update () and events from here on */
 	bool started = false;
 	/** its layer's place in scene.json; layers the file doesn't list come after, by id */
@@ -79,6 +81,8 @@ public:
     JSValue getGlobalThis () const { return m_globalThis; }
     LoadedModule* getRunningModule () const { return m_runningModule; }
     JSValue dynamicToJs (DynamicValue& value) const;
+    /** dynamicToJs for a user or script property: 0.6 stays 0.6, as in WE, where a float gives 0.6000000238418579 */
+    JSValue settingToJs (DynamicValue& value) const;
     /** every user property by name, for engine.userProperties and applyUserProperties */
     JSValue userPropertiesToJs () const;
     /** writes a script value into a property (a layer property assignment) */
@@ -216,6 +220,8 @@ private:
     void notifyMediaStatus (ScriptEntry& script);
     /** startScripts () is running */
     bool m_starting = false;
+    /** the settings bound to a user property hold the scene's stored value until every init () has run */
+    bool m_storedValues = false;
     /** makes this script's layer the global thisLayer / thisObject, and the script the running one */
     void enterScript (LoadedModule& loaded);
     void initScript (const std::string& key, LoadedModule& loaded);

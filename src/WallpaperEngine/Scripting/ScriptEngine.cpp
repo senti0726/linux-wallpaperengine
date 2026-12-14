@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -110,6 +111,17 @@ JSValue ScriptEngine::dynamicToJs (DynamicValue& value) const {
     }
 }
 
+JSValue ScriptEngine::settingToJs (DynamicValue& value) const {
+    if (value.getType () != DynamicValue::Float) {
+	return this->dynamicToJs (value);
+    }
+    char text[32];
+    const auto end = std::to_chars (text, text + sizeof (text), value.getFloat ()).ptr;
+    double number = value.getFloat ();
+    std::from_chars (text, end, number);
+    return JS_NewFloat64 (this->m_context, number);
+}
+
 JSValue ScriptEngine::userPropertiesToJs () const {
     JSValue result = JS_NewObject (this->m_context);
 
@@ -124,7 +136,7 @@ JSValue ScriptEngine::userPropertiesToJs () const {
 
 	JS_SetPropertyStr (
 	    this->m_context, result, name.c_str (),
-	    color ? this->m_adapters.vec3->instantiate (*property, true) : this->dynamicToJs (*property)
+	    color ? this->m_adapters.vec3->instantiate (*property, true) : this->settingToJs (*property)
 	);
     }
 
@@ -940,6 +952,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 
     // script properties do not need update as they're connected directly to the source data
     this->m_runningModule = &inserted.first->second;
+    inserted.first->second.loading = true;
 
     // load the script. Evaluating a module returns its evaluation's promise, not its exports, so `update` was
     // never found: every property script was skipped and its value set from `undefined`. Compile it, run it,
@@ -970,6 +983,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	JS_FreeValue (this->m_context, evaluated);
     }
 
+    inserted.first->second.loading = false;
     inserted.first->second.module = module;
 
     // WE runs every script's top level before any init (): a script library's module body (3521337568's NSL, an
@@ -1048,6 +1062,11 @@ void ScriptEngine::startScripts (const std::vector<std::string>& keys) {
     // WE runs each phase over every script before the next phase (measured in 2.9.23, 2026-12-14). One script at a
     // time, an update () ran before the init () of a later script that fills the `shared` it reads
     this->initScripts (keys);
+
+    // the user's values go in here, also over what an init () returned or assigned (measured in 2.9.23, 2026-12-14)
+    if (std::exchange (this->m_storedValues, false)) {
+	DynamicValue::useProperties (this->m_scene.getScene ().project.properties);
+    }
 
     // the scripts of a layer an init () here created ran theirs in createLayer () and join the phases below, last
     const auto forEachNew = [this] (const auto& run) {
@@ -1240,7 +1259,15 @@ void ScriptEngine::retireScripts (int id) {
     }
 }
 
-void ScriptEngine::loadPendingScripts () { this->startScripts (this->loadPendingModules ()); }
+void ScriptEngine::loadPendingScripts () {
+    // every init () sees the value scene.json stores, not the user's (measured in 2.9.23): 3038138638's glow keeps
+    // init's 0.15 as its strength while the user's slider says 0.1
+    if (!this->m_pendingScripts.empty ()) {
+	this->m_storedValues = true;
+	DynamicValue::useStored (this->m_scene.getScene ().project.properties);
+    }
+    this->startScripts (this->loadPendingModules ());
+}
 
 std::vector<std::string> ScriptEngine::loadPendingModules () {
     this->m_deferLoads = false;

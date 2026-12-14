@@ -553,7 +553,9 @@ std::vector<CText::ShapedLine> CText::layoutLines (const std::string& text) {
     for (const char32_t cp : decodeUtf8 (text)) {
 	if (cp == U'\n') {
 	    lines.emplace_back ();
-	} else if (cp != U'\r') {
+	} else if (cp >= U' ' && (cp != U' ' || !lines.back ().empty ())) {
+	    // spaces at the start of a line and control characters (tabs too) take no room; wide and no-break
+	    // spaces stay (measured in 2.9.23, 2026-12-14)
 	    lines.back ().push_back (cp);
 	}
     }
@@ -564,7 +566,7 @@ std::vector<CText::ShapedLine> CText::layoutLines (const std::string& text) {
 	}
     };
     // a "\n" at the very end starts no new line
-    if (lines.size () > 1 && lines.back ().empty ()) {
+    if (lines.size () > 1 && text.ends_with ('\n')) {
 	lines.pop_back ();
     }
     limitRows ();

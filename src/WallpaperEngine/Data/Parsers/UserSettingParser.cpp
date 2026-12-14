@@ -44,7 +44,7 @@ UserSettingParser::parse (const json& data, const Properties& properties, bool e
 	    value->attachCondition (condition.value ());
 	}
 
-	value->connect (property.get ());
+	value->bindProperty (*property);
     }
 
     return std::make_unique<UserSetting> (UserSetting {

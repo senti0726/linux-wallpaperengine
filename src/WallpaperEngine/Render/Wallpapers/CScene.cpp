@@ -338,7 +338,11 @@ CObject* CScene::createLayer (JSON config, std::optional<int> index) {
     CObject* result = nullptr;
     this->getScriptEngine ().buildLayer ([&] {
 	try {
+	    // a layer made by a script keeps the config's values; the user's only reach it when an init () made it
+	    // (measured in 2.9.23, 2026-12-14)
+	    const auto bound = DynamicValue::boundCount ();
 	    auto data = ObjectParser::parse (config, this->getScene ().project);
+	    DynamicValue::useStored (this->getScene ().project.properties, bound);
 	    data->initialConfig = config.dump (-1, ' ', false, JSON::error_handler_t::replace);
 	    const Object& object = *data;
 	    this->m_createdLayers.push_back (std::move (data));

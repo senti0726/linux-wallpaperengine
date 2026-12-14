@@ -1,4 +1,5 @@
 #include "DynamicValue.h"
+#include "Property.h"
 #include "UserSetting.h"
 
 #include "WallpaperEngine/Data/Utils/ScopeGuard.h"
@@ -15,6 +16,16 @@ namespace {
 std::vector<DynamicValue*>& animatedValues () {
     static std::vector<DynamicValue*> values;
     return values;
+}
+
+// every value bound to a user property, in the order they were parsed
+std::vector<DynamicValue*>& boundValues () {
+    static std::vector<DynamicValue*> values;
+    return values;
+}
+
+bool belongsTo (const DynamicValue* property, const Properties& properties) {
+    return std::ranges::any_of (properties, [property] (const auto& entry) { return entry.second.get () == property; });
 }
 
 /** the scene time of the last tickAnimations (): what a script's play () counts from */
@@ -232,6 +243,9 @@ DynamicValue::~DynamicValue () {
     if (this->m_animation.has_value ()) {
 	auto& values = animatedValues ();
 	values.erase (std::remove (values.begin (), values.end (), this), values.end ());
+    }
+    if (this->m_property != nullptr) {
+	std::erase (boundValues (), this);
     }
     // TODO: PROPERLY FIX THESE
     if (this->m_aliveFlag) {
@@ -486,6 +500,43 @@ void DynamicValue::connect (DynamicValue* other) {
     lambda (*other, UpdateSource::Initialization);
 
     this->m_connections.push_back (deregisterFunction);
+}
+
+void DynamicValue::bindProperty (DynamicValue& property) {
+    this->m_stored = std::make_unique<DynamicValue> (*this);
+    this->m_property = &property;
+    boundValues ().push_back (this);
+    this->connect (&property);
+}
+
+std::size_t DynamicValue::boundCount () { return boundValues ().size (); }
+
+void DynamicValue::useStored (const Properties& properties, std::size_t from) {
+    const auto& values = boundValues ();
+    for (std::size_t i = from; i < values.size (); i++) {
+	auto& value = *values[i];
+	if (!belongsTo (value.m_property, properties)) {
+	    continue;
+	}
+	// the stored value is the setting itself, not what its condition is compared with
+	const auto condition = std::exchange (value.m_condition, std::nullopt);
+	value.m_type = value.m_stored->m_type;
+	value.update (*value.m_stored, UpdateSource::Initialization);
+	value.m_condition = condition;
+    }
+}
+
+void DynamicValue::useProperties (const Properties& properties) {
+    for (auto* value : boundValues ()) {
+	if (!belongsTo (value->m_property, properties)) {
+	    continue;
+	}
+	if (value->m_property->getType () == UnderlyingType::Null) {
+	    value->update (UpdateSource::User);
+	} else {
+	    value->update (*value->m_property, UpdateSource::User);
+	}
+    }
 }
 
 void DynamicValue::disconnect () {

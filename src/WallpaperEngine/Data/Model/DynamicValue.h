@@ -158,6 +158,21 @@ public:
     void connect (DynamicValue* other);
 
     /**
+     * Connects this value to the user property it is bound to, and remembers what the scene stores for it
+     */
+    void bindProperty (DynamicValue& property);
+    /** how many values are bound to a property right now: the `from` of useStored () for the ones bound later */
+    [[nodiscard]] static std::size_t boundCount ();
+    /**
+     * Sets every value bound to one of these properties to what the scene stores for it, skipping the first `from`
+     */
+    static void useStored (const Properties& properties, std::size_t from = 0);
+    /**
+     * Sets every value bound to one of these properties to the property's value
+     */
+    static void useProperties (const Properties& properties);
+
+    /**
      * Disconnects the current instance from all the connections to stop notifying
      * new value changes
      */
@@ -224,6 +239,9 @@ private:
     std::string m_string;
     UnderlyingType m_type = Null;
     std::optional<ConditionInfo> m_condition = std::nullopt;
+    /** the user property this value follows, and the "value" scene.json has beside it */
+    const DynamicValue* m_property = nullptr;
+    std::unique_ptr<DynamicValue> m_stored = nullptr;
     /** All the properties this script takes in */
     std::map<std::string, UserSettingUniquePtr> m_properties;
 };

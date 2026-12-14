@@ -481,6 +481,11 @@ void CParticle::update (float dt) {
     if (m_follow != nullptr) {
 	followParent ();
     }
+    // a system with no particles never draws, and only drawing filled its matrix: its children sat at the
+    // canvas centre (3369640131's glow, whose ring 275 only emits with music playing)
+    if (!m_children.empty ()) {
+	this->updateMatrices ();
+    }
     for (auto& child : m_children) {
 	if (child.isEventDeath) {
 	    for (size_t i = 0; i < child.active.size ();) {

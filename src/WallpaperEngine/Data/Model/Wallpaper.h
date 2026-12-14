@@ -42,6 +42,8 @@ struct SceneData {
 	UserSettingUniquePtr ambient;
 	UserSettingUniquePtr skylight;
 	UserSettingUniquePtr clear;
+	/** only read by scripts: the scene is always cleared */
+	UserSettingUniquePtr clearEnabled;
     } colors;
     /** "fogdistance*" and "fogheight*", drawn on the models of a perspective scene */
     struct Fog {

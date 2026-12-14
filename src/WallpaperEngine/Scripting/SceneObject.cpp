@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include <glm/trigonometric.hpp>
+#include <iterator>
 #include <sstream>
 
 #include "Adapters/ScriptableObjectAdapter.h"
@@ -22,124 +23,73 @@ SceneObject* get_opaque (JSValueConst this_val) {
     return static_cast<SceneObject*> (JS_GetAnyOpaque (this_val, &classId));
 }
 
-JSValue get_bloom (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
+// thisScene's plain properties (WE's ISceneProperties) and the scene setting behind each
+struct SceneProperty {
+    const char* name;
+    enum Kind { Bool, Number, Vec3 } kind;
+    WallpaperEngine::Data::Model::DynamicValue& (*value) (const WallpaperEngine::Data::Model::Scene& scene);
+};
 
-    return JS_NewBool (ctx, container->getScene ().getScene ().camera.bloom.enabled->value->getBool ());
+#define SCENE_PROPERTY(name, kind, setting) \
+    { name, SceneProperty::kind, [] (const auto& scene) -> auto& { return *scene.setting->value; } }
+
+static const SceneProperty SCENE_PROPERTIES[] = {
+    SCENE_PROPERTY ("bloom", Bool, camera.bloom.enabled),
+    SCENE_PROPERTY ("bloomstrength", Number, camera.bloom.strength),
+    SCENE_PROPERTY ("bloomthreshold", Number, camera.bloom.threshold),
+    SCENE_PROPERTY ("clearenabled", Bool, colors.clearEnabled),
+    SCENE_PROPERTY ("clearcolor", Vec3, colors.clear),
+    SCENE_PROPERTY ("ambientcolor", Vec3, colors.ambient),
+    SCENE_PROPERTY ("skylightcolor", Vec3, colors.skylight),
+    SCENE_PROPERTY ("fov", Number, camera.projection.fov),
+    SCENE_PROPERTY ("nearz", Number, camera.projection.nearz),
+    SCENE_PROPERTY ("farz", Number, camera.projection.farz),
+    SCENE_PROPERTY ("zoom", Number, camera.projection.zoom),
+    SCENE_PROPERTY ("perspectiveoverridefov", Number, camera.projection.perspectiveOverrideFov),
+    SCENE_PROPERTY ("camerafade", Bool, camera.fade),
+    SCENE_PROPERTY ("camerashake", Bool, camera.shake.enabled),
+    SCENE_PROPERTY ("camerashakespeed", Number, camera.shake.speed),
+    SCENE_PROPERTY ("camerashakeamplitude", Number, camera.shake.amplitude),
+    SCENE_PROPERTY ("camerashakeroughness", Number, camera.shake.roughness),
+    SCENE_PROPERTY ("cameraparallax", Bool, camera.parallax.enabled),
+    SCENE_PROPERTY ("cameraparallaxamount", Number, camera.parallax.amount),
+    SCENE_PROPERTY ("cameraparallaxdelay", Number, camera.parallax.delay),
+    SCENE_PROPERTY ("cameraparallaxmouseinfluence", Number, camera.parallax.mouseInfluence),
+};
+
+#undef SCENE_PROPERTY
+
+JSValue scene_get_property (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
+    auto* container = get_opaque (this_val);
+    const auto& property = SCENE_PROPERTIES[magic];
+    auto& value = property.value (container->getScene ().getScene ());
+
+    switch (property.kind) {
+	case SceneProperty::Bool:
+	    return JS_NewBool (ctx, value.getBool ());
+	case SceneProperty::Number:
+	    return JS_NewFloat64 (ctx, value.getFloat ());
+	default:
+	    return container->getEngine ().getAdapters ().vec3->instantiate (value);
+    }
 }
 
-JSValue get_bloomstrength (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+JSValue scene_set_property (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
+    using WallpaperEngine::Data::Model::DynamicValue;
+
     auto* container = get_opaque (this_val);
+    const auto& property = SCENE_PROPERTIES[magic];
+    auto& value = property.value (container->getScene ().getScene ());
+    double number = 0.0;
 
-    return JS_NewInt32 (ctx, container->getScene ().getScene ().camera.bloom.strength->value->getInt ());
-}
-
-JSValue get_bloomthreshold (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewInt32 (ctx, container->getScene ().getScene ().camera.bloom.threshold->value->getInt ());
-}
-
-JSValue get_clearenabled (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewBool (ctx, container->getScene ().getScene ().camera.bloom.enabled->value->getBool ());
-}
-
-JSValue get_clearcolor (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return container->getEngine ().getAdapters ().vec3->instantiate (
-	*container->getScene ().getScene ().colors.clear->value
-    );
-}
-
-JSValue get_ambientcolor (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return container->getEngine ().getAdapters ().vec3->instantiate (
-	*container->getScene ().getScene ().colors.ambient->value
-    );
-}
-
-JSValue get_skylightcolor (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return container->getEngine ().getAdapters ().vec3->instantiate (
-	*container->getScene ().getScene ().colors.ambient->value
-    );
-}
-
-JSValue get_fov (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.projection.fov->value->getFloat ());
-}
-
-JSValue get_nearz (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.projection.nearz->value->getFloat ());
-}
-
-JSValue get_farz (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.projection.farz->value->getFloat ());
-}
-
-JSValue get_camerafade (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewBool (ctx, container->getScene ().getScene ().camera.fade->value->getBool ());
-}
-
-JSValue get_camerashake (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewBool (ctx, container->getScene ().getScene ().camera.shake.enabled->value->getBool ());
-}
-
-JSValue get_camerashakespeed (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.shake.speed->value->getFloat ());
-}
-
-JSValue get_camerashakeamplitude (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.shake.amplitude->value->getFloat ());
-}
-
-JSValue get_camerashakeroughness (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.shake.roughness->value->getFloat ());
-}
-
-JSValue get_cameraparallax (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewBool (ctx, container->getScene ().getScene ().camera.parallax.enabled->value->getBool ());
-}
-
-JSValue get_cameraparallaxamount (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.parallax.amount->value->getFloat ());
-}
-
-JSValue get_cameraparallaxdelay (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.parallax.delay->value->getFloat ());
-}
-
-JSValue get_cameraparallaxmouseinfluence (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
-
-    return JS_NewFloat64 (ctx, container->getScene ().getScene ().camera.parallax.mouseInfluence->value->getFloat ());
+    if (property.kind == SceneProperty::Bool) {
+	value.update (JS_ToBool (ctx, argv[0]) == 1, DynamicValue::UpdateSource::Script);
+    } else if (property.kind == SceneProperty::Vec3) {
+	container->getEngine ().jsToDynamic (argv[0], value);
+    } else if (JS_IsNumber (argv[0]) && JS_ToFloat64 (ctx, &number, argv[0]) == 0 && std::isfinite (number)) {
+	value.update (static_cast<float> (number), DynamicValue::UpdateSource::Script);
+    }
+    return JS_UNDEFINED;
 }
 
 JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
@@ -241,6 +191,16 @@ JSValue enumerate_layers (JSContext* ctx, JSValueConst this_val, int argc, JSVal
     }
 
     return result;
+}
+
+JSValue get_layer_count (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    int32_t count = 0;
+
+    for (auto object : get_opaque (this_val)->getScene ().getObjectsByRenderOrder ()) {
+	count += object->is<ScriptableObject> () ? 1 : 0;
+    }
+
+    return JS_NewInt32 (ctx, count);
 }
 
 // the layer a script names by layer object, name or id; nullptr when there is none
@@ -542,8 +502,6 @@ JSValue set_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, 
     return JS_TRUE;
 }
 
-JSValue scene_set_value (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) { return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__); }
-
 SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scene) :
     m_scene (scene), m_engine (engine), m_classId (0) {
     this->m_definition = { .class_name = "IScene" };
@@ -555,106 +513,16 @@ SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scen
 
     // set properties
     JS_SetOpaque (this->m_instance, this);
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "bloom"),
-	JS_NewCFunction (this->m_engine.getContext (), get_bloom, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "bloomstrength"),
-	JS_NewCFunction (this->m_engine.getContext (), get_bloomstrength, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "bloomthreshold"),
-	JS_NewCFunction (this->m_engine.getContext (), get_bloomthreshold, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "clearenabled"),
-	JS_NewCFunction (this->m_engine.getContext (), get_clearenabled, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "clearcolor"),
-	JS_NewCFunction (this->m_engine.getContext (), get_clearcolor, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "ambientcolor"),
-	JS_NewCFunction (this->m_engine.getContext (), get_ambientcolor, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "skylightcolor"),
-	JS_NewCFunction (this->m_engine.getContext (), get_skylightcolor, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "fov"),
-	JS_NewCFunction (this->m_engine.getContext (), get_fov, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "nearz"),
-	JS_NewCFunction (this->m_engine.getContext (), get_nearz, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "farz"),
-	JS_NewCFunction (this->m_engine.getContext (), get_farz, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "camerafade"),
-	JS_NewCFunction (this->m_engine.getContext (), get_camerafade, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "camerashake"),
-	JS_NewCFunction (this->m_engine.getContext (), get_camerashake, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "camerashakespeed"),
-	JS_NewCFunction (this->m_engine.getContext (), get_camerashakespeed, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance,
-	JS_NewAtom (this->m_engine.getContext (), "camerashakeamplitude"),
-	JS_NewCFunction (this->m_engine.getContext (), get_camerashakeamplitude, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance,
-	JS_NewAtom (this->m_engine.getContext (), "camerashakeroughness"),
-	JS_NewCFunction (this->m_engine.getContext (), get_camerashakeroughness, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance, JS_NewAtom (this->m_engine.getContext (), "cameraparallax"),
-	JS_NewCFunction (this->m_engine.getContext (), get_cameraparallax, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance,
-	JS_NewAtom (this->m_engine.getContext (), "cameraparallaxamount"),
-	JS_NewCFunction (this->m_engine.getContext (), get_cameraparallaxamount, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance,
-	JS_NewAtom (this->m_engine.getContext (), "cameraparallaxdelay"),
-	JS_NewCFunction (this->m_engine.getContext (), get_cameraparallaxdelay, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
-    JS_DefinePropertyGetSet (
-	this->m_engine.getContext (), this->m_instance,
-	JS_NewAtom (this->m_engine.getContext (), "cameraparallaxmouseinfluence"),
-	JS_NewCFunction (this->m_engine.getContext (), get_cameraparallaxmouseinfluence, "get", 0),
-	JS_NewCFunction (this->m_engine.getContext (), scene_set_value, "set", 1), JS_PROP_ENUMERABLE
-    );
+    for (int i = 0; i < static_cast<int> (std::size (SCENE_PROPERTIES)); i++) {
+	JSContext* ctx = this->m_engine.getContext ();
+	const JSAtom name = JS_NewAtom (ctx, SCENE_PROPERTIES[i].name);
+	JS_DefinePropertyGetSet (
+	    ctx, this->m_instance, name,
+	    JS_NewCFunctionMagic (ctx, scene_get_property, "get", 0, JS_CFUNC_generic_magic, i),
+	    JS_NewCFunctionMagic (ctx, scene_set_property, "set", 1, JS_CFUNC_generic_magic, i), JS_PROP_ENUMERABLE
+	);
+	JS_FreeAtom (ctx, name);
+    }
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "getLayer",
 	JS_NewCFunction (this->m_engine.getContext (), get_layer, "getLayer", 1), JS_PROP_ENUMERABLE
@@ -666,6 +534,10 @@ SceneObject::SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scen
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "enumerateLayers",
 	JS_NewCFunction (this->m_engine.getContext (), enumerate_layers, "enumerateLayers", 0), JS_PROP_ENUMERABLE
+    );
+    JS_DefinePropertyValueStr (
+	this->m_engine.getContext (), this->m_instance, "getLayerCount",
+	JS_NewCFunction (this->m_engine.getContext (), get_layer_count, "getLayerCount", 0), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), this->m_instance, "getLayerIndex",

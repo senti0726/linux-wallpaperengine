@@ -297,7 +297,8 @@ private:
     /** `alignment` as scripts see and set it: the Workshop's audio bars pick "bottom" at run time */
     DynamicValue m_alignment;
     [[nodiscard]] bool isAligned (const char* side) const {
-	return this->m_alignment.getString ().find (side) != std::string::npos;
+	// a fullscreen layer is always the whole screen (2311315748's VHS has "bottom": the picture showed twice)
+	return !this->m_image.model->fullscreen && this->m_alignment.getString ().find (side) != std::string::npos;
     }
     std::vector<MaterialPassUniquePtr> m_virtualPassess = {};
 

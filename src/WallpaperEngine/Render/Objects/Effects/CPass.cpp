@@ -704,18 +704,14 @@ void CPass::setupShaders () {
     // the other slots too: WE defines TEXnFORMAT for a sampler annotated "formatcombo". An RG88 texture
     // uploads as GL_RG8 and samples alpha as 1, so without TEX1FORMAT DecompressNormal reads x from .w
     // and every pixel gets x = 1: 3351179520's refraction slid its whole background ~0.08 UV sideways
-    {
-	std::map<int, std::string> named;
-	for (const auto& [index, name] : this->m_pass.textures) {
+    std::map<int, std::string> named;
+    for (const auto* textures : { &this->m_pass.textures, &this->m_pass.usertextures, &this->m_override.textures }) {
+	for (const auto& [index, name] : *textures) {
 	    named[index] = name;
 	}
-	for (const auto& [index, name] : this->m_pass.usertextures) {
-	    named[index] = name;
-	}
-	for (const auto& [index, name] : this->m_override.textures) {
-	    named[index] = name;
-	}
-	for (const auto& [index, name] : named) {
+    }
+    const auto addTextureFormats = [this] (const std::map<int, std::string>& textures) {
+	for (const auto& [index, name] : textures) {
 	    if (index < 1 || name.empty () || name.find ("_rt_") == 0 || name.find ("_alias_") == 0) {
 		continue;
 	    }
@@ -739,7 +735,8 @@ void CPass::setupShaders () {
 		// setupTextureUniforms reports unresolvable textures
 	    }
 	}
-    }
+    };
+    addTextureFormats (named);
 
     // TODO: REVIEW THE SHADER TEXTURES HERE, THE ONES PASSED ON TO THE SHADER SHOULD NOT BE IN THE LIST
     // TODO: USED TO BUILD THE TEXTURES LATER
@@ -756,6 +753,16 @@ void CPass::setupShaders () {
 	this->m_renderable.getAssetLocator (), shaderName, this->m_combos, this->m_override.combos, passTextures,
 	this->m_override.textures, this->m_override.constants
     );
+
+    // and the textures the shader itself names for an empty slot, known only now (the shader reads m_combos when it
+    // compiles): generic4's toon gradient is an R8 one, so 3453730450's moon was lit in red
+    for (const auto* unit : { &this->m_shader->getVertex (), &this->m_shader->getFragment () }) {
+	for (const auto& [index, name] : unit->getTextures ()) {
+	    if (const auto it = named.find (index); it == named.end () || it->second.empty ()) {
+		addTextureFormats ({ { index, name } });
+	    }
+	}
+    }
 
     const auto [vertex, fragment]
 	= Shaders::GLSLContext::get ().toGlsl (this->m_shader->vertex (), this->m_shader->fragment ());

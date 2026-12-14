@@ -91,15 +91,16 @@ CScene::CScene (
     // The projection is the scene's coordinate space, not its resolution: WE draws a 1200x680
     // scene (3263183365) at the screen's size. Rendering the framebuffer at the projection size
     // and scaling it up afterwards made such scenes 3x blurry (4800x2720 layer textures shown at
-    // 1200x680). Cover the output; never go below the projection (a 7104x4032 scene stays as is).
+    // 1200x680). A scene bigger than the output goes down to it as well: the textures' own mips can
+    // be thinner than the full image (3437487219's rim glow), so the drawn size changes the look.
     {
 	const float outW = static_cast<float> (this->getContext ().getOutput ().getFullWidth ());
 	const float outH = static_cast<float> (this->getContext ().getOutput ().getFullHeight ());
 
 	if (width > 0.0f && height > 0.0f && outW > 0.0f && outH > 0.0f)
-	    this->m_renderScale = std::max (1.0f, std::max (outW / width, outH / height));
+	    this->m_renderScale = std::max (outW / width, outH / height);
 
-	if (this->m_renderScale > 1.0f)
+	if (this->m_renderScale != 1.0f)
 	    sLog.out ("Scene projection ", width, "x", height, " renders at ", this->getPixelWidth (), "x",
 		      this->getPixelHeight (), " (x", this->m_renderScale, ")");
     }

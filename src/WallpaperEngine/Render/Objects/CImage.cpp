@@ -1570,8 +1570,13 @@ void CImage::setup () {
 	this->scalePuppetTexCoords ();
     }
 
-    // extra render pass if there's any blending to be done
-    if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () > 0) {
+    // extra render pass if there's any blending to be done. Mode 31 (additive) needs none on a layer without
+    // effects: WE 2.9.23 draws it straight onto the scene with additive blending (FUN_14026eaa0), so the
+    // texture is minified through its own mips, whose alpha can be thinner than the full image
+    // (3437487219's rim glow). A buffer at the texture's size only ever reads mip 0
+    if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () == 31 && this->m_passes.size () == 1) {
+	this->m_passes.front ()->setBlendingMode (BlendingMode_Additive);
+    } else if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () > 0) {
 	this->m_materials.colorBlending.material
 	    = MaterialParser::load (this->getScene ().getScene ().project, "materials/util/effectpassthrough.json");
 	this->m_materials.colorBlending.override = std::make_unique<ImageEffectPassOverride> (ImageEffectPassOverride {

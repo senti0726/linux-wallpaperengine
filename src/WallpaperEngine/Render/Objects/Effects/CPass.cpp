@@ -1075,8 +1075,8 @@ void CPass::setupUniforms () {
     this->addUniform ("g_EffectTextureProjectionMatrixInverse", &this->m_effectTextureProjectionMatrixInverse);
     const glm::vec2 pixels (scene.getPixelWidth (), scene.getPixelHeight ());
     this->addUniform ("g_Screen", glm::vec3 (pixels, pixels.x / pixels.y));
-    this->addUniform ("g_TexelSize", glm::vec2 (1.0 / scene.getWidth (), 1.0 / scene.getHeight ()));
-    this->addUniform ("g_TexelSizeHalf", glm::vec2 (0.5 / scene.getWidth (), 0.5 / scene.getHeight ()));
+    this->addUniform ("g_TexelSize", 1.0f / pixels);
+    this->addUniform ("g_TexelSizeHalf", 0.5f / pixels);
     this->addUniform ("g_AudioSpectrum16Left", recorder.audio16, 16);
     this->addUniform ("g_AudioSpectrum16Right", recorder.audio16, 16);
     this->addUniform ("g_AudioSpectrum32Left", recorder.audio32, 32);

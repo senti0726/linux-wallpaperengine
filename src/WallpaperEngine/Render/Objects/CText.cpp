@@ -994,13 +994,19 @@ void CText::render () {
 	glDisable (GL_DEPTH_TEST);
 	glDisable (GL_CULL_FACE);
     }
+    glm::mat4 view = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();
+    if (m_text.perspective && getScene ().getCamera ().isOrthogonal ()) {
+	// seen by the same camera as perspective particles and models: turned round y it slants (2262867800's clock)
+	model = this->worldMatrixYDown (m_text);
+	model[3] = glm::vec4 (gl_origin.x, gl_origin.y, model[3].z, 1.0f);
+	view = getScene ().getCamera ().getOverridePerspective ().first;
+    }
     // horizontalalign also anchors the text at its origin: left = the text starts there, right = it
     // ends there (centre = centred, as before). 3804906814's clock/date/day sit at x=60 left-aligned and
     // came out centred on x=60, half off the screen. Shifted by the ink width, not the blur padding.
     const float shiftX = (m_text.alignment == "left" || m_text.alignment == "right")
 	? m_inkWidth * 0.5f * (m_text.alignment == "left" ? 1.0f : -1.0f)
 	: 0.0f;
-    glm::mat4 view = getScene ().getCamera ().getProjection () * getScene ().getCamera ().getLookAt ();
     // a compose layer draws this text into its own buffer
     if (m_redirectFBO != nullptr) {
 	view = m_redirectToTarget * view;

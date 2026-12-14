@@ -751,6 +751,8 @@ struct TextData {
      * CText draws the simple ones itself and runs the others through this layer (see CText::loadEffects)
      */
     std::unique_ptr<Image> effectLayer;
+    /** orthographic scenes: seen by the perspective camera ("perspectiveoverridefov") instead of the flat one */
+    bool perspective = false;
 };
 
 class Text : public Object, public TextData {

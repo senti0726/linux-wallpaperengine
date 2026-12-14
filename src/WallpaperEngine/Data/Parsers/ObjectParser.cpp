@@ -261,6 +261,7 @@ TextUniquePtr ObjectParser::parseText (const JSON& it, const Project& project, O
 	    .dropShadowSize = it.user ("dropshadowsize", project.properties, 6.0f),
 	    .colorBlendMode = it.user ("colorBlendMode", project.properties, 0),
 	    .effectLayer = std::move (effectLayer),
+	    .perspective = it.optional ("perspective", false),
 	}
     );
 }

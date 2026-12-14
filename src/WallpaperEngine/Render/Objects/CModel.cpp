@@ -192,7 +192,13 @@ public:
 	}
 	m_mvp = m_viewProjection * m_world;
 	m_mvpInverse = glm::inverse (m_mvp);
-	m_normalMatrix = glm::transpose (glm::inverse (glm::mat3 (m_world)));
+	// WE 2.9.23 FUN_14033c320: the model matrix with every axis at length 1, not the inverse transpose.
+	// chroma4 and foliage4 don't normalise the result, so its scale shows in their ambient light
+	for (int i = 0; i < 3; i++) {
+	    const glm::vec3 axis (m_world[i]);
+	    const float length = glm::length (axis);
+	    m_normalMatrix[i] = length > 0.0f ? axis / length : axis;
+	}
 
 	// the scene buffer is upside down, which turns the winding over (as in CModel::render)
 	glFrontFace (GL_CW);

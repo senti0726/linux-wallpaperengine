@@ -9,15 +9,26 @@
 #include "WallpaperEngine/Data/Utils/MemoryStream.h"
 
 #include <algorithm>
+#include <strings.h>
 
 using namespace WallpaperEngine::FileSystem;
 using namespace WallpaperEngine::FileSystem::Adapters;
 
+// WE runs on Windows and finds files whatever their case: workshop 2280730809 packs "materials/UI phai.json" and
+// asks for "materials/ui phai.json". The exact name wins when both are there
+static auto findFile (const auto& files, const std::filesystem::path& path) {
+    const std::string wanted = path.string ();
+    const auto exact = std::ranges::find_if (files, [&wanted] (const auto& file) { return file->filename == wanted; });
+
+    return exact != files.end () ? exact : std::ranges::find_if (files, [&wanted] (const auto& file) {
+	return file->filename.size () == wanted.size ()
+	    && strncasecmp (file->filename.data (), wanted.data (), wanted.size ()) == 0;
+    });
+}
+
 ReadStreamSharedPtr PackageAdapter::open (const std::filesystem::path& path) const {
     // find the file entry
-    const auto it = std::ranges::find_if (this->package->files, [&path] (const auto& file) {
-	return file->filename == path.string ();
-    });
+    const auto it = findFile (this->package->files, path);
 
     if (it == this->package->files.end ()) {
 	throw std::filesystem::filesystem_error ("Cannot find file", path, std::error_code ());
@@ -35,13 +46,7 @@ ReadStreamSharedPtr PackageAdapter::open (const std::filesystem::path& path) con
 }
 
 bool PackageAdapter::exists (const std::filesystem::path& path) const {
-    for (const auto& file : this->package->files) {
-	if (file->filename == path.string ()) {
-	    return true;
-	}
-    }
-
-    return false;
+    return findFile (this->package->files, path) != this->package->files.end ();
 }
 
 std::filesystem::path PackageAdapter::physicalPath (const std::filesystem::path& path) const {

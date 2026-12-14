@@ -1042,6 +1042,10 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	    }
 	}
 
+	// texts and particles draw into what is bound, and a hidden layer that feeds another one leaves its own buffer
+	// there: 2280730809's four progress texts went into it
+	glBindFramebuffer (GL_FRAMEBUFFER, this->getWallpaperFramebuffer ());
+	glViewport (0, 0, this->m_sceneFBO->getRealWidth (), this->m_sceneFBO->getRealHeight ());
 	cur->render ();
     }
 

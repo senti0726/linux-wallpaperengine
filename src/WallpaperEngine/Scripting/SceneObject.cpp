@@ -373,6 +373,13 @@ JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueCo
     if (!config.is_object ()) {
 	return JS_NULL;
     }
+    // a configuration that names no kind of layer is a solid one (2280730809's progress bar tracks: alpha, color, size)
+    if (std::ranges::none_of (
+	    std::array { "image", "sprite", "particle", "model", "text", "light", "sound", "camera", "shape" },
+	    [&config] (const char* key) { return config.contains (key); }
+	)) {
+	config["image"] = "models/util/solidlayer.json";
+    }
     for (const char* key : { "image", "particle", "model", "font" }) {
 	if (const auto path = config.find (key); path != config.end () && path->is_string ()) {
 	    *path = script_asset (container, path->get<std::string> ());

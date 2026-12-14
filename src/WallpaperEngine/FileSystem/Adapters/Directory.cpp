@@ -1,6 +1,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <strings.h>
 
 #include "Directory.h"
 
@@ -9,8 +10,45 @@
 using namespace WallpaperEngine::FileSystem;
 using namespace WallpaperEngine::FileSystem::Adapters;
 
+// WE runs on Windows and finds files whatever their case: for a path that isn't there as written, take the entry that
+// differs only in case at each step. Gives the path back unchanged when there is none
+static std::filesystem::path anyCase (const std::filesystem::path& base, const std::filesystem::path& path) {
+    const auto wanted = base / path;
+    std::error_code error;
+
+    if (std::filesystem::exists (wanted, error)) {
+	return wanted;
+    }
+
+    auto found = base;
+
+    for (const auto& part : path.relative_path ()) {
+	if (std::filesystem::exists (found / part, error)) {
+	    found /= part;
+	    continue;
+	}
+
+	std::filesystem::path match;
+
+	for (const auto& entry : std::filesystem::directory_iterator (found, error)) {
+	    if (strcasecmp (entry.path ().filename ().c_str (), part.c_str ()) == 0) {
+		match = entry.path ();
+		break;
+	    }
+	}
+
+	if (match.empty ()) {
+	    return wanted;
+	}
+
+	found = match;
+    }
+
+    return found;
+}
+
 ReadStreamSharedPtr DirectoryAdapter::open (const std::filesystem::path& path) const {
-    auto finalpath = std::filesystem::canonical (this->basepath / path);
+    auto finalpath = std::filesystem::canonical (anyCase (this->basepath, path));
 
     if (finalpath.string ().find (this->basepath.string ()) != 0) {
 	throw std::filesystem::filesystem_error ("Cannot find file", path, std::error_code ());
@@ -31,7 +69,7 @@ ReadStreamSharedPtr DirectoryAdapter::open (const std::filesystem::path& path) c
 
 bool DirectoryAdapter::exists (const std::filesystem::path& path) const {
     try {
-	const auto finalpath = std::filesystem::canonical (this->basepath / path);
+	const auto finalpath = std::filesystem::canonical (anyCase (this->basepath, path));
 
 	if (finalpath.string ().find (this->basepath.string ()) != 0) {
 	    return false;
@@ -54,7 +92,7 @@ bool DirectoryAdapter::exists (const std::filesystem::path& path) const {
 }
 
 std::filesystem::path DirectoryAdapter::physicalPath (const std::filesystem::path& path) const {
-    auto finalpath = std::filesystem::canonical (this->basepath / path);
+    auto finalpath = std::filesystem::canonical (anyCase (this->basepath, path));
 
     if (finalpath.string ().find (this->basepath.string ()) != 0) {
 	throw std::filesystem::filesystem_error ("Cannot find file", path, std::error_code ());

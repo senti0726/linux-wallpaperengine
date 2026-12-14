@@ -9,6 +9,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_GLYPH_H
+#include FT_MULTIPLE_MASTERS_H
 #include <hb-ft.h>
 #include <hb.h>
 
@@ -400,6 +401,20 @@ const char* kFallbackFonts[] = {
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
 };
+
+// a variable font opens at its default weight, which is Thin for Noto Sans CJK
+void setRegularWeight (FT_Library library, FT_Face face) {
+    FT_MM_Var* axes = nullptr;
+    if (!FT_HAS_MULTIPLE_MASTERS (face) || FT_Get_MM_Var (face, &axes) != 0) {
+	return;
+    }
+    std::vector<FT_Fixed> coords (axes->num_axis);
+    for (FT_UInt i = 0; i < axes->num_axis; i++) {
+	coords[i] = axes->axis[i].tag == FT_MAKE_TAG ('w', 'g', 'h', 't') ? 400 << 16 : axes->axis[i].def;
+    }
+    FT_Set_Var_Design_Coordinates (face, axes->num_axis, coords.data ());
+    FT_Done_MM_Var (library, axes);
+}
 } // namespace
 
 FT_Face CText::faceFor (char32_t cp) {
@@ -437,6 +452,7 @@ FT_Face CText::faceFor (char32_t cp) {
 		}
 		FT_Done_Face (face);
 	    }
+	    setRegularWeight (m_ftLibrary, m_fallbackFace);
 	    break;
 	}
     }

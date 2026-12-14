@@ -307,9 +307,16 @@ void TextureParser::parseAnimations (Texture& header, const BinaryReader& file) 
 	    }
 	    const double gridW = extentX > 0.0f ? extentX : static_cast<double> (header.width);
 	    const double gridH = extentY > 0.0f ? extentY : static_cast<double> (header.height);
-	    const uint32_t cols = static_cast<uint32_t> (std::round (gridW / frameWidth));
+	    uint32_t cols = static_cast<uint32_t> (std::round (gridW / frameWidth));
 	    const uint32_t rows = static_cast<uint32_t> (std::round (gridH / frameHeight));
 	    const uint32_t frameCount = static_cast<uint32_t> (header.frames.size ());
+
+	    // a frame list that runs past the image into the padding: WE wraps at the image's width. 3232289987's
+	    // letters are 9 columns of 50 px in a 450 px image, listed as 10, and every 10th frame was empty
+	    const uint32_t imageCols = static_cast<uint32_t> (std::round (header.width / frameWidth));
+	    if (imageCols < cols && imageCols * rows >= frameCount) {
+		cols = imageCols;
+	    }
 
 	    // Only populate spritesheet metadata if the inferred grid can actually hold all frames
 	    // This prevents GIFs (where frameWidth == textureWidth) from being treated as 1×1 spritesheets

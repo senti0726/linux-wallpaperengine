@@ -364,7 +364,14 @@ void CModel::render () {
 	return;
     }
     const glm::mat4 world = this->worldMatrix (m_mesh);
-    for (const auto& part : m_parts) {
-	part->draw (world, m_mesh.perspective);
+    // solid parts first, then the blended ones, as WE does: a blended part writes no depth, so 3047596375's black body
+    // only covers its white outline shell when it is drawn after it
+    for (const bool solid : { true, false }) {
+	for (const auto& part : m_parts) {
+	    const BlendingMode blending = part->getBlending ();
+	    if ((blending == BlendingMode_Normal || blending == BlendingMode_AlphaToCoverage) == solid) {
+		part->draw (world, m_mesh.perspective);
+	    }
+	}
     }
 }

@@ -1632,6 +1632,7 @@ void CImage::routePasses () {
     for (auto& entry : this->m_allPasses) {
 	entry.routed = entry.visible == nullptr || entry.visible->getBool ();
 	entry.pass->setBlendingMode (entry.blending);
+	entry.pass->setDepthSource (nullptr);
 
 	if (entry.routed) {
 	    this->m_passes.push_back (entry.pass);
@@ -1645,6 +1646,8 @@ void CImage::routePasses () {
 
 	(*last)->setBlendingMode ((*first)->getBlendingMode ());
 	(*first)->setBlendingMode (BlendingMode_Normal);
+	// and its depth test and write: the last pass is the one that draws the layer on the scene (WE does the same)
+	(*last)->setDepthSource (&(*first)->getPass ());
 
 	// a shape quad's light adds onto the scene. lightshafts with DIRECTDRAW writes rgb = colour * fx,
 	// a = fx; the solid layer's translucent composite darkened the scene under the rays. Measured on

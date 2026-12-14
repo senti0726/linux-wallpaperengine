@@ -164,7 +164,9 @@ void CPass::setupRenderFramebuffer () const {
 	    break;
     }
 
-    switch (this->m_pass.depthtest) {
+    const MaterialPass& depth = this->m_depthSource != nullptr ? *this->m_depthSource : this->m_pass;
+
+    switch (depth.depthtest) {
 	case DepthtestMode_Enabled:
 	    glEnable (GL_DEPTH_TEST);
 	    glDepthFunc (GL_LEQUAL);
@@ -186,9 +188,13 @@ void CPass::setupRenderFramebuffer () const {
 	    break;
     }
 
-    switch (this->m_pass.depthwrite) {
+    switch (depth.depthwrite) {
 	case DepthwriteMode_Enabled:
-	    glDepthMask (true);
+	    // WE's renderer never writes depth for a blended draw, whatever the material says: 3453730450's faded-out
+	    // layers would cut the arrow drawn after them
+	    glDepthMask (
+		this->m_blendingmode == BlendingMode_Normal || this->m_blendingmode == BlendingMode_AlphaToCoverage
+	    );
 	    break;
 
 	case DepthwriteMode_Disabled:
@@ -586,6 +592,8 @@ void CPass::setViewProjectionMatrix (const glm::mat4* viewProjection) { this->m_
 void CPass::setBlendingMode (BlendingMode blendingmode) { this->m_blendingmode = blendingmode; }
 
 BlendingMode CPass::getBlendingMode () const { return this->m_blendingmode; }
+
+void CPass::setDepthSource (const MaterialPass* source) { this->m_depthSource = source; }
 
 void CPass::setTexCoord (GLuint texcoord) { this->a_TexCoord = texcoord; }
 

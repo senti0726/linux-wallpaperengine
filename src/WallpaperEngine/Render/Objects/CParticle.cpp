@@ -106,27 +106,28 @@ CParticle::CParticle (Wallpapers::CScene& scene, const Particle& particle) :
 }
 
 void CParticle::resizePool (uint32_t count) {
+    // only the cap: the pool and the vertex buffers grow with what is alive. A scene may ask for far more than
+    // it ever spawns (3329696602's shooting stars: maxcount 100000, 16 trail segments x 16 subdivisions, 11 GB)
     m_maxParticles = count;
-    m_particles.resize (m_maxParticles);
+    m_particles.resize (std::min (m_maxParticles, 256u));
+}
 
-    // Calculate buffer sizes based on renderer type
-    if (m_useRopeRenderer) {
-	// Rope: connects N particles with (N-1) segments, each subdivided into sub-segments
-	// ropetrail: every particle has its own chain of up to segments+1 history points + its head
-	const int subdivision = std::max (1, m_ropeSubdivision);
-	const int maxSubSegments = (m_ropeTrail ? static_cast<int> (m_maxParticles) * (m_ropeSegments + 1)
-						: std::max (1, static_cast<int> (m_maxParticles - 1)))
-	    * subdivision;
-	m_vertices.resize (maxSubSegments * 4 * ROPE_FLOATS_PER_VERTEX);
-	m_indices.resize (maxSubSegments * 6);
-    } else {
-	// Trail particles: (N+1) * 2 vertices for ribbon strip, N * 6 indices for N quads
-	// Normal particles: 4 vertices, 6 indices
-	const int verticesPerParticle = 4;
-	const int indicesPerParticle = 6;
+bool CParticle::reserveParticle (std::vector<ParticleInstance>& particles, uint32_t count) const {
+    if (count >= m_maxParticles) {
+	return false;
+    }
+    if (count >= particles.size ()) {
+	particles.resize (std::min<size_t> (m_maxParticles, std::max<size_t> (count + 1, particles.size () * 2)));
+    }
+    return true;
+}
 
-	m_vertices.resize (m_maxParticles * verticesPerParticle * SPRITE_FLOATS_PER_VERTEX);
-	m_indices.resize (m_maxParticles * indicesPerParticle);
+void CParticle::reserveQuads (size_t quads, size_t floatsPerVertex) {
+    if (m_vertices.size () < quads * 4 * floatsPerVertex) {
+	m_vertices.resize (quads * 4 * floatsPerVertex);
+    }
+    if (m_indices.size () < quads * 6) {
+	m_indices.resize (quads * 6);
     }
 }
 
@@ -551,7 +552,11 @@ void CParticle::setupChildren () {
 	    system->m_follow = this;
 	    // one emitter set per followed parent particle, each with the child's own maxcount
 	    const uint32_t instances = std::min (maxCount, m_maxParticles);
-	    system->resizePool (system->m_maxParticles * std::max (1u, instances));
+	    system->resizePool (
+		static_cast<uint32_t> (
+		    std::min<uint64_t> (static_cast<uint64_t> (system->m_maxParticles) * std::max (1u, instances), INT32_MAX)
+		)
+	    );
 	}
 	system->setup ();
 	m_children.push_back ({
@@ -916,7 +921,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 	 randomPeriodicEmission, emissionTimer = 0.0f, delayTimer = emitter.delay, durationTimer = 0.0f,
 	 periodicTimer = 0.0f, periodicDuration = 0.0f, periodicDelay = 0.0f, emitting = false,
 	 instantaneousEmitted = false] (std::vector<ParticleInstance>& particles, uint32_t& count, float dt) mutable {
-	    if (count >= particles.size ()) {
+	    if (count >= m_maxParticles) {
 		return;
 	    }
 
@@ -985,7 +990,7 @@ EmitterFunc CParticle::createBoxEmitter (const ParticleEmitter& emitter) {
 	    const uint32_t toEmit = m_forcedEmit > 0 ? m_forcedEmit : timedEmission ();
 
 	    // Emit particles
-	    for (uint32_t i = 0; i < toEmit && count < particles.size (); i++) {
+	    for (uint32_t i = 0; i < toEmit && reserveParticle (particles, count); i++) {
 		auto& p = particles[count];
 
 		// World-space systems take the origin as a scene-space offset, as in createSphereEmitter
@@ -1075,7 +1080,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    emissionTimer = 0.0f,
 	    remaining
 	    = emitter.instantaneous] (std::vector<ParticleInstance>& particles, uint32_t& count, float dt) mutable {
-	if (count >= particles.size ()) {
+	if (count >= m_maxParticles) {
 	    return;
 	}
 
@@ -1096,7 +1101,7 @@ EmitterFunc CParticle::createSphereEmitter (const ParticleEmitter& emitter) {
 	    remaining = 0;
 	}
 
-	for (uint32_t i = 0; i < toEmit && count < particles.size (); i++) {
+	for (uint32_t i = 0; i < toEmit && reserveParticle (particles, count); i++) {
 	    auto& p = particles[count];
 
 	    // Determine spawn origin (control point or emitter origin)
@@ -2944,6 +2949,8 @@ void CParticle::renderSprites () {
 	return;
     }
 
+    reserveQuads (aliveCount, SPRITE_FLOATS_PER_VERTEX);
+
     // matrices first: a world-space system bakes the object matrix into its vertices
     updateMatrices ();
     const bool world = isWorldSpace ();
@@ -3235,6 +3242,7 @@ void CParticle::renderRope () {
     // in sub-segment units so each sub-segment quad gets the correct UV slice.
     // UV scale divides the effective length, making UVs exceed [0,1] → texture repeats.
     const uint32_t totalSubSegments = totalPoints - 1;
+    reserveQuads (vertexIndex / 4 + totalSubSegments, ROPE_FLOATS_PER_VERTEX);
     const float uvScale = (m_ropeUVScale > 0.0f) ? m_ropeUVScale : 1.0f;
     const float trailLength = static_cast<float> (totalSubSegments) / uvScale + 1.0f;
     const float usableLength = trailLength - 1.0f;

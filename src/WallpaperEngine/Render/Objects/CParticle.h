@@ -219,6 +219,9 @@ protected:
     void setupChildren ();
     void emitFollowing (float dt);
     void resizePool (uint32_t count);
+    /** Makes room for a particle at index `count`; false when the pool's cap is reached */
+    bool reserveParticle (std::vector<ParticleInstance>& particles, uint32_t count) const;
+    void reserveQuads (size_t quads, size_t floatsPerVertex);
     void followParent ();
     void spawnEventDeath (const glm::vec3& deadPosition);
     void resetForRespawn ();

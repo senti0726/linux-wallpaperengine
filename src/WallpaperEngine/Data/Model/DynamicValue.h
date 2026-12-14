@@ -159,8 +159,10 @@ public:
 
     /**
      * Connects this value to the user property it is bound to, and remembers what the scene stores for it
+     *
+     * @param anyType a script's own property, which takes whatever the user property holds
      */
-    void bindProperty (DynamicValue& property);
+    void bindProperty (DynamicValue& property, bool anyType = false);
     /** how many values are bound to a property right now: the `from` of useStored () for the ones bound later */
     [[nodiscard]] static std::size_t boundCount ();
     /**
@@ -223,6 +225,12 @@ private:
      * Notifies any listeners that the value has changed
      */
     void propagate (UpdateSource source) const;
+    /**
+     * Applies WE's type rules to a value coming from the bound property
+     *
+     * @return Whether the value still has to be copied as it is
+     */
+    bool updateFromProperty (const DynamicValue& property, UpdateSource source);
 
     std::shared_ptr<bool> m_aliveFlag = std::make_shared<bool> (true);
     std::list<std::function<void (const DynamicValue&, UpdateSource)>> m_listeners = {};
@@ -242,6 +250,7 @@ private:
     /** the user property this value follows, and the "value" scene.json has beside it */
     const DynamicValue* m_property = nullptr;
     std::unique_ptr<DynamicValue> m_stored = nullptr;
+    bool m_takesAnyType = false;
     /** All the properties this script takes in */
     std::map<std::string, UserSettingUniquePtr> m_properties;
 };

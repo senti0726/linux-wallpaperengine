@@ -10,6 +10,8 @@ using namespace WallpaperEngine::Data::Model;
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <format>
 
 namespace {
 // every value with a timeline animation; values live as long as the scene data that owns them
@@ -409,7 +411,44 @@ void DynamicValue::update (const Model::Color& newValue, UpdateSource source) {
     this->propagate (source);
 }
 
+bool DynamicValue::updateFromProperty (const DynamicValue& property, UpdateSource source) {
+    // WE 2.9.23's setters look at the type of the property's value (measured with every pairing, and
+    // FUN_14019e760, FUN_14019e670, FUN_14019e320): a bool setting only takes a bool, a number only a number, a
+    // vector a number or text. Anything else leaves the setting as the scene stores it: 3388330010's hand and
+    // phone are stored visible and bound to a combo holding "0"
+    const auto isNumber = [] (const UnderlyingType type) { return type == Float || type == Int; };
+    const auto isVector = [] (const UnderlyingType type) { return type == Vec2 || type == Vec3 || type == Vec4; };
+    const UnderlyingType setting = this->m_stored->m_type;
+    const UnderlyingType given = property.getType ();
+
+    if (setting == Boolean) {
+	return given == Boolean;
+    }
+    if (isNumber (setting)) {
+	return isNumber (given);
+    }
+    if (isVector (setting) && given == String) {
+	glm::vec4 parsed (0.0f, 0.0f, 0.0f, 1.0f);
+	std::sscanf (property.getString ().c_str (), "%f %f %f %f", &parsed.x, &parsed.y, &parsed.z, &parsed.w);
+	if (setting == Vec2) {
+	    this->update (glm::vec2 (parsed), source);
+	} else if (setting == Vec3) {
+	    this->update (glm::vec3 (parsed), source);
+	} else {
+	    this->update (parsed, source);
+	}
+	return false;
+    }
+    return !isVector (setting) || given != Boolean;
+}
+
 void DynamicValue::update (const DynamicValue& other, UpdateSource source) {
+    // an empty condition is none
+    const bool conditional = this->m_condition.has_value () && !this->m_condition->condition.empty ();
+    if (&other == this->m_property && !conditional && !this->m_takesAnyType
+	&& !this->updateFromProperty (other, source)) {
+	return;
+    }
     const auto previousType = this->m_type;
     this->m_vec2 = other.getVec2 ();
     this->m_vec3 = other.getVec3 ();
@@ -430,17 +469,13 @@ void DynamicValue::update (const DynamicValue& other, UpdateSource source) {
     // A combo's value can arrive as a number: 3460798524's "blink" is 0 in project.json, so the
     // blink effect's {"condition": "0"} never matched and the eye never blinked. Compare its text.
     std::optional<std::string> conditionText = std::nullopt;
-    if (this->m_condition.has_value ()) {
+    if (conditional) {
 	switch (other.getType ()) {
 	    case UnderlyingType::String: conditionText = other.getString (); break;
 	    case UnderlyingType::Int: conditionText = std::to_string (other.getInt ()); break;
-	    case UnderlyingType::Float: {
-		const float f = other.getFloat ();
-		if (f == std::floor (f)) {
-		    conditionText = std::to_string (static_cast<long long> (f));
-		}
-		break;
-	    }
+	    case UnderlyingType::Float: conditionText = std::format ("{}", other.getFloat ()); break;
+	    // "true", not "1"
+	    case UnderlyingType::Boolean: conditionText = other.getBool () ? "true" : "false"; break;
 	    default: break;
 	}
     }
@@ -502,7 +537,8 @@ void DynamicValue::connect (DynamicValue* other) {
     this->m_connections.push_back (deregisterFunction);
 }
 
-void DynamicValue::bindProperty (DynamicValue& property) {
+void DynamicValue::bindProperty (DynamicValue& property, const bool anyType) {
+    this->m_takesAnyType = anyType;
     this->m_stored = std::make_unique<DynamicValue> (*this);
     this->m_property = &property;
     boundValues ().push_back (this);

@@ -8,7 +8,9 @@ using namespace WallpaperEngine::Data::Parsers;
 using namespace WallpaperEngine::Data::Builders;
 
 UserSettingUniquePtr
-UserSettingParser::parse (const json& data, const Properties& properties, bool expectColor, bool expectString) {
+UserSettingParser::parse (
+    const json& data, const Properties& properties, bool expectColor, bool expectString, bool scriptProperty
+) {
     auto value = DynamicValueParser::parse (data, properties, expectColor, expectString);
     PropertySharedPtr property;
     std::optional<ConditionInfo> condition = std::nullopt;
@@ -44,7 +46,7 @@ UserSettingParser::parse (const json& data, const Properties& properties, bool e
 	    value->attachCondition (condition.value ());
 	}
 
-	value->bindProperty (*property);
+	value->bindProperty (*property, scriptProperty);
     }
 
     return std::make_unique<UserSetting> (UserSetting {

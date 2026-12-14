@@ -272,7 +272,8 @@ CScene::~CScene () {
     }
 
     for (const GLuint program :
-	 { this->m_hdrBloomProgram, this->m_hdrDownProgram, this->m_hdrUpProgram, this->m_hdrCombineProgram }) {
+	 { this->m_hdrBloomProgram, this->m_hdrDownProgram, this->m_hdrUpProgram, this->m_hdrUpBicubicProgram,
+	   this->m_hdrCombineProgram }) {
 	if (program != GL_NONE) {
 	    glDeleteProgram (program);
 	}
@@ -1054,10 +1055,8 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 // renders into a half-float _rt_FullFrameBuffer, so emissive overbright, lights and additive particles
 // keep what goes over 1.0; that is what blooms (threshold ~1.0). The chain: a thresholded downsample to
 // half size, `iterations` levels each half the last, then back up, each level adding `scatter` times
-// the one below it (additive blending), and the top level is added to the scene. WE's exe drives the
-// passes; the per-pass offsets (g_RenderVar0) and the threshold knee are not in the assets, so the
-// ones here are the usual ones for this kind of chain, checked against WE's own recording of 3444010160
-// (job D, frieren-hdr-ultraonly.mkv, PROGRESS 2026-11-06).
+// the one below it (additive blending), and the top level is added to the scene. Level sizes and count,
+// strength, knee and offsets are WE 2.9.23's own (FUN_14016ef90, FUN_140174c40, FUN_1401747b0).
 //
 namespace {
 const char* HDR_VERTEX = "#version 330\n"
@@ -1068,7 +1067,7 @@ const char* HDR_VERTEX = "#version 330\n"
 			 "    gl_Position = vec4 (p * 2.0 - 1.0, 0.0, 1.0);\n"
 			 "}\n";
 
-// hdr_downsample.frag, non-bicubic, with its BLOOM and UPSAMPLE combos
+// hdr_downsample.frag with its BLOOM, UPSAMPLE and BICUBIC combos
 const char* HDR_DOWNSAMPLE = "in vec2 v_TexCoord;\n"
 			     "out vec4 out_FragColor;\n"
 			     "uniform sampler2D g_Texture0;\n"
@@ -1077,11 +1076,38 @@ const char* HDR_DOWNSAMPLE = "in vec2 v_TexCoord;\n"
 			     "uniform vec4 g_BloomBlendParams;\n"
 			     "uniform vec3 g_BloomTint;\n"
 			     "uniform float g_BloomScatter;\n"
+			     "#if BICUBIC\n"
+			     "vec4 cubic (float v) {\n"
+			     "    vec4 n = vec4 (1.0, 2.0, 3.0, 4.0) - v;\n"
+			     "    vec4 s = n * n * n;\n"
+			     "    float x = s.x;\n"
+			     "    float y = s.y - 4.0 * s.x;\n"
+			     "    float z = s.z - 4.0 * s.y + 6.0 * s.x;\n"
+			     "    return vec4 (x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);\n"
+			     "}\n"
+			     "vec4 fetch (vec2 uv) {\n"
+			     "    vec2 texSize = 0.5 / g_RenderVar0.xy;\n"
+			     "    uv = uv * texSize - 0.5;\n"
+			     "    vec2 fxy = fract (uv);\n"
+			     "    uv -= fxy;\n"
+			     "    vec4 xcubic = cubic (fxy.x);\n"
+			     "    vec4 ycubic = cubic (fxy.y);\n"
+			     "    vec4 s = vec4 (xcubic.xz + xcubic.yw, ycubic.xz + ycubic.yw);\n"
+			     "    vec4 offset = uv.xxyy + vec2 (-0.5, 1.5).xyxy + vec4 (xcubic.yw, ycubic.yw) / s;\n"
+			     "    offset /= texSize.xxyy;\n"
+			     "    float sx = s.x / (s.x + s.y);\n"
+			     "    float sy = s.z / (s.z + s.w);\n"
+			     "    return mix (mix (texture (g_Texture0, offset.yw), texture (g_Texture0, offset.xw), sx),\n"
+			     "                mix (texture (g_Texture0, offset.yz), texture (g_Texture0, offset.xz), sx), sy);\n"
+			     "}\n"
+			     "#else\n"
+			     "#define fetch(uv) texture (g_Texture0, uv)\n"
+			     "#endif\n"
 			     "void main () {\n"
-			     "    vec3 albedo = texture (g_Texture0, v_TexCoord + g_RenderVar0.xy).rgb +\n"
-			     "                  texture (g_Texture0, v_TexCoord + g_RenderVar0.zy).rgb +\n"
-			     "                  texture (g_Texture0, v_TexCoord + g_RenderVar0.xw).rgb +\n"
-			     "                  texture (g_Texture0, v_TexCoord + g_RenderVar0.zw).rgb;\n"
+			     "    vec3 albedo = fetch (v_TexCoord + g_RenderVar0.xy).rgb +\n"
+			     "                  fetch (v_TexCoord + g_RenderVar0.zy).rgb +\n"
+			     "                  fetch (v_TexCoord + g_RenderVar0.xw).rgb +\n"
+			     "                  fetch (v_TexCoord + g_RenderVar0.zw).rgb;\n"
 			     "#if UPSAMPLE\n"
 			     "    albedo *= 0.25 * g_BloomScatter;\n"
 			     "#else\n"
@@ -1152,9 +1178,9 @@ GLuint linkHdrProgram (const std::string& fragment) {
     return program;
 }
 
-std::string hdrDownsample (const bool bloom, const bool upsample) {
+std::string hdrDownsample (const bool bloom, const bool upsample, const bool bicubic = false) {
     return std::string ("#version 330\n#define BLOOM ") + (bloom ? "1" : "0") + "\n#define UPSAMPLE "
-	+ (upsample ? "1" : "0") + "\n" + HDR_DOWNSAMPLE;
+	+ (upsample ? "1" : "0") + "\n#define BICUBIC " + (bicubic ? "1" : "0") + "\n" + HDR_DOWNSAMPLE;
 }
 
 void hdrDraw (const GLuint program, const CFBO& target, const GLuint source, const glm::vec4& renderVar) {
@@ -1173,7 +1199,21 @@ void CScene::setupHdrBloom () {
     const uint32_t width = this->m_sceneFBO->getRealWidth ();
     const uint32_t height = this->m_sceneFBO->getRealHeight ();
     const auto& bloom = this->getScene ().camera.bloom;
-    const int iterations = glm::clamp (bloom.hdrIterations, 1, 12);
+
+    // WE sizes the chain from the screen, not from the projection: 3437487219 is 7680x4320, and levels cut from a
+    // buffer that large made its glow 4x too narrow on a 1080p output
+    const float outW = static_cast<float> (this->getContext ().getOutput ().getFullWidth ());
+    const float outH = static_cast<float> (this->getContext ().getOutput ().getFullHeight ());
+    const float shrink = std::max (1.0f, std::min (width / std::max (outW, 1.0f), height / std::max (outH, 1.0f)));
+    const auto baseW = std::max (2u, static_cast<uint32_t> (std::lround (width / shrink)));
+    const auto baseH = std::max (2u, static_cast<uint32_t> (std::lround (height / shrink)));
+
+    // the most levels the size allows, 8 at best (FUN_14016ef90)
+    int cap = 0;
+    for (uint32_t half = std::min (baseW, baseH) / 2; half != 0 && cap < 8; half >>= 1) {
+	cap++;
+    }
+    const int iterations = std::max (1, std::min (bloom.hdrIterations, cap));
 
     // the HDR bloom has no layer whose passes run these scripts (the LDR one does): 2530355779 ties its strength to
     // audio, a tenth of the editor value with nothing playing, and its jellyfish burned out white
@@ -1186,9 +1226,19 @@ void CScene::setupHdrBloom () {
 	this->m_objects.emplace (-1, this->m_bloomObject);
     }
 
+    // halved until the last step is under 2x, so the linear blits skip no pixel
+    for (uint32_t w = width, h = height; w > baseW;) {
+	w = std::max (baseW, (w + 1) / 2);
+	h = std::max (baseH, (h + 1) / 2);
+	this->m_hdrInputs.push_back (this->create (
+	    "_rt_hdrBloomInput" + std::to_string (this->m_hdrInputs.size ()), TextureFormat_RGBA16161616f,
+	    TextureFlags_ClampUVs, 1.0, { w, h }, { w, h }
+	));
+    }
+
     for (int i = 0; i < iterations; i++) {
-	const uint32_t w = std::max (1u, width >> (i + 1));
-	const uint32_t h = std::max (1u, height >> (i + 1));
+	const uint32_t w = std::max (1u, baseW >> (i + 1));
+	const uint32_t h = std::max (1u, baseH >> (i + 1));
 
 	this->m_hdrLevels.push_back (this->create (
 	    "_rt_hdrBloom" + std::to_string (i), TextureFormat_RGBA16161616f, TextureFlags_ClampUVs, 1.0, { w, h },
@@ -1204,6 +1254,7 @@ void CScene::setupHdrBloom () {
     this->m_hdrBloomProgram = linkHdrProgram (hdrDownsample (true, false));
     this->m_hdrDownProgram = linkHdrProgram (hdrDownsample (false, false));
     this->m_hdrUpProgram = linkHdrProgram (hdrDownsample (false, true));
+    this->m_hdrUpBicubicProgram = linkHdrProgram (hdrDownsample (false, true, true));
     this->m_hdrCombineProgram = linkHdrProgram (HDR_COMBINE);
 }
 
@@ -1211,7 +1262,7 @@ void CScene::renderHdrBloom () {
     const auto& bloom = this->getScene ().camera.bloom;
     const float threshold = bloom.threshold->value->getFloat ();
     // the soft knee under the threshold: "threshold smoothing" (bloomhdrfeather) as a fraction of it
-    const float knee = std::max (threshold * bloom.hdrFeather, 0.00001f);
+    const float knee = threshold * bloom.hdrFeather;
 
     // the fullscreen triangles take gl_VertexID only, but a core context still needs a VAO bound: CText unbinds
     // to 0 after drawing, and a scene with text (2537500835) then raised GL_INVALID_OPERATION on every bloom
@@ -1221,36 +1272,37 @@ void CScene::renderHdrBloom () {
     glDisable (GL_DEPTH_TEST);
     glDisable (GL_CULL_FACE);
 
-    // the scene (full size) into level 0 (half size), thresholded and scaled by strength and tint
-    const auto& first = *this->m_hdrLevels.front ();
-    // Taken literally, the chain sums every level: scatter^k for k = 0..levels-1, 255x at scatter 2 over 8
-    // levels, which turns 3444010160 white. Normalised by that sum, scatter picks how much of the glow goes
-    // to the wide levels; the gain of 4 on top is fitted to WE's own HDR recording of 3444010160 (the halo
-    // 0-400 px around the flowers within ~1 level of 255, PROGRESS 2026-11-06). WE's exact scale is in its
-    // exe, not in the assets.
-    float weights = 0.0f;
-    float weight = 1.0f;
-
-    for (size_t i = 0; i < this->m_hdrLevels.size (); i++) {
-	weights += weight;
-	weight *= bloom.hdrScatter;
+    const CFBO* input = this->m_sceneFBO.get ();
+    for (const auto& smaller : this->m_hdrInputs) {
+	glBindFramebuffer (GL_READ_FRAMEBUFFER, input->getFramebuffer ());
+	glBindFramebuffer (GL_DRAW_FRAMEBUFFER, smaller->getFramebuffer ());
+	glBlitFramebuffer (
+	    0, 0, input->getRealWidth (), input->getRealHeight (), 0, 0, smaller->getRealWidth (),
+	    smaller->getRealHeight (), GL_COLOR_BUFFER_BIT, GL_LINEAR
+	);
+	input = smaller.get ();
     }
 
-    constexpr float HDR_BLOOM_GAIN = 4.0f;
+    // the scene (output size) into level 0 (half size), thresholded and scaled by strength and tint
+    const auto& first = *this->m_hdrLevels.front ();
+    // the chain sums scatter^k over its levels; WE holds that down with one term of it (FUN_140174c40)
+    const float strength = bloom.strength->value->getFloat ()
+	/ (std::pow (bloom.hdrScatter, static_cast<float> (std::max<size_t> (this->m_hdrLevels.size (), 2) - 2))
+	   + 1.0f);
     glUseProgram (this->m_hdrBloomProgram);
     glUniform1f (
 	glGetUniformLocation (this->m_hdrBloomProgram, "g_BloomStrength"),
-	HDR_BLOOM_GAIN * bloom.strength->value->getFloat () / weights
+	strength
     );
     glUniform4f (
 	glGetUniformLocation (this->m_hdrBloomProgram, "g_BloomBlendParams"), threshold, threshold - knee, 2.0f * knee,
-	0.25f / knee
+	0.25f / (knee + 0.00001f)
     );
     glUniform3f (glGetUniformLocation (this->m_hdrBloomProgram, "g_BloomTint"), bloom.tint.r, bloom.tint.g, bloom.tint.b);
     {
-	const float tx = 1.0f / this->m_sceneFBO->getRealWidth ();
-	const float ty = 1.0f / this->m_sceneFBO->getRealHeight ();
-	hdrDraw (this->m_hdrBloomProgram, first, this->m_sceneFBO->getTextureID (0), { -tx, -ty, tx, ty });
+	const float tx = 1.0f / input->getRealWidth ();
+	const float ty = 1.0f / input->getRealHeight ();
+	hdrDraw (this->m_hdrBloomProgram, first, input->getTextureID (0), { -tx, -ty, tx, ty });
     }
 
     // down the chain: each level a 4-tap box of the one above it
@@ -1261,19 +1313,23 @@ void CScene::renderHdrBloom () {
 	hdrDraw (this->m_hdrDownProgram, *this->m_hdrLevels[i], source.getTextureID (0), { -tx, -ty, tx, ty });
     }
 
-    // back up: each level adds scatter x the (already accumulated) level below it
+    // back up: each level adds scatter x the (already accumulated) level below it, the two widest steps bicubic
     glEnable (GL_BLEND);
     glBlendEquation (GL_FUNC_ADD);
     glBlendFunc (GL_ONE, GL_ONE);
-    glUseProgram (this->m_hdrUpProgram);
-    glUniform1f (glGetUniformLocation (this->m_hdrUpProgram, "g_BloomScatter"), bloom.hdrScatter);
+    for (const GLuint program : { this->m_hdrUpProgram, this->m_hdrUpBicubicProgram }) {
+	glUseProgram (program);
+	glUniform1f (glGetUniformLocation (program, "g_BloomScatter"), bloom.hdrScatter);
+    }
 
     for (size_t i = this->m_hdrLevels.size () - 1; i > 0; i--) {
 	const auto& source = *this->m_hdrLevels[i];
 	const auto& target = *this->m_hdrLevels[i - 1];
 	const float tx = 0.5f / source.getRealWidth ();
 	const float ty = 0.5f / source.getRealHeight ();
-	hdrDraw (this->m_hdrUpProgram, target, source.getTextureID (0), { -tx, -ty, tx, ty });
+	const GLuint program = i + 2 < this->m_hdrLevels.size () ? this->m_hdrUpProgram : this->m_hdrUpBicubicProgram;
+	// positive first: the bicubic fetch takes the texture's size from xy
+	hdrDraw (program, target, source.getTextureID (0), { tx, ty, -tx, -ty });
     }
 
     glDisable (GL_BLEND);

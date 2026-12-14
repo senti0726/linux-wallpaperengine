@@ -178,12 +178,15 @@ private:
     std::shared_ptr<const CFBO> _rt_8FrameBuffer = nullptr;
     std::shared_ptr<const CFBO> _rt_Bloom = nullptr;
     std::shared_ptr<const CFBO> _rt_shadowAtlas = nullptr;
-    /** HDR bloom: half-float chain, level 0 at half the scene size, each next level half again */
+    /** HDR bloom: the scene brought down to the output's size (empty when it already is) */
+    std::vector<std::shared_ptr<const CFBO>> m_hdrInputs = {};
+    /** HDR bloom: half-float chain, level 0 at half the output size, each next level half again */
     std::vector<std::shared_ptr<const CFBO>> m_hdrLevels = {};
     std::shared_ptr<const CFBO> m_hdrResolve = nullptr;
     GLuint m_hdrBloomProgram = GL_NONE;
     GLuint m_hdrDownProgram = GL_NONE;
     GLuint m_hdrUpProgram = GL_NONE;
+    GLuint m_hdrUpBicubicProgram = GL_NONE;
     GLuint m_hdrCombineProgram = GL_NONE;
     /** framebuffer pixels per projection unit: >1 when the projection is smaller than the output */
     float m_renderScale = 1.0f;

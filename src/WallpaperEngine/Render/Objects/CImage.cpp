@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <sstream>
 
@@ -212,6 +213,9 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     auto scene_width = static_cast<float> (scene.getWidth ());
     auto scene_height = static_cast<float> (scene.getHeight ());
 
+    // the largest side the layer's own buffers may have (only far-grown shape quads get a limit)
+    float bufferLimit = std::numeric_limits<float>::max ();
+
     const auto transform = this->resolveTransform (this->getImage ());
     glm::vec3 origin = transform.origin;
     glm::vec2 size = this->getSize ();
@@ -234,6 +238,11 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	    // so every pixel keeps its ray coordinate
 	    if (override.x <= 0.0f) {
 		this->extendShapeQuad (size);
+		// past 4x the buffer stops growing with the quad: the rays are stretched with it and stay smooth
+		// (3437487219 grows 12.7 x 8.5 from 4320, a 54756 px wide quad)
+		if (std::max (size.x, size.y) > 4.0f * scene_height) {
+		    bufferLimit = 8192.0f;
+		}
 	    }
 	} else if (this->m_image.model->solidlayer && size.x == 0.0f && size.y == 0.0f) {
 	    if (this->m_image.sizeGiven) {
@@ -252,8 +261,9 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	// https://docs.wallpaperengine.io/en/scene/scenescript/reference/event/cursor.html same applies to effects
 	// TODO: create a dummy texture of correct size, fbo constructors should be enough, but this should be properly
 	// handled
+	const glm::vec2 buffer = glm::min (size, glm::vec2 (bufferLimit));
 	this->m_texture = std::make_shared<CFBO> (
-	    "", TextureFormat_ARGB8888, TextureFlags_NoFlags, 1, size.x, size.y, size.x, size.y
+	    "", TextureFormat_ARGB8888, TextureFlags_NoFlags, 1, buffer.x, buffer.y, buffer.x, buffer.y
 	);
     }
 
@@ -337,13 +347,14 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     const TextureFormat layerFormat
 	= this->getScene ().getScene ().hdr ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888;
 
+    const glm::vec2 bufferSize = glm::min (layerSize, glm::vec2 (bufferLimit));
     const auto mainFBO = scene.create (
-	nameA.str (), layerFormat, this->m_texture->getFlags (), 1, { layerSize.x, layerSize.y },
-	{ layerSize.x, layerSize.y }
+	nameA.str (), layerFormat, this->m_texture->getFlags (), 1, { bufferSize.x, bufferSize.y },
+	{ bufferSize.x, bufferSize.y }
     );
     const auto subFBO = scene.create (
-	nameB.str (), layerFormat, this->m_texture->getFlags (), 1, { layerSize.x, layerSize.y },
-	{ layerSize.x, layerSize.y }
+	nameB.str (), layerFormat, this->m_texture->getFlags (), 1, { bufferSize.x, bufferSize.y },
+	{ bufferSize.x, bufferSize.y }
     );
     this->m_currentMainFBO = this->m_mainFBO = mainFBO;
     this->m_currentSubFBO = this->m_subFBO = subFBO;
@@ -1664,8 +1675,7 @@ void CImage::extendShapeQuad (glm::vec2& size) {
 		values[i] = points[i]->value->getVec2 ();
 		reach = glm::max (reach, glm::abs (values[i] - 0.5f));
 	    }
-	    // capped: a point far out (k 4 = 4 x 1440 px) adds only the faint tail of its rays
-	    const glm::vec2 k = glm::min (reach * 2.0f, glm::vec2 (4.0f));
+	    const glm::vec2 k = reach * 2.0f;
 	    if (k.x <= 1.0f && k.y <= 1.0f) {
 		continue;
 	    }
@@ -2408,6 +2418,10 @@ void CImage::updateEffectMatrices (const glm::vec3& scale) {
 const Image& CImage::getImage () const { return this->m_image; }
 
 glm::vec2 CImage::getSize () const {
+    // a shape quad's texture is an empty stand-in that can be smaller than the quad (buffer limit, GL limit)
+    if (this->m_image.shapeQuad && this->m_size.x > 0.0f) {
+	return this->m_size;
+    }
     // A passthrough (compose) layer's texture is the scene framebuffer it samples
     // (_rt_FullFrameBuffer), so its real size is the projection's. The layer itself is the
     // size the scene declares: 3022080536's audio bars came out 6208/3840 too wide and tall.

@@ -180,8 +180,9 @@ std::string dropUnmatchedEndifs (const std::string& source) {
 /**
  * HLSL lets a pixel shader write to its inputs; GLSL does not (3082978660's modified audio bars write
  * v_TexCoord). For each varying the fragment shader assigns, the varying is renamed in both stages and the
- * fragment gets a writable global of the old name, copied from it first thing in main. Shaders that never
- * write a varying are returned as they are
+ * fragment gets a writable global of the old name, copied from it first thing in main. A shader can have one
+ * main per #if branch (3232289987's auto_sway has three), so each gets the copy, if its branch declares the
+ * varying. Shaders that never write a varying are returned as they are
  */
 void copyAssignedVaryings (std::string& vertex, std::string& fragment) {
     static const std::regex declaration (R"(\bvarying\s+(\w+)\s+(\w+)\s*;)");
@@ -201,11 +202,11 @@ void copyAssignedVaryings (std::string& vertex, std::string& fragment) {
 	vertex = std::regex_replace (vertex, word, renamed);
 	fragment = std::regex_replace (
 	    fragment, std::regex (R"(\bvarying\s+)" + type + R"(\s+)" + name + R"(\s*;)"),
-	    "varying " + type + " " + renamed + ";\n" + type + " " + name + ";"
+	    "varying " + type + " " + renamed + ";\n" + type + " " + name + ";\n#define WE_COPY_" + name + " 1\n"
 	);
 	fragment = std::regex_replace (
 	    fragment, std::regex (R"(\bvoid\s+main\s*\(\s*(void)?\s*\)\s*\{)"),
-	    "void main () {\n\t" + name + " = " + renamed + ";", std::regex_constants::format_first_only
+	    "void main () {\n#ifdef WE_COPY_" + name + "\n\t" + name + " = " + renamed + ";\n#endif\n"
 	);
 	// the search above restarted on a changed string
 	copyAssignedVaryings (vertex, fragment);

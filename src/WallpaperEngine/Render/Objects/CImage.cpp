@@ -92,7 +92,8 @@ struct PuppetVertexLayout {
  * the layout: position (0x1, 12 bytes), normal (0x2, 12), tangent (0x4, 16), then bone
  * indices + weights (0x01800000, 16 + 16), then uv (0x8, 8). Checked on every puppet in the
  * workshop folder (MDLV0013/16/17/19/21/23): 0x0180000f = 80 bytes, 0x01800009 = 52, static
- * meshes 0x9 = 20 and 0xf = 48. MDLV0013 writes 0 and means the 52-byte skinned layout.
+ * meshes 0x9 = 20 and 0xf = 48. MDLV0013 and 14 write 0 there: their mask is the file header's
+ * first word (0x01800009 in most, 0x9 in 2382467635's oni_puppet.mdl).
  * 0x10000 is a 16-byte position (xyz + one unused float) in place of 0x1: 0x0181000e = 84
  * bytes (3577990983's sl_puppet.mdl, MDLV0023).
  */
@@ -100,9 +101,6 @@ std::optional<PuppetVertexLayout> puppetVertexLayout (const uint32_t mask) {
     constexpr uint32_t position = 0x1, normal = 0x2, tangent = 0x4, uv = 0x8, skin = 0x01800000;
     constexpr uint32_t position4 = 0x10000;
 
-    if (mask == 0) {
-	return PuppetVertexLayout { .stride = 52, .boneIndexOffset = 12, .uvOffset = 44 };
-    }
     const uint32_t positionBits = mask & (position | position4);
     if ((mask & ~(position | position4 | normal | tangent | uv | skin)) != 0 || (mask & uv) == 0
 	|| (positionBits != position && positionBits != position4)
@@ -125,9 +123,13 @@ std::optional<PuppetMeshBlock> findPuppetMeshBlock (
     const BinaryReader& reader, size_t markerSize, size_t mdlsOffset, size_t meshHeaderSize,
     std::optional<PuppetVertexLayout>& layout
 ) {
+    reader.base ().seekg (static_cast<std::streamoff> (markerSize), std::ios::beg);
+    const uint32_t fileMask = reader.nextUInt32 ();
+
     for (size_t offset = markerSize; offset + meshHeaderSize + sizeof (uint32_t) < mdlsOffset; offset++) {
 	reader.base ().seekg (static_cast<std::streamoff> (offset), std::ios::beg);
-	layout = puppetVertexLayout (reader.nextUInt32 ());
+	const uint32_t blockMask = reader.nextUInt32 ();
+	layout = puppetVertexLayout (blockMask == 0 ? fileMask : blockMask);
 	if (!layout.has_value ()) {
 	    continue;
 	}

@@ -205,8 +205,10 @@ CText::~CText () {
     if (m_ftFace != nullptr) {
 	FT_Done_Face (m_ftFace);
     }
-    if (m_fallbackFace != nullptr) {
-	FT_Done_Face (m_fallbackFace);
+    for (FT_Face face : m_fallbackFaces) {
+	if (face != nullptr) {
+	    FT_Done_Face (face);
+	}
     }
     if (m_ftLibrary != nullptr) {
 	FT_Done_FreeType (m_ftLibrary);
@@ -393,13 +395,19 @@ std::vector<char32_t> decodeUtf8 (const std::string& text) {
     return out;
 }
 
-// For characters the scene's font lacks (3326873240's custom text is Chinese in a Latin font). Windows
-// falls back to Microsoft YaHei; Noto Sans CJK SC is the nearest thing here
-const char* kFallbackFonts[] = {
-    "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
-    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
+// For characters the scene's font lacks, letters included: 2992660460's icon font has none. WE tries Arial,
+// Segoe UI Emoji, Arial Unicode, Segoe UI, its own Twemoji, Segoe UI Symbol, Microsoft YaHei, Malgun Gothic
+// (table at 0x140589950, loop in FUN_1401b9330). These are the nearest ones here, without the colour emoji
+// fonts; the first path that exists stands for its row
+const std::vector<const char*> kFallbackFonts[] = {
+    { "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
+      "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf" },
+    { "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+      "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+      "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+      "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf" },
+    { "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      "/usr/share/fonts/TTF/DejaVuSans.ttf" },
 };
 
 // a variable font opens at its default weight, which is Thin for Noto Sans CJK
@@ -417,52 +425,50 @@ void setRegularWeight (FT_Library library, FT_Face face) {
 }
 } // namespace
 
+FT_Face CText::loadFallback (size_t index) const {
+    for (const auto* path : kFallbackFonts[index]) {
+	FT_Face chosen = nullptr;
+	if (!std::filesystem::exists (path) || FT_New_Face (m_ftLibrary, path, 0, &chosen) != 0) {
+	    continue;
+	}
+
+	// a collection: take its Simplified Chinese face, else the first
+	const FT_Long faces = chosen->num_faces;
+	for (FT_Long i = 1; i < faces; i++) {
+	    FT_Face face = nullptr;
+	    if (FT_New_Face (m_ftLibrary, path, i, &face) != 0) {
+		continue;
+	    }
+	    const std::string family = face->family_name ? face->family_name : "";
+	    if (family.find (" SC") != std::string::npos) {
+		FT_Done_Face (chosen);
+		chosen = face;
+		break;
+	    }
+	    FT_Done_Face (face);
+	}
+	setRegularWeight (m_ftLibrary, chosen);
+	return chosen;
+    }
+    return nullptr;
+}
+
 FT_Face CText::faceFor (char32_t cp) {
-    if (FT_Get_Char_Index (m_ftFace, cp) != 0 || cp < 0x80) {
+    if (FT_Get_Char_Index (m_ftFace, cp) != 0) {
 	return m_ftFace;
     }
 
-    if (!m_fallbackTried) {
-	m_fallbackTried = true;
-
-	for (const auto* path : kFallbackFonts) {
-	    if (!std::filesystem::exists (path)) {
-		continue;
-	    }
-
-	    // a collection: take its Simplified Chinese face, else the first
-	    FT_Face first = nullptr;
-	    if (FT_New_Face (m_ftLibrary, path, 0, &first) != 0) {
-		continue;
-	    }
-
-	    const FT_Long faces = first->num_faces;
-	    m_fallbackFace = first;
-
-	    for (FT_Long index = 1; index < faces; index++) {
-		FT_Face face = nullptr;
-		if (FT_New_Face (m_ftLibrary, path, index, &face) != 0) {
-		    continue;
-		}
-		const std::string family = face->family_name ? face->family_name : "";
-		if (family.find (" SC") != std::string::npos) {
-		    FT_Done_Face (m_fallbackFace);
-		    m_fallbackFace = face;
-		    break;
-		}
-		FT_Done_Face (face);
-	    }
-	    setRegularWeight (m_ftLibrary, m_fallbackFace);
-	    break;
+    for (size_t i = 0; i < std::size (kFallbackFonts); i++) {
+	if (i == m_fallbackFaces.size ()) {
+	    m_fallbackFaces.push_back (this->loadFallback (i));
+	}
+	FT_Face face = m_fallbackFaces[i];
+	if (face != nullptr && FT_Get_Char_Index (face, cp) != 0) {
+	    applyFontSize (face);
+	    return face;
 	}
     }
-
-    if (m_fallbackFace == nullptr || FT_Get_Char_Index (m_fallbackFace, cp) == 0) {
-	return m_ftFace;
-    }
-
-    applyFontSize (m_fallbackFace);
-    return m_fallbackFace;
+    return m_ftFace;
 }
 
 namespace {

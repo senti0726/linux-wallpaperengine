@@ -122,9 +122,9 @@ private:
 
     FT_Library m_ftLibrary = nullptr;
     FT_Face m_ftFace = nullptr;
-    /** CJK fallback for code points the scene's font lacks, loaded on first need */
-    FT_Face m_fallbackFace = nullptr;
-    bool m_fallbackTried = false;
+    /** fallbacks for code points the scene's font lacks, in kFallbackFonts' order, each loaded on first need */
+    std::vector<FT_Face> m_fallbackFaces;
+    FT_Face loadFallback (size_t index) const;
     FT_Face faceFor (char32_t cp);
     std::vector<uint8_t> m_fontData;
     std::string m_fontPath;

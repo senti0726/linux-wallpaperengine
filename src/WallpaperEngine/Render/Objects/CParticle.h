@@ -347,8 +347,6 @@ private:
     glm::vec3 m_transformedOrigin { 0.0f };
 
     // Last known resolution for detecting changes
-    float m_lastScreenWidth { 0.0f };
-    float m_lastScreenHeight { 0.0f };
 
     // Random number generator
     std::mt19937 m_rng;
@@ -379,7 +377,8 @@ private:
     CParticle* m_staticParent { nullptr }; // set on a static child: the system whose object space it lives in
     CParticle* m_eventParent { nullptr }; // set on an eventdeath child: the parent whose particle spawned it
     glm::vec3 m_parentScale { 1.0f }; // scale of the parent chain (not this object's own)
-    [[nodiscard]] glm::vec3 resolveParentScale () const;
+    float m_parentAngle { 0.0f }; // z turn of the parent chain
+    void updateObjectTransform (); // m_transformedOrigin and the two above, as they are this frame
     glm::mat4 m_childLocal { 1.0f }; // a static/eventdeath child's transform in parent/world space
     uint32_t m_nextUid { 0 };
 };

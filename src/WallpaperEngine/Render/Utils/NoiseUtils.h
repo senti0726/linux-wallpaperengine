@@ -71,6 +71,18 @@ inline double perlinGrad (int hash, double x, double y, double z) {
     }
 }
 
+// 1D simplex noise, WE's FUN_140348870
+inline float simplexNoise1 (float x) {
+    const int cell = static_cast<int> (std::floor (x));
+    const float x0 = x - static_cast<float> (cell);
+    const auto corner = [] (int hash, float d) {
+	const float grad = static_cast<float> ((hash & 7) + 1) * ((hash & 8) != 0 ? -1.0f : 1.0f);
+	const float t = 1.0f - d * d;
+	return t * t * t * t * grad * d;
+    };
+    return 0.395f * (corner (PERLIN_PERM[cell & 255], x0) + corner (PERLIN_PERM[(cell + 1) & 255], x0 - 1.0f));
+}
+
 // Perlin noise ease curve (6t^5 - 15t^4 + 10t^3)
 inline double perlinEase (double t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
 

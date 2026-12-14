@@ -155,22 +155,7 @@ void CParticle::setup () {
 	return;
     }
 
-    // Convert origin from screen space to centered space
-    // Projection uses ortho(-width/2, width/2, -height/2, height/2)
-    // but particle origins are in screen space where (0,0) is top-left
-    m_lastScreenWidth = getScene ().getCamera ().getWidth ();
-    m_lastScreenHeight = getScene ().getCamera ().getHeight ();
-
-    // through the parent chain: 3233141951's eye flames (593, 363) sit at -141,-72 under group 596
-    glm::vec3 origin = this->resolveTransform (m_particle).origin;
-    origin.x -= m_lastScreenWidth / 2.0f;
-    origin.y = m_lastScreenHeight / 2.0f - origin.y;
-    // a 3D scene's world isn't centred on the canvas
-    if (getScene ().getScene ().camera.projection.isPerspective) {
-	origin = glm::vec3 (this->worldMatrixYDown (m_particle)[3]);
-    }
-    m_transformedOrigin = origin;
-    m_parentScale = this->resolveParentScale ();
+    this->updateObjectTransform ();
 
     // Load particle material constants
     if (m_particle.material && m_particle.material->material && !m_particle.material->material->passes.empty ()) {
@@ -342,23 +327,10 @@ void CParticle::updateControlPoints () {
 
 void CParticle::update (float dt) {
     m_simTime += dt;
-    // Detect resolution changes and recalculate transformed origin
-    float screenWidth = static_cast<float> (getScene ().getWidth ());
-    float screenHeight = static_cast<float> (getScene ().getHeight ());
-
-    if (screenWidth != m_lastScreenWidth || screenHeight != m_lastScreenHeight) {
-	// Resolution changed - recalculate transformed origin
-	glm::vec3 origin = this->resolveTransform (m_particle).origin;
-	origin.x -= screenWidth / 2.0f;
-	origin.y = screenHeight / 2.0f - origin.y;
-	if (getScene ().getScene ().camera.projection.isPerspective) {
-	    origin = glm::vec3 (this->worldMatrixYDown (m_particle)[3]);
-	}
-	m_transformedOrigin = origin;
-
-	m_lastScreenWidth = screenWidth;
-	m_lastScreenHeight = screenHeight;
-    }
+    // a script can move the object or a parent: 3232289987's 2953 only gets its place from one
+    this->updateObjectTransform ();
+    const float screenWidth = static_cast<float> (getScene ().getWidth ());
+    const float screenHeight = static_cast<float> (getScene ().getHeight ());
 
     this->updateControlPoints ();
 
@@ -1589,94 +1561,33 @@ InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const Turbu
     DynamicValue* rightVal = init.right->value.get ();
     DynamicValue* speedOverride = m_particle.instanceOverride.speed->value.get ();
 
+    // WE 2.9.23 FUN_1402155d0 case 9: one slow 1D noise over the scene's clock turns "forward" round "right". The
+    // particle's position plays no part, so everything born at one moment leaves the same way
     return [this, speedMin, speedMax, offsetVal, scaleVal, forwardVal, timeScaleVal, phaseMinVal, phaseMaxVal, rightVal,
 	    speedOverride] (ParticleInstance& p) {
-	// Get direction parameters
+	// y up like WE, flipped at the end
 	glm::vec3 forward = forwardVal->getVec3 ();
 	glm::vec3 right = rightVal->getVec3 ();
-	// Y-flip for coordinate system conversion
-	forward.y = -forward.y;
-	right.y = -right.y;
+	forward = glm::length (forward) > 0.0001f ? glm::normalize (forward) : glm::vec3 (0.0f, 1.0f, 0.0f);
+	right = glm::length (right) > 0.0001f ? glm::normalize (right) : glm::vec3 (0.0f, 0.0f, 1.0f);
 
-	if (glm::length (forward) > 0.0001f) {
-	    forward = glm::normalize (forward);
-	} else {
-	    // Default forward direction when not specified (up in centered space)
-	    forward = glm::vec3 (0.0f, 1.0f, 0.0f);
-	}
-	if (glm::length (right) > 0.0001f) {
-	    right = glm::normalize (right);
-	} else {
-	    right = glm::vec3 (1.0f, 0.0f, 0.0f);
-	}
-
-	float speed = WallpaperEngine::Maths::randomFloat (m_rng, speedMin->getFloat (), speedMax->getFloat ());
-	float scale = scaleVal->getFloat ();
-	float offset = offsetVal->getFloat ();
+	const float speed = WallpaperEngine::Maths::randomFloat (m_rng, speedMin->getFloat (), speedMax->getFloat ());
 	// WE binds turbulence-style "timescale" to instanceoverride rate (op 2, session 15)
-	float timeScale = timeScaleVal->getFloat () * m_particle.instanceOverride.rate->value->getFloat ();
-	float phaseMin = phaseMinVal->getFloat ();
-	float phaseMax = phaseMaxVal->getFloat ();
+	const float timeScale = timeScaleVal->getFloat () * m_particle.instanceOverride.rate->value->getFloat ();
+	const float phase
+	    = WallpaperEngine::Maths::randomFloat (m_rng, phaseMinVal->getFloat (), phaseMaxVal->getFloat ());
 
-	// Sample noise at particle position + time-based offset.
-	// timescale shifts the noise field over time so particles spawned at different
-	// times get gradually changing directions (creates smooth evolving vapor stream).
-	// Position component provides spatial coherence for nearby particles.
-	glm::vec3 noisePos = p.position * 0.1f;
-	noisePos += glm::vec3 (static_cast<float> (m_simTime) * timeScale);
+	const float angle = simplexNoise1 ((phase + g_Time) * timeScale) * glm::pi<float> () * scaleVal->getFloat ()
+	    + offsetVal->getFloat ();
+	glm::vec3 result = glm::mat3 (glm::rotate (glm::mat4 (1.0f), angle, right)) * forward;
+	result.y = -result.y;
 
-	// Phase adds per-particle randomization to noise position
-	float phase = WallpaperEngine::Maths::randomFloat (m_rng, phaseMin, phaseMax);
-	glm::vec3 samplePos = noisePos + glm::vec3 (phase, phase * 0.7f, phase * 1.3f);
-
-	// Sample curl noise for direction and normalize
-	glm::vec3 result = curlNoise (samplePos);
-	float len = glm::length (result);
-	if (len < 0.0001f) {
-	    result = forward;
-	} else {
-	    result = result / len;
-	}
-
-	// Scale limits how far direction can deviate from forward
-	if (scale < 2.0f) {
-	    float cosAngle = glm::dot (result, forward);
-	    float angle = std::acos (glm::clamp (cosAngle, -1.0f, 1.0f)) / glm::pi<float> ();
-	    float maxAngle = scale / 2.0f;
-
-	    if (angle > maxAngle && maxAngle > 0.0001f) {
-		glm::vec3 axis = glm::cross (result, forward);
-		float axisLen = glm::length (axis);
-		if (axisLen > 0.0001f) {
-		    axis = axis / axisLen;
-		    float rotAngle = (angle - maxAngle) * glm::pi<float> ();
-		    glm::mat3 rot = glm::mat3 (glm::rotate (glm::mat4 (1.0f), rotAngle, axis));
-		    result = rot * result;
-		}
-	    }
-	}
-
-	// Offset rotates result around right axis (tilts up/down)
-	if (std::abs (offset) > 0.0001f) {
-	    glm::mat3 rot = glm::mat3 (glm::rotate (glm::mat4 (1.0f), -offset, right));
-	    result = rot * result;
-	}
-
-	// For 2D/orthographic particles (flags & 4 == 0), project direction onto XY plane.
-	// curlNoise is 3D but z-drift is meaningless for 2D particles and causes
-	// rope segments to diverge in depth, breaking visual connectivity.
+	// depth doesn't show on a 2D particle, and it pulls rope segments apart
 	if ((m_particle.flags & 4) == 0) {
 	    result.z = 0.0f;
-	    float len2d = glm::length (result);
-	    if (len2d > 0.0001f) {
-		result /= len2d;
-	    }
 	}
 
-	// Apply speed and instance override
-	glm::vec3 finalVel = result * speed * speedOverride->getFloat ();
-
-	p.velocity += finalVel;
+	p.velocity += result * speed * speedOverride->getFloat ();
     };
 }
 
@@ -2769,17 +2680,28 @@ void CParticle::setupParticleUniforms (Effects::CPass& pass, const glm::vec4& re
     }
 }
 
-glm::vec3 CParticle::resolveParentScale () const {
-    // WPE_PARTICLE_PARENT_SCALE=0 restores the old rule (own scale only)
-    static const bool kOff = [] { const char* e = getenv ("WPE_PARTICLE_PARENT_SCALE"); return e && *e == '0'; }();
-    if (kOff || !m_particle.parent.has_value ()) {
-	return glm::vec3 (1.0f);
+void CParticle::updateObjectTransform () {
+    // a 3D scene's world isn't centred on the canvas
+    if (getScene ().getScene ().camera.projection.isPerspective) {
+	m_transformedOrigin = glm::vec3 (this->worldMatrixYDown (m_particle)[3]);
+	return;
     }
-    const auto* parent = this->getScene ().getObject (m_particle.parent.value ());
-    if (parent == nullptr) {
-	return glm::vec3 (1.0f);
+    // Convert origin from screen space to centered space
+    // Projection uses ortho(-width/2, width/2, -height/2, height/2)
+    // but particle origins are in screen space where (0,0) is top-left
+    // through the parent chain: 3233141951's eye flames (593, 363) sit at -141,-72 under group 596
+    glm::vec3 origin = this->resolveTransform (m_particle).origin;
+    origin.x -= getScene ().getCamera ().getWidth () / 2.0f;
+    origin.y = getScene ().getCamera ().getHeight () / 2.0f - origin.y;
+    m_transformedOrigin = origin;
+
+    const auto* parent
+	= m_particle.parent.has_value () ? this->getScene ().getObject (m_particle.parent.value ()) : nullptr;
+    if (parent != nullptr) {
+	const auto transform = this->resolveTransform (parent->getObject ());
+	m_parentScale = transform.scale;
+	m_parentAngle = transform.angle;
     }
-    return this->resolveTransform (parent->getObject ()).scale;
 }
 
 void CParticle::updateMatrices () {
@@ -2811,12 +2733,20 @@ void CParticle::updateMatrices () {
     } else {
 	// the parent chain's scale too, as image layers get it: 3354366708's star trails (Circular
 	// Particles, sphererandom 1600) sit under background 145 at scale 2 and drew half size without it
-	glm::vec3 scale = m_particle.scale->value->getVec3 () * m_parentScale;
+	// and its turn: 3232289987's torches lean up-left with their parent 2953 (0.7 rad)
+	glm::vec3 scale = m_particle.scale->value->getVec3 ();
 	glm::vec3 angles = m_particle.angles->value->getVec3 ();
 
 	m_modelMatrix = glm::mat4 (1.0f);
 	m_modelMatrix = glm::translate (m_modelMatrix, m_transformedOrigin);
 	this->applyParallaxToModelMatrix ();
+
+	if (m_parentAngle != 0.0f) {
+	    m_modelMatrix = glm::rotate (m_modelMatrix, -m_parentAngle, glm::vec3 (0, 0, 1));
+	    m_modelMatrix = glm::scale (m_modelMatrix, m_parentScale);
+	} else {
+	    scale *= m_parentScale;
+	}
 
 	// Negate X and Z rotations to account for Y-flipped coordinate system
 	m_modelMatrix = glm::rotate (m_modelMatrix, -angles.z, glm::vec3 (0, 0, 1));

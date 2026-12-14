@@ -209,6 +209,10 @@ protected:
 	bool multiplied { false };
     };
     [[nodiscard]] ColorOverrideState resolveColorOverride () const;
+    /** whether the systems above this one let the object's override colour through */
+    [[nodiscard]] bool colorOverrideReaches () const;
+    /** whether the event children this system spawns get the override colour */
+    [[nodiscard]] bool passesColorOverride () const;
     [[nodiscard]] glm::vec3 spawnColor () const;
 
     // eventfollow / static / eventdeath children

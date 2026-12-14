@@ -1370,9 +1370,34 @@ CParticle::ColorOverrideState CParticle::resolveColorOverride () const {
 
     state.target = m_particle.instanceOverride.colorn->value->getVec3 ();
     state.applied = m_particle.instanceOverride.colornSet && (m_particle.flags & 8) == 0
-	&& glm::any (glm::greaterThanEqual (glm::abs (state.target - state.reference), glm::vec3 (0.0035294117f)));
+	&& glm::any (glm::greaterThanEqual (glm::abs (state.target - state.reference), glm::vec3 (0.0035294117f)))
+	&& colorOverrideReaches ();
     state.multiplied = state.applied && (!state.hasColor || getScene ().getScene ().version < 5);
     return state;
+}
+
+// WE's FUN_1402060d0 and FUN_1402098f0 (2.9.23): an override colour that does nothing on the object's own system (it
+// equals the preset's reference colour, or flag 8) is switched off on every child too. Event children take the answer
+// from the system that spawned them. 3232289987's white override on a colourless spawner leaves its letters green
+bool CParticle::colorOverrideReaches () const {
+    const CParticle* top = this;
+    while (top->m_staticParent != nullptr) {
+	top = top->m_staticParent;
+    }
+    if (top->m_follow != nullptr) {
+	return top->m_follow->passesColorOverride ();
+    }
+    if (top->m_eventParent != nullptr) {
+	return top->m_eventParent->passesColorOverride ();
+    }
+    return top == this || top->resolveColorOverride ().applied;
+}
+
+bool CParticle::passesColorOverride () const {
+    if (m_follow != nullptr || m_eventParent != nullptr) {
+	return colorOverrideReaches ();
+    }
+    return resolveColorOverride ().applied;
 }
 
 // WE's FUN_1401e71b0 (2.9.23): in HDR mode the colour a particle starts with is the override's brightness, times the

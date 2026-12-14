@@ -7,11 +7,12 @@ using namespace WallpaperEngine::Render;
 
 namespace {
 // a layer can be longer than the GPU's largest texture (2902406982 has one of 30000x4): its buffer is squeezed
-// on that axis, the quad it's drawn on keeps its size
+// on that axis, the quad it's drawn on keeps its size. A side of 0 gets one pixel: 3396722575's hidden audio layer
+// is 64x0, and an empty framebuffer stopped the whole scene
 uint32_t clampToTextureLimit (const uint32_t size) {
     GLint limit = 0;
     glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
-    return limit > 0 ? std::min (size, static_cast<uint32_t> (limit)) : size;
+    return std::max (limit > 0 ? std::min (size, static_cast<uint32_t> (limit)) : size, 1u);
 }
 
 // an empty image for the bound texture. Half float for an "hdr" scene's framebuffers (values over 1.0 survive to

@@ -35,6 +35,8 @@ public:
     [[nodiscard]] const glm::vec4* getResolution () const override;
     [[nodiscard]] const std::vector<FrameSharedPtr>& getFrames () const override;
     [[nodiscard]] bool isAnimated () const override;
+    /** shows the whole image from now on, as if it had no frame list */
+    void ignoreFrames () const;
     [[nodiscard]] uint32_t getSpritesheetCols () const override;
     [[nodiscard]] uint32_t getSpritesheetRows () const override;
     [[nodiscard]] uint32_t getSpritesheetFrames () const override;
@@ -69,7 +71,7 @@ private:
     /**
      * Calculate's texture's resolution vec4
      */
-    void setupResolution ();
+    void setupResolution () const;
     /**
      * Determines the texture's internal storage format
      */
@@ -84,7 +86,7 @@ private:
     /** OpenGL's texture ID */
     GLuint* m_textureID = nullptr;
     /** Resolution vector of the texture */
-    glm::vec4 m_resolution {};
+    mutable glm::vec4 m_resolution {};
     /** The video player in use */
     GLPlayerUniquePtr m_player;
 };

@@ -129,7 +129,12 @@ CTexture::~CTexture () {
     delete[] this->m_textureID;
 }
 
-void CTexture::setupResolution () {
+void CTexture::ignoreFrames () const {
+    this->m_header->flags &= ~TextureFlags_IsGif;
+    this->setupResolution ();
+}
+
+void CTexture::setupResolution () const {
     if (this->isAnimated ()) {
 	this->m_resolution = { this->m_header->textureWidth, this->m_header->textureHeight, this->m_header->gifWidth,
 			       this->m_header->gifHeight };

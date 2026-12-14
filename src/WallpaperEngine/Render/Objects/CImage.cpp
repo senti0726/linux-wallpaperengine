@@ -26,6 +26,7 @@
 #include "WallpaperEngine/Data/Utils/BinaryReader.h"
 #include "WallpaperEngine/Data/Utils/MemoryStream.h"
 #include "WallpaperEngine/Logging/Log.h"
+#include "WallpaperEngine/Render/CTexture.h"
 
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render::Objects;
@@ -222,6 +223,14 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     glm::vec3 scale = transform.scale;
 
     this->detectTexture ();
+
+    // a leftover frame list that never plays: 1527827385's 2880x1800 pictures list ten 64x64 frames of no duration,
+    // and WE draws the whole picture. Particles do use such lists (a random frame each), so only layers drop them
+    if (const auto* sheet = dynamic_cast<const Render::CTexture*> (this->m_texture.get ());
+	sheet != nullptr && sheet->isAnimated ()
+	&& std::ranges::all_of (sheet->getFrames (), [] (const auto& frame) { return frame->frametime <= 0.0f; })) {
+	sheet->ignoreFrames ();
+    }
 
     // detect texture (if any)
     if (this->m_texture == nullptr) {

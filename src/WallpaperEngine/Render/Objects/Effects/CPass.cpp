@@ -1157,41 +1157,77 @@ template <typename T> void CPass::addUniform (const std::string& name, UniformTy
     );
 }
 
+/**
+ * Whether the linked program declares this uniform with the parameter's type. The sources are read before the
+ * preprocessor runs, so one name can have two declarations: WE's old clouds has a vec2 g_CloudSpeeds in the vertex
+ * shader and a vec4 in the fragment shader, one of them in an inactive #if. GL refuses the upload with the wrong one
+ * and the value stays 0 (1415834125's clouds stood still)
+ */
+static bool isActiveType (GLuint program, const ShaderVariable* value) {
+    const char* name = value->getName ().c_str ();
+    GLuint index = GL_INVALID_INDEX;
+    glGetUniformIndices (program, 1, &name, &index);
+
+    if (index == GL_INVALID_INDEX) {
+	return false;
+    }
+
+    GLint type = 0;
+    glGetActiveUniformsiv (program, 1, &index, GL_UNIFORM_TYPE, &type);
+
+    if (value->is<ShaderVariableFloat> ()) {
+	return type == GL_FLOAT || type == GL_BOOL;
+    } else if (value->is<ShaderVariableInteger> ()) {
+	return type == GL_INT || type == GL_BOOL;
+    } else if (value->is<ShaderVariableVector2> ()) {
+	return type == GL_FLOAT_VEC2;
+    } else if (value->is<ShaderVariableVector3> ()) {
+	return type == GL_FLOAT_VEC3;
+    } else if (value->is<ShaderVariableVector4> ()) {
+	return type == GL_FLOAT_VEC4;
+    }
+
+    return false;
+}
+
 void CPass::setupShaderVariables () {
+    // WE 2.9.23 (FUN_14033e7d0) maps a material name to one uniform per shader stage, the last active one that has it
+    const auto applyConstant = [this] (const std::string& name, const DynamicValue* setting) {
+	for (const auto* unit : { &this->m_shader->getVertex (), &this->m_shader->getFragment () }) {
+	    const ShaderVariable* last = nullptr;
+
+	    for (const auto& cur : unit->getParameters ()) {
+		if (cur->getIdentifierName () == name && isActiveType (this->m_programID, cur)) {
+		    last = cur;
+		}
+	    }
+
+	    if (last != nullptr) {
+		this->addUniform (last, setting);
+	    }
+	}
+    };
+
     for (const auto& cur : this->m_shader->getVertex ().getParameters ()) {
-	if (!this->m_uniforms.contains (cur->getName ())) {
+	if (!this->m_uniforms.contains (cur->getName ()) && isActiveType (this->m_programID, cur)) {
 	    this->addUniform (cur);
 	}
     }
 
     for (const auto& cur : this->m_shader->getFragment ().getParameters ()) {
-	if (!this->m_uniforms.contains (cur->getName ())) {
+	if (!this->m_uniforms.contains (cur->getName ()) && isActiveType (this->m_programID, cur)) {
 	    this->addUniform (cur);
 	}
     }
 
     // apply material pass constants (e.g. constantshadervalues from the material JSON)
     for (const auto& [name, value] : this->m_pass.constants) {
-	const auto [vertex, fragment] = this->m_shader->findParameter (name);
-
-	if (vertex == nullptr && fragment == nullptr) {
-	    continue;
-	}
-
-	ShaderVariable* var = vertex == nullptr ? fragment : vertex;
-	this->addUniform (var, value->value.get ());
+	applyConstant (name, value->value.get ());
     }
 
     // apply override constants (highest priority, overrides both defaults and pass constants)
     for (const auto& [name, value] : this->m_override.constants) {
-	const auto [vertex, fragment] = this->m_shader->findParameter (name);
-
-	if (vertex == nullptr && fragment == nullptr) {
-	    continue;
-	}
-
-	ShaderVariable* var = vertex == nullptr ? fragment : vertex;
-	this->addUniform (var, value->value.get ());
+	applyConstant (name, value->value.get ());
     }
 }
 

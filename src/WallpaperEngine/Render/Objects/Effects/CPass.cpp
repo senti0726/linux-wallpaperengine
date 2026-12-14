@@ -904,9 +904,11 @@ void CPass::setupTextureUniforms () {
     for (const auto& [index, textureName] : this->m_override.textures) {
 	// the editor saves slot 0 as the layer's own ping-pong buffer it saw at save time
 	// (_rt_imageLayerComposite_<id>_a/_b); WE reads the previous output there whatever that name says
-	// (3152793212: a hidden tint before crt_scan_line left _b empty, the reaper drew black)
+	// (3152793212: a hidden tint before crt_scan_line left _b empty, the reaper drew black). The shader's
+	// own default goes too (3223543799: sine_wave's util/noise drew a band of noise over the scene)
 	if (index == 0
 	    && textureName.starts_with ("_rt_imageLayerComposite_" + std::to_string (this->m_renderable.getId ()) + "_")) {
+	    this->m_textures.erase (index);
 	    continue;
 	}
 

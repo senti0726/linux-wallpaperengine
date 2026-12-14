@@ -21,6 +21,11 @@ public:
 
     const std::map<std::string, PropertyEntry>& getProperties () const;
 
+    /** the property called `name` that sits beside `property`: in the layer, or in the same pass of an effect.
+     * nullptr when there is none. Linked timelines name each other this way */
+    [[nodiscard]] const std::pair<const std::string, PropertyEntry>*
+    getPropertyBeside (const std::string& property, const std::string& name) const;
+
 protected:
     void registerProperty (const std::string& name, DynamicValue& value);
 

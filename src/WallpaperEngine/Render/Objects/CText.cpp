@@ -168,7 +168,7 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
 	    const auto& overrides = effects[e]->passOverrides;
 	    for (std::size_t p = 0; p < overrides.size (); p++) {
 		for (const auto& [name, setting] : overrides[p]->constants) {
-		    if (setting != nullptr && setting->value->getScriptSource ().has_value ()) {
+		    if (setting != nullptr && (setting->value->getScriptSource ().has_value () || setting->value->getAnimation ().has_value ())) {
 			this->registerProperty (
 			    prefix + "passes[" + std::to_string (p) + "]." + name, *setting->value
 			);

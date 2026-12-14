@@ -929,7 +929,7 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     JS_SetPropertyStr (
 	this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, inserted.first->second.layer)
     );
-    // `thisObject` is WE's older name for the same layer (3219903147, 3494800319)
+    // `thisObject` is what the property sits on: the same layer for the layer's own (3219903147, 3494800319)
     JS_SetPropertyStr (
 	this->m_context, this->m_globalThis, "thisObject", JS_DupValue (this->m_context, inserted.first->second.layer)
     );
@@ -947,6 +947,33 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	    JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", animationLayer);
 	} else {
 	    JS_FreeValue (this->m_context, animationLayer);
+	}
+    }
+
+    // a script on an effect's `visible` gets that effect, one on a constant of it that constant's material: WE's
+    // "object this property is bound to" (3163060610: `thisObject.scale = 0.22` sets its ripple, not the cloud's size)
+    if (key.starts_with ("effects[")) {
+	JSContext* ctx = this->m_context;
+	JSValue layer = inserted.first->second.layer;
+	const auto child = [ctx] (JSValue owner, const char* method, int index) {
+	    JSValue getter = JS_GetPropertyStr (ctx, owner, method);
+	    JSValue argument = JS_NewInt32 (ctx, index);
+	    JSValue result = JS_Call (ctx, getter, owner, 1, &argument);
+	    JS_FreeValue (ctx, getter);
+	    return result;
+	};
+	JSValue bound = child (layer, "getEffect", std::atoi (key.c_str () + strlen ("effects[")));
+	if (const auto pass = key.find ("].passes["); pass != std::string::npos && JS_IsObject (bound)) {
+	    JSValue material = child (bound, "getMaterial", std::atoi (key.c_str () + pass + strlen ("].passes[")));
+	    JS_FreeValue (ctx, bound);
+	    bound = material;
+	}
+	if (JS_IsObject (bound)) {
+	    JS_SetPropertyStr (ctx, bound, "getAnimation", JS_GetPropertyStr (ctx, layer, "getAnimation"));
+	    inserted.first->second.object = JS_DupValue (ctx, bound);
+	    JS_SetPropertyStr (ctx, this->m_globalThis, "thisObject", bound);
+	} else {
+	    JS_FreeValue (ctx, bound);
 	}
     }
 

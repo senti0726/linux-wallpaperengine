@@ -49,7 +49,8 @@ public:
 	JSValue module;
 	/** this script's `thisLayer`: the global is set to it before each update () */
 	JSValue layer = JS_UNDEFINED;
-	/** this script's `thisObject` when it isn't the layer: a puppet animation layer's visible script gets its IAnimationLayer */
+	/** this script's `thisObject` when it isn't the layer: a puppet animation layer's visible script gets its
+	 * IAnimationLayer, an effect's its IEffect or IMaterial */
 	JSValue object = JS_UNDEFINED;
 	/** update () threw once already: later throws stay quiet (one log line per script, not per frame) */
 	bool updateFailed = false;

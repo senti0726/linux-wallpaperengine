@@ -652,20 +652,17 @@ JSValue ScriptableObjectAdapter::animation (const ScriptableObject& object, cons
 	return JS_NULL;
     }
 
-    // linked timelines sit beside each other: in the layer, or in the same pass of an effect
-    const auto beside = [&] (const std::string& property) {
-	const auto dot = found->first.rfind ("].");
-	return properties.find ((dot == std::string::npos ? "" : found->first.substr (0, dot + 2)) + property);
-    };
-    if (const auto& parent = found->second.value.getAnimation ()->parent; !parent.empty ()) {
-	if (const auto owner = beside (parent); owner != properties.end () && owner->second.value.getAnimation ().has_value ()) {
-	    found = owner;
+    const auto* owner = &*found;
+    if (const auto& parent = owner->second.value.getAnimation ()->parent; !parent.empty ()) {
+	if (const auto* linked = object.getPropertyBeside (owner->first, parent);
+	    linked != nullptr && linked->second.value.getAnimation ().has_value ()) {
+	    owner = linked;
 	}
     }
-    std::vector<const DynamicValue*> values = { &found->second.value };
-    for (const auto& child : found->second.value.getAnimation ()->children) {
-	if (const auto it = beside (child); it != properties.end () && it != found) {
-	    values.push_back (&it->second.value);
+    std::vector<const DynamicValue*> values = { &owner->second.value };
+    for (const auto& child : owner->second.value.getAnimation ()->children) {
+	if (const auto* linked = object.getPropertyBeside (owner->first, child); linked != nullptr && linked != owner) {
+	    values.push_back (&linked->second.value);
 	}
     }
     return animationToJs (this->getEngine ().getContext (), values);

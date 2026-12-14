@@ -51,6 +51,14 @@ const std::map<std::string, ScriptableObject::PropertyEntry>& ScriptableObject::
     return this->m_properties;
 }
 
+const std::pair<const std::string, ScriptableObject::PropertyEntry>*
+ScriptableObject::getPropertyBeside (const std::string& property, const std::string& name) const {
+    const auto dot = property.rfind ("].");
+    const auto it
+	= this->m_properties.find ((dot == std::string::npos ? "" : property.substr (0, dot + 2)) + name);
+    return it == this->m_properties.end () ? nullptr : &*it;
+}
+
 void ScriptableObject::registerProperty (const std::string& name, DynamicValue& value) {
     auto inserted = this->m_properties.emplace (
 	name, PropertyEntry { .key = name + "_" + std::to_string (this->getId ()), .value = value }
@@ -58,6 +66,26 @@ void ScriptableObject::registerProperty (const std::string& name, DynamicValue& 
 
     if (!inserted.second) {
 	return;
+    }
+
+    // a timeline linked to another has no clock of its own in WE: it waits while its owner's "startpaused" does.
+    // Only the owner carries the flag (3163060610's clock pill: a paused Radius, and a Size that grew without it)
+    if (const auto& animation = value.getAnimation (); animation.has_value ()) {
+	const auto follow = [] (DynamicValue& child, const DynamicValue& owner) {
+	    if (owner.getAnimation ().has_value () && owner.getAnimation ()->paused && child.getAnimation ().has_value ()) {
+		DynamicValue::findAnimation (&child)->paused = true;
+	    }
+	};
+	if (!animation->parent.empty ()) {
+	    if (const auto* owner = this->getPropertyBeside (name, animation->parent); owner != nullptr) {
+		follow (value, owner->second.value);
+	    }
+	}
+	for (const auto& child : animation->children) {
+	    if (const auto* linked = this->getPropertyBeside (name, child); linked != nullptr) {
+		follow (linked->second.value, value);
+	    }
+	}
     }
 
     this->getScene ().getScriptEngine ().queueScript (inserted.first->second.key, inserted.first->second.value, *this);

@@ -724,7 +724,8 @@ void CPass::setupShaders () {
     }
     const auto addTextureFormats = [this] (const std::map<int, std::string>& textures) {
 	for (const auto& [index, name] : textures) {
-	    if (index < 1 || name.empty () || name.find ("_rt_") == 0 || name.find ("_alias_") == 0) {
+	    if (index < 1 || name.empty () || name.find ("_rt_") == 0 || name.find ("_alias_") == 0
+		|| this->m_fboProvider->find (name) != nullptr) {
 		continue;
 	    }
 	    try {
@@ -860,9 +861,15 @@ void CPass::setupTextureUniforms () {
 	    }
 	    return this->m_renderable.getScene ().ensureMipMappedFrameBuffer ();
 	}
-	return textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-	    ? this->resolveFBO (textureName)
-	    : this->getContext ().resolveTexture (textureName);
+	if (textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0) {
+	    return this->resolveFBO (textureName);
+	}
+	// workshop effects declare local FBOs without an _rt_/_alias_ prefix (e.g. bokeh_blur's
+	// _downscaled1, bloom's blur_start_2, crt_screen's render_target)
+	if (auto fbo = this->m_fboProvider->find (textureName); fbo != nullptr) {
+	    return fbo;
+	}
+	return this->getContext ().resolveTexture (textureName);
     };
 
     // first set default textures extracted from the shader

@@ -135,9 +135,14 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
 	    tilted = tilted || a.x != 0.0f || a.y != 0.0f;
 	}
     }
+    const bool useMatrix = tilted || count > 1;
     glm::mat3 linear (1.0f);
-    if (tilted) {
-	linear = linearOf (glm::vec3 (glm::vec2 (nodeAngles (*chain[count - 1])), resolved.angle), resolved.scale);
+    float angleSum = resolved.angle;
+    if (useMatrix) {
+	const glm::vec3 rootAngles = tilted
+	    ? glm::vec3 (glm::vec2 (nodeAngles (*chain[count - 1])), resolved.angle)
+	    : glm::vec3 (0.0f, 0.0f, resolved.angle);
+	linear = linearOf (rootAngles, resolved.scale);
     }
     for (int i = count - 2; i >= 0; --i) {
 	ResolvedTransform local = localTransform (*chain[i]);
@@ -154,27 +159,46 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
 		local.angle += point->second;
 	    }
 	}
-	if (tilted) {
-	    resolved.origin += linear * local.origin;
-	    linear = linear * linearOf (glm::vec3 (glm::vec2 (nodeAngles (*chain[i])), local.angle), local.scale);
-	    continue;
-	}
-	const glm::vec2 offset
-	    = rotateVec2 ({ local.origin.x * resolved.scale.x, local.origin.y * resolved.scale.y }, resolved.angle);
-	local.origin.x = resolved.origin.x + offset.x;
-	local.origin.y = resolved.origin.y + offset.y;
-	local.origin.z = resolved.origin.z + local.origin.z * resolved.scale.z;
-	resolved = { local.origin, local.scale * resolved.scale, local.angle + resolved.angle };
+	// Compose parent chains as matrices (matching WE FUN_140176de0): multiplying scales and adding
+	// angles separately fails when a parent has non-uniform scale and a descendant is rotated
+	// (3653641024's matte bar 2771 landed on screen at x=100..144 instead of off the right edge).
+	const glm::vec3 localAngles = tilted
+	    ? glm::vec3 (glm::vec2 (nodeAngles (*chain[i])), local.angle)
+	    : glm::vec3 (0.0f, 0.0f, local.angle);
+	resolved.origin += linear * local.origin;
+	linear = linear * linearOf (localAngles, local.scale);
+	angleSum += local.angle;
     }
 
-    if (tilted) {
+    if (useMatrix) {
 	const glm::vec2 col0 (linear[0]);
 	const glm::vec2 col1 (linear[1]);
 	const float sx = glm::length (col0);
-	resolved.angle = std::atan2 (col0.y, col0.x);
-	resolved.scale.x = sx;
-	resolved.scale.y = sx > 0.0f ? (col0.x * col1.y - col0.y * col1.x) / sx : 0.0f;
-	resolved.scale.z = glm::length (linear[2]);
+	if (sx > 0.0f) {
+	    resolved.angle = std::atan2 (col0.y, col0.x);
+	    resolved.scale.x = sx;
+	    resolved.scale.y = (col0.x * col1.y - col0.y * col1.x) / sx;
+	    // (angle + pi, -sx, -sy) is the same 2D linear map; pick the branch closer to the naive
+	    // angle sum so unrotated negative-scale flips (3629379075's mirrored widget) keep angle = 0.
+	    if (!tilted && std::cos (resolved.angle - angleSum) < 0.0f) {
+		resolved.angle = std::atan2 (-col0.y, -col0.x);
+		resolved.scale.x = -resolved.scale.x;
+		resolved.scale.y = -resolved.scale.y;
+	    }
+	} else if (const float sy = glm::length (col1); sy > 0.0f) {
+	    resolved.angle = std::atan2 (-col1.x, col1.y);
+	    resolved.scale.x = 0.0f;
+	    resolved.scale.y = sy;
+	    if (!tilted && std::cos (resolved.angle - angleSum) < 0.0f) {
+		resolved.angle = std::atan2 (col1.x, -col1.y);
+		resolved.scale.y = -resolved.scale.y;
+	    }
+	} else {
+	    resolved.angle = angleSum;
+	    resolved.scale.x = 0.0f;
+	    resolved.scale.y = 0.0f;
+	}
+	resolved.scale.z = tilted ? glm::length (linear[2]) : linear[2].z;
     }
 
     return resolved;

@@ -1576,16 +1576,21 @@ void CImage::setup () {
 	    *this, std::make_shared<FBOProvider> (this), **this->getImage ().model->material->passes.begin (),
 	    std::nullopt, this->m_atlasBinds, std::nullopt
 	));
+	// the copy pass already multiplied the atlas by the layer's colour and alpha (g_Color4); WE 2.9.23
+	// resets g_Color4 to (1,1,1,1) before drawing the final pass (FUN_140245280)
+	this->m_neutralColor4 = { 1.0f, 1.0f, 1.0f, 1.0f };
+	this->m_passes.back ()->addUniform ("g_Color4", &this->m_neutralColor4);
     } else {
 	this->m_atlasEffects = false;
 	this->scalePuppetTexCoords ();
     }
 
-    // extra render pass if there's any blending to be done. Mode 31 (additive) needs none on a layer without
-    // effects: WE 2.9.23 draws it straight onto the scene with additive blending (FUN_14026eaa0), so the
-    // texture is minified through its own mips, whose alpha can be thinner than the full image
-    // (3437487219's rim glow). A buffer at the texture's size only ever reads mip 0
-    if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () == 31 && this->m_passes.size () == 1) {
+    // extra render pass if there's any blending to be done. Mode 31 (additive) never uses shader BLENDMODE=31
+    // in WE 2.9.23 (FUN_14023fc30 maps 0x1f -> 0; FUN_14026eaa0 / FUN_140245280 use hardware BlendingMode_Additive).
+    // On a 1-pass layer this keeps mip filtering (3437487219's rim glow); on a multi-pass layer routePasses()
+    // moves Additive to the last pass, avoiding genericimage3's gl_FragColor.a = screen.a overwriting earlier
+    // overlapping puppet triangles with screen.rgb (3238423642's shoulder bite)
+    if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () == 31) {
 	this->m_passes.front ()->setBlendingMode (BlendingMode_Additive);
     } else if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () > 0) {
 	this->m_materials.colorBlending.material
@@ -1744,7 +1749,11 @@ void CImage::setupPasses () {
 	first = false;
 
 	if (meshPass) {
-	    pass->setBlendingMode (BlendingMode_Translucent);
+	    // keep an explicit blend mode such as Additive (mode 31); only promote Normal (including pass 0
+	    // cleared to Normal by routePasses) so overlapping transparent mesh triangles blend properly
+	    if (pass->getBlendingMode () == BlendingMode_Normal) {
+		pass->setBlendingMode (BlendingMode_Translucent);
+	    }
 	    this->setupPuppetGeometryCallback (pass);
 	}
 

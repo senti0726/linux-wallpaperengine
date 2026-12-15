@@ -12,6 +12,7 @@
 #include "WallpaperEngine/Data/Model/Project.h"
 #include "WallpaperEngine/Logging/Log.h"
 
+#include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 #include <sstream>
 
@@ -536,6 +537,10 @@ ParticleUniquePtr ObjectParser::parseParticle (const JSON& it, const Project& pr
 		    .uvSmoothing = true,
 		    .fadeAlpha = false,
 		    .fadeSize = false,
+		    .orientation = ParticleRenderer::Orientation::Screen,
+		    .axis = { 0.0f, 1.0f, 0.0f },
+		    .axisUp = { 0.0f, 0.0f, -1.0f },
+		    .flags = 0u,
 		}
 	    );
 	}
@@ -965,6 +970,41 @@ ParticleRenderer ObjectParser::parseParticleRenderer (const JSON& it) {
     float subdivisionDefault = (name == "rope") ? 4.0f : 1.0f;
     float lengthDefault = (name == "ropetrail") ? 1.0f : 0.05f;
 
+    // WE 2.9.23 FUN_1401d6370: "orientation" (default "screen"), "axis" (default "0 0 0"), "flags" (default 0)
+    ParticleRenderer::Orientation orientation = ParticleRenderer::Orientation::Screen;
+    if (const auto orientIt = it.find ("orientation"); orientIt != it.end () && orientIt->is_string ()) {
+	const std::string orient = orientIt->get<std::string> ();
+	if (orient == "upright") {
+	    orientation = ParticleRenderer::Orientation::Upright;
+	} else if (orient == "fixed") {
+	    orientation = ParticleRenderer::Orientation::Fixed;
+	}
+    }
+
+    glm::vec3 rawAxis (0.0f);
+    if (const auto axisIt = it.find ("axis"); axisIt != it.end ()) {
+	if (axisIt->is_string ()) {
+	    std::istringstream iss (axisIt->get<std::string> ());
+	    iss >> rawAxis.x >> rawAxis.y >> rawAxis.z;
+	} else {
+	    try {
+		rawAxis = it.optional ("axis", glm::vec3 (0.0f));
+	    } catch (...) {
+		rawAxis = glm::vec3 (0.0f);
+	    }
+	}
+    }
+
+    glm::vec3 axis (0.0f, 1.0f, 0.0f);
+    glm::vec3 axisUp (0.0f, 0.0f, -1.0f);
+    if (rawAxis.x != 0.0f || rawAxis.y != 0.0f || rawAxis.z != 0.0f) {
+	axis = glm::normalize (rawAxis);
+	if (axis.x != 0.0f || axis.z != 0.0f) {
+	    const glm::vec3 u1 = glm::normalize (glm::vec3 (axis.z, 0.0f, -axis.x));
+	    axisUp = glm::normalize (glm::cross (axis, u1));
+	}
+    }
+
     return ParticleRenderer {
 	.name = name,
 	.length = it.optional ("length", lengthDefault),
@@ -977,6 +1017,10 @@ ParticleRenderer ObjectParser::parseParticleRenderer (const JSON& it) {
 	.uvSmoothing = it.optional ("uvsmoothing", true),
 	.fadeAlpha = it.optional ("fadealpha", false),
 	.fadeSize = it.optional ("fadesize", false),
+	.orientation = orientation,
+	.axis = axis,
+	.axisUp = axisUp,
+	.flags = it.optional ("flags", 0u),
     };
 }
 

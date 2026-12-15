@@ -105,6 +105,9 @@ void Camera::setOrthogonalProjection (const float width, const float height) {
     this->m_canvasProjection = glm::translate (this->m_canvasProjection, this->getEye ());
     this->m_projection = this->m_canvasProjection;
     this->m_isOrthogonal = true;
+    this->m_worldViewForward = { 0.0f, 0.0f, -1.0f };
+    this->m_worldViewRight = { 1.0f, 0.0f, 0.0f };
+    this->m_worldViewUp = { 0.0f, 1.0f, 0.0f };
 }
 
 void Camera::setPerspectiveCanvas (const float width, const float height) {
@@ -128,6 +131,9 @@ void Camera::setPerspectiveView (const glm::mat4& view, const float fov, const f
     projection[1][1] *= zoom;
     this->m_worldViewProjection = flip * projection * view;
     this->m_worldEye = glm::vec3 (glm::inverse (view)[3]);
+    this->m_worldViewRight = { view[0][0], view[1][0], view[2][0] };
+    this->m_worldViewUp = { view[0][1], view[1][1], view[2][1] };
+    this->m_worldViewForward = { -view[0][2], -view[1][2], -view[2][2] };
     this->m_projection = this->m_worldViewProjection * flip;
 }
 
@@ -139,6 +145,12 @@ void Camera::setView (const glm::vec2& position, const float angle, const float 
     this->m_viewPosition = position;
     this->m_viewAngle = angle;
     this->m_zoom = zoom;
+
+    const float c = std::cos (angle);
+    const float s = std::sin (angle);
+    this->m_worldViewForward = { 0.0f, 0.0f, -1.0f };
+    this->m_worldViewRight = { c, s, 0.0f };
+    this->m_worldViewUp = { -s, c, 0.0f };
 
     // fork scene space is centred and y down: q = F (p - c), F = diag (1, -1)
     const glm::vec3 centre { this->m_width / 2.0f, -this->m_height / 2.0f, 0.0f };

@@ -59,6 +59,10 @@ public:
     /** perspective scenes: WE world to clip space (y down on screen, as the scene buffer is), and the eye in it */
     [[nodiscard]] const glm::mat4& getWorldViewProjection () const { return this->m_worldViewProjection; }
     [[nodiscard]] const glm::vec3& getWorldEye () const { return this->m_worldEye; }
+    /** WE world-space (y up) camera basis, matching FUN_14017ba80 (+0x190/+0x19c/+0x1a8) */
+    [[nodiscard]] const glm::vec3& getWorldViewForward () const { return this->m_worldViewForward; }
+    [[nodiscard]] const glm::vec3& getWorldViewRight () const { return this->m_worldViewRight; }
+    [[nodiscard]] const glm::vec3& getWorldViewUp () const { return this->m_worldViewUp; }
     /** flat scenes: the fork's flat space (centred, y down) to clip space, and the eye in it, for plain layers */
     [[nodiscard]] std::pair<glm::mat4, glm::vec3> getFlat () const;
     /** the same for what WE shows in perspective inside a flat scene: flags-4 particles, models with "perspective" */
@@ -84,6 +88,9 @@ private:
     glm::mat4 m_lookat = {};
     glm::mat4 m_worldViewProjection = glm::mat4 (1.0f);
     glm::vec3 m_worldEye = glm::vec3 (0.0f);
+    glm::vec3 m_worldViewForward = { 0.0f, 0.0f, -1.0f };
+    glm::vec3 m_worldViewRight = { 1.0f, 0.0f, 0.0f };
+    glm::vec3 m_worldViewUp = { 0.0f, 1.0f, 0.0f };
     StaticView m_staticView;
     const SceneData::Camera& m_camera;
     Wallpapers::CScene& m_scene;

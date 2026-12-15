@@ -1527,8 +1527,17 @@ InitializerFunc CParticle::createRotationRandomInitializer (const RotationRandom
 	// WE's instanceoverride speed scales velocities, not the start angle: 3233141951's light shafts
 	// (rotationrandom -0.3..-0.4, speed 3.54) lay on their side when the angle was multiplied too.
 	// WPE_ROT_SPEED=1 restores the old upstream rule for A/B checks.
+	// WE 2.9.23 (0x1401dd9fc): a bare numeric JSON min/max sets rotation.z only (0, 0, v), whereas
+	// DynamicValue::getVec3() broadcasts scalars to (v, v, v).
+	auto asRotation = [] (const DynamicValue* v) {
+	    const auto t = v->getType ();
+	    if (t == DynamicValue::UnderlyingType::Float || t == DynamicValue::UnderlyingType::Int) {
+		return glm::vec3 (0.0f, 0.0f, v->getFloat ());
+	    }
+	    return v->getVec3 ();
+	};
 	static const bool rotSpeed = getenv ("WPE_ROT_SPEED") != nullptr;
-	p.rotation = WallpaperEngine::Maths::randomVec3 (m_rng, minValue->getVec3 (), maxValue->getVec3 ())
+	p.rotation = WallpaperEngine::Maths::randomVec3 (m_rng, asRotation (minValue), asRotation (maxValue))
 	    * (rotSpeed ? speedOverride->getFloat () : 1.0f);
     };
 }
@@ -2571,7 +2580,7 @@ void CParticle::setupPass () {
     glBindVertexArray (prevVAO);
 
     setupGeometryCallbacks (*m_pass, m_vao);
-    setupParticleUniforms (*m_pass, m_renderVar0);
+    setupParticleUniforms (*m_pass, m_renderVar0, m_orientationUp, m_orientationRight, m_orientationForward);
     setupExtraPasses (firstPass);
 }
 
@@ -2619,6 +2628,7 @@ void CParticle::setupExtraPasses (const MaterialPass& firstPass) {
 	}
 
 	auto extra = std::make_unique<ExtraPass> ();
+	extra->rendererIndex = i;
 	extra->passOverride.combos = m_passOverride->combos;
 	extra->passOverride.combos.erase ("TRAILRENDERER");
 	if (renderer.name == "spritetrail") {
@@ -2646,7 +2656,9 @@ void CParticle::setupExtraPasses (const MaterialPass& firstPass) {
 	glBindVertexArray (prevVAO);
 
 	setupGeometryCallbacks (*extra->pass, extra->vao);
-	setupParticleUniforms (*extra->pass, extra->renderVar0);
+	setupParticleUniforms (
+	    *extra->pass, extra->renderVar0, extra->orientationUp, extra->orientationRight, extra->orientationForward
+	);
 	m_extraPasses.push_back (std::move (extra));
     }
 }
@@ -2671,13 +2683,16 @@ void CParticle::setupGeometryCallbacks (Effects::CPass& pass, GLuint vao) {
     );
 }
 
-void CParticle::setupParticleUniforms (Effects::CPass& pass, const glm::vec4& renderVar0) {
+void CParticle::setupParticleUniforms (
+    Effects::CPass& pass, const glm::vec4& renderVar0, const glm::vec3& orientationUp,
+    const glm::vec3& orientationRight, const glm::vec3& orientationForward
+) {
     // Add particle-specific uniforms from common_particles.h that CPass doesn't provide
     // These are pointer-based: CPass reads the current value each frame
     pass.addUniform ("g_ModelMatrixInverse", &m_drawModelMatrixInverse);
-    pass.addUniform ("g_OrientationUp", &m_orientationUp);
-    pass.addUniform ("g_OrientationRight", &m_orientationRight);
-    pass.addUniform ("g_OrientationForward", &m_orientationForward);
+    pass.addUniform ("g_OrientationUp", &orientationUp);
+    pass.addUniform ("g_OrientationRight", &orientationRight);
+    pass.addUniform ("g_OrientationForward", &orientationForward);
     pass.addUniform ("g_ViewUp", &m_viewUp);
     pass.addUniform ("g_ViewRight", &m_viewRight);
     pass.addUniform ("g_EyePosition", &m_eyePosition);
@@ -2722,9 +2737,6 @@ void CParticle::updateMatrices () {
 	m_viewProjectionMatrix = m_follow->m_viewProjectionMatrix;
 	m_mvpMatrix = m_follow->m_mvpMatrix;
 	m_mvpMatrixInverse = m_follow->m_mvpMatrixInverse;
-	m_orientationUp = m_follow->m_orientationUp;
-	m_orientationRight = m_follow->m_orientationRight;
-	m_orientationForward = m_follow->m_orientationForward;
 	m_viewUp = m_follow->m_viewUp;
 	m_viewRight = m_follow->m_viewRight;
 	m_eyePosition = m_follow->m_eyePosition;
@@ -2770,18 +2782,66 @@ void CParticle::updateMatrices () {
     m_mvpMatrix = m_viewProjectionMatrix * m_modelMatrix;
     m_mvpMatrixInverse = glm::inverse (m_mvpMatrix);
 
-    // The fork's particle space is y-down on screen (origins, velocities and gravity have their y
-    // negated). WE's genericparticle shader puts the texture's top row toward g_OrientationUp, so with
-    // +y every sprite was drawn upside down and rotation.z turned the wrong way: 3460798524's DBEffect
-    // aura hung down from below the screen instead of rising over it, and its katakana were inverted
-    m_orientationUp = glm::vec3 (0.0f, -1.0f, 0.0f);
-    m_orientationRight = glm::vec3 (1.0f, 0.0f, 0.0f);
-    m_orientationForward = glm::vec3 (0.0f, 0.0f, 1.0f);
     m_viewUp = glm::vec3 (0.0f, 1.0f, 0.0f);
     m_viewRight = glm::vec3 (1.0f, 0.0f, 0.0f);
 
     this->updateDrawMatrices ();
     this->updateParticleRenderVars ();
+}
+
+void CParticle::computeOrientationBasis (
+    const ParticleRenderer& renderer, const glm::mat4& drawModel, glm::vec3& outUp, glm::vec3& outRight,
+    glm::vec3& outForward
+) const {
+    // WE 2.9.23 FUN_140202920: compute g_OrientationForward/Right/Up in WE Y-up object space via M^T
+    // (where M is the current draw model matrix's 3x3), then conjugate by S_y = diag(1, -1, 1) into the
+    // fork's Y-down particle space.
+    glm::mat3 flip (1.0f);
+    flip[1][1] = -1.0f;
+    const glm::mat3 M = flip * glm::mat3 (drawModel) * flip;
+
+    const auto& camera = getScene ().getCamera ();
+    const glm::vec3 viewFwd = camera.getWorldViewForward ();
+    const glm::vec3 viewUp = camera.getWorldViewUp ();
+    const bool lockToObject = (renderer.flags & 1u) == 0u;
+
+    glm::vec3 fwd (0.0f, 0.0f, 1.0f);
+    glm::vec3 up (0.0f, 1.0f, 0.0f);
+    switch (renderer.orientation) {
+	case ParticleRenderer::Orientation::Screen:
+	    fwd = -viewFwd;
+	    up = lockToObject ? (M * glm::vec3 (0.0f, 1.0f, 0.0f)) : viewUp;
+	    up -= glm::dot (fwd, up) * fwd;
+	    break;
+	case ParticleRenderer::Orientation::Upright: {
+	    up = lockToObject ? (M * renderer.axis) : glm::vec3 (0.0f, 1.0f, 0.0f);
+	    const glm::vec3 rightTmp = glm::cross (viewFwd, up);
+	    fwd = glm::cross (rightTmp, up);
+	    break;
+	}
+	case ParticleRenderer::Orientation::Fixed:
+	    fwd = lockToObject ? (M * renderer.axis) : renderer.axis;
+	    up = lockToObject ? (M * renderer.axisUp) : renderer.axisUp;
+	    break;
+    }
+
+    const glm::mat3 MT = glm::transpose (M);
+    glm::vec3 fwdObj = MT * fwd;
+    glm::vec3 upObj = MT * up;
+    glm::vec3 rightObj = glm::cross (upObj, fwdObj);
+
+    auto safeNorm = [] (const glm::vec3& v, const glm::vec3& fallback) {
+	const float len2 = glm::dot (v, v);
+	return len2 > 1e-20f ? v * (1.0f / std::sqrt (len2)) : fallback;
+    };
+    fwdObj = safeNorm (fwdObj, glm::vec3 (0.0f, 0.0f, 1.0f));
+    rightObj = safeNorm (rightObj, glm::vec3 (1.0f, 0.0f, 0.0f));
+    upObj = safeNorm (upObj, glm::vec3 (0.0f, 1.0f, 0.0f));
+
+    const glm::vec3 sy (1.0f, -1.0f, 1.0f);
+    outForward = fwdObj * sy;
+    outRight = rightObj * sy;
+    outUp = upObj * sy;
 }
 
 void CParticle::updateDrawMatrices () {
@@ -2806,6 +2866,21 @@ void CParticle::updateDrawMatrices () {
 
     if (const CParticle& root = this->drawRoot (); root.m_redirectFBO != nullptr) {
 	m_drawMvpMatrix = root.m_redirectToTarget * m_drawMvpMatrix;
+    }
+
+    static const ParticleRenderer defaultRenderer {};
+    const ParticleRenderer& primaryRenderer
+	= m_particle.renderers.empty () ? defaultRenderer : m_particle.renderers[0];
+    this->computeOrientationBasis (
+	primaryRenderer, m_drawModelMatrix, m_orientationUp, m_orientationRight, m_orientationForward
+    );
+    for (const auto& extra : m_extraPasses) {
+	const ParticleRenderer& r = extra->rendererIndex < m_particle.renderers.size ()
+	    ? m_particle.renderers[extra->rendererIndex]
+	    : defaultRenderer;
+	this->computeOrientationBasis (
+	    r, m_drawModelMatrix, extra->orientationUp, extra->orientationRight, extra->orientationForward
+	);
     }
 }
 

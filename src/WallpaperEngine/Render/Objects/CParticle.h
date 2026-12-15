@@ -193,7 +193,14 @@ protected:
     void warmUp (double endTime);
     void setupPass ();
     void setupGeometryCallbacks (Effects::CPass& pass, GLuint vao);
-    void setupParticleUniforms (Effects::CPass& pass, const glm::vec4& renderVar0);
+    void setupParticleUniforms (
+	Effects::CPass& pass, const glm::vec4& renderVar0, const glm::vec3& orientationUp,
+	const glm::vec3& orientationRight, const glm::vec3& orientationForward
+    );
+    void computeOrientationBasis (
+	const ParticleRenderer& renderer, const glm::mat4& drawModel, glm::vec3& outUp, glm::vec3& outRight,
+	glm::vec3& outForward
+    ) const;
     static void bindSpriteAttributes (GLuint program);
     void setupExtraPasses (const MaterialPass& firstPass);
     void updateMatrices ();
@@ -267,6 +274,10 @@ private:
 	glm::vec4 renderVar0 { 0.0f };
 	std::unique_ptr<Effects::CPass> pass;
 	GLuint vao { 0 };
+	size_t rendererIndex { 0 };
+	glm::vec3 orientationUp { 0.0f, -1.0f, 0.0f };
+	glm::vec3 orientationRight { 1.0f, 0.0f, 0.0f };
+	glm::vec3 orientationForward { 0.0f, 0.0f, 1.0f };
     };
     std::vector<std::unique_ptr<ExtraPass>> m_extraPasses;
     GLsizei m_activeIndexCount { 0 };

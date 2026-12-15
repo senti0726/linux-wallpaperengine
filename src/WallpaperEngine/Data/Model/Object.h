@@ -581,6 +581,12 @@ using ParticleOperatorUniquePtr = std::unique_ptr<ParticleOperatorBase>;
  * Particle renderer configuration
  */
 struct ParticleRenderer {
+    enum class Orientation {
+	Screen = 0,
+	Upright = 1,
+	Fixed = 2,
+    };
+
     std::string name;
     float length;
     float maxLength;
@@ -592,6 +598,11 @@ struct ParticleRenderer {
     bool uvSmoothing; // rope only: reduces flickering when lifetimes are identical
     bool fadeAlpha; // ropetrail: fade alpha along trail
     bool fadeSize; // ropetrail: fade size along trail
+    // WE 2.9.23 FUN_1401d6370 / FUN_140202920: orientation mode, normalized axis + orthogonal axisUp, flags (bit 0 = ignore object rotation/scale for world basis)
+    Orientation orientation = Orientation::Screen;
+    glm::vec3 axis = { 0.0f, 1.0f, 0.0f };
+    glm::vec3 axisUp = { 0.0f, 0.0f, -1.0f };
+    uint32_t flags = 0;
 };
 
 /**

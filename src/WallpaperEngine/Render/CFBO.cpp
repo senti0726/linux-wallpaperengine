@@ -2,6 +2,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace WallpaperEngine::Render;
 
@@ -32,10 +33,29 @@ void allocate (const TextureFormat format, const uint32_t width, const uint32_t 
 }
 } // namespace
 
+uint32_t CFBO::mipCountFor (const uint32_t width, const uint32_t height) {
+    const auto halfNextPow2 = [] (uint32_t v) -> uint32_t {
+	if (v <= 1) {
+	    return 1;
+	}
+	v -= 1;
+	v |= v >> 1;
+	v |= v >> 2;
+	v |= v >> 4;
+	v |= v >> 8;
+	v |= v >> 16;
+	return (v + 1) >> 1;
+    };
+    const int dW = static_cast<int> (std::log2 (static_cast<double> (halfNextPow2 (width))));
+    const int dH = static_cast<int> (std::log2 (static_cast<double> (halfNextPow2 (height))));
+    return static_cast<uint32_t> (std::max (1, std::min (dW, dH) - 2));
+}
+
 CFBO::CFBO (
     std::string name, const TextureFormat format, const uint32_t flags, const float scale, uint32_t realWidth,
-    uint32_t realHeight, uint32_t textureWidth, uint32_t textureHeight
-) : m_scale (scale), m_name (std::move (name)), m_format (format), m_flags (flags) {
+    uint32_t realHeight, uint32_t textureWidth, uint32_t textureHeight, const uint32_t mipLevels
+) : m_scale (scale), m_name (std::move (name)), m_format (format), m_flags (flags),
+    m_mipLevels (std::max (1u, mipLevels)) {
     realWidth = clampToTextureLimit (realWidth);
     realHeight = clampToTextureLimit (realHeight);
     textureWidth = clampToTextureLimit (textureWidth);
@@ -67,12 +87,21 @@ CFBO::CFBO (
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     }
 
+    if (this->m_mipLevels > 1) {
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint> (this->m_mipLevels - 1));
+    }
+
     if (flags & TextureFlags_NoInterpolation) {
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri (
+	    GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, this->m_mipLevels > 1 ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST
+	);
     } else {
 	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri (
+	    GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, this->m_mipLevels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR
+	);
     }
 
     glTexParameterf (GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, 8.0f);
@@ -92,9 +121,13 @@ CFBO::CFBO (
     // and using it here makes empty layer areas render as solid rectangles.
     GLfloat previousClearColor[4] = {};
     glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
-    glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+    glClearColor (0.0f, 0.0f, 0.0f, this->m_mipLevels > 1 ? 1.0f : 0.0f);
     glClear (GL_COLOR_BUFFER_BIT);
     glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+    if (this->m_mipLevels > 1) {
+	glBindTexture (GL_TEXTURE_2D, this->m_texture);
+	glGenerateMipmap (GL_TEXTURE_2D);
+    }
 
     this->m_resolution = { textureWidth, textureHeight, realWidth, realHeight };
 
@@ -136,9 +169,26 @@ void CFBO::resize (uint32_t width, uint32_t height) {
     glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
     glBindFramebuffer (GL_FRAMEBUFFER, this->m_framebuffer);
     glColorMask (true, true, true, true);
-    glClearColor (0.0f, 0.0f, 0.0f, 0.0f);
+    glClearColor (0.0f, 0.0f, 0.0f, this->m_mipLevels > 1 ? 1.0f : 0.0f);
     glClear (GL_COLOR_BUFFER_BIT);
     glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+    if (this->m_mipLevels > 1) {
+	this->m_mipLevels = mipCountFor (width, height);
+	glBindTexture (GL_TEXTURE_2D, this->m_texture);
+	glTexParameteri (GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint> (this->m_mipLevels - 1));
+	glGenerateMipmap (GL_TEXTURE_2D);
+    }
+}
+
+void CFBO::generateMipmaps () const {
+    if (this->m_mipLevels <= 1) {
+	return;
+    }
+    GLint prevTex = 0;
+    glGetIntegerv (GL_TEXTURE_BINDING_2D, &prevTex);
+    glBindTexture (GL_TEXTURE_2D, this->m_texture);
+    glGenerateMipmap (GL_TEXTURE_2D);
+    glBindTexture (GL_TEXTURE_2D, prevTex);
 }
 
 void CFBO::swap (CFBO& other) {
@@ -148,6 +198,7 @@ void CFBO::swap (CFBO& other) {
     std::swap (this->m_format, other.m_format);
     std::swap (this->m_resolution, other.m_resolution);
     std::swap (this->m_frames, other.m_frames);
+    std::swap (this->m_mipLevels, other.m_mipLevels);
 }
 
 const std::string& CFBO::getName () const { return this->m_name; }
@@ -157,6 +208,8 @@ const float& CFBO::getScale () const { return this->m_scale; }
 TextureFormat CFBO::getFormat () const { return this->m_format; }
 
 uint32_t CFBO::getFlags () const { return this->m_flags; }
+
+float CFBO::getMipMapInfo () const { return static_cast<float> (this->m_mipLevels); }
 
 GLuint CFBO::getFramebuffer () const { return this->m_framebuffer; }
 

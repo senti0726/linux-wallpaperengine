@@ -1053,6 +1053,10 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	cur->render ();
     }
 
+    // WE 2.9.23 (FUN_14016fab0): copy the rendered scene into _rt_MipMappedFrameBuffer and build its mips
+    // after the object loop and before bloom, so reflective materials read the previous finished frame
+    this->updateMipMappedFrameBuffer ();
+
     if (!this->m_hdrLevels.empty ()) {
 	this->renderHdrBloom ();
     }

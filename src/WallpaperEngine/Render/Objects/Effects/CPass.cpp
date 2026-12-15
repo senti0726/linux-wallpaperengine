@@ -115,6 +115,10 @@ std::shared_ptr<const TextureProvider> CPass::resolveTexture (
 std::shared_ptr<const CFBO> CPass::resolveFBO (const std::string& name) const {
     auto fbo = this->m_fboProvider->find (name);
 
+    if (fbo == nullptr && name == "_rt_MipMappedFrameBuffer") {
+	return this->m_renderable.getScene ().ensureMipMappedFrameBuffer ();
+    }
+
     if (fbo == nullptr) {
 	sLog.exception ("Tried to resolve and FBO without any luck: ", name);
     }
@@ -841,15 +845,36 @@ void CPass::setupAttributes () {
 }
 
 void CPass::setupTextureUniforms () {
+    // Only allocate _rt_MipMappedFrameBuffer when a compiled shader actually references that slot:
+    // genericimage2/3/4 and generic3/4 declare g_Texture3's default inside #if REFLECTION, which the
+    // pre-preprocessor parser still collects even when REFLECTION is off
+    const auto resolvePassTexture = [this] (const int index, const std::string& textureName)
+	-> std::shared_ptr<const TextureProvider> {
+	if (textureName == "_rt_MipMappedFrameBuffer") {
+	    const std::string base = "g_Texture" + std::to_string (index);
+	    const bool active = glGetUniformLocation (this->m_programID, base.c_str ()) != -1
+		|| glGetUniformLocation (this->m_programID, (base + "Resolution").c_str ()) != -1
+		|| glGetUniformLocation (this->m_programID, (base + "MipMapInfo").c_str ()) != -1;
+	    if (!active) {
+		return nullptr;
+	    }
+	    return this->m_renderable.getScene ().ensureMipMappedFrameBuffer ();
+	}
+	return textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
+	    ? this->resolveFBO (textureName)
+	    : this->getContext ().resolveTexture (textureName);
+    };
+
     // first set default textures extracted from the shader
     // vertex shader doesn't seem to have texture info
     // but for now just set first vertex's textures
     // and then try with fragment's and override any existing
     for (const auto& [index, textureName] : this->m_shader->getVertex ().getTextures ()) {
 	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
+	    auto texture = resolvePassTexture (index, textureName);
+	    if (texture == nullptr) {
+		continue;
+	    }
 
 	    // create chain entry
 	    this->m_textures[index] = std::make_shared<TextureChainEntry> (TextureChainEntry {
@@ -863,9 +888,10 @@ void CPass::setupTextureUniforms () {
 
     for (const auto& [index, textureName] : this->m_shader->getFragment ().getTextures ()) {
 	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
+	    auto texture = resolvePassTexture (index, textureName);
+	    if (texture == nullptr) {
+		continue;
+	    }
 
 	    const auto it = this->m_textures.find (index);
 	    const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
@@ -881,9 +907,10 @@ void CPass::setupTextureUniforms () {
 
     for (const auto& [index, textureName] : this->m_pass.textures) {
 	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
+	    auto texture = resolvePassTexture (index, textureName);
+	    if (texture == nullptr) {
+		continue;
+	    }
 
 	    const auto it = this->m_textures.find (index);
 	    const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
@@ -899,9 +926,10 @@ void CPass::setupTextureUniforms () {
 
     for (const auto& [index, textureName] : this->m_pass.usertextures) {
 	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
+	    auto texture = resolvePassTexture (index, textureName);
+	    if (texture == nullptr) {
+		continue;
+	    }
 
 	    const auto it = this->m_textures.find (index);
 	    const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
@@ -928,9 +956,10 @@ void CPass::setupTextureUniforms () {
 	}
 
 	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
+	    auto texture = resolvePassTexture (index, textureName);
+	    if (texture == nullptr) {
+		continue;
+	    }
 
 	    const auto it = this->m_textures.find (index);
 	    const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
@@ -946,9 +975,10 @@ void CPass::setupTextureUniforms () {
 
     for (const auto& [index, textureName] : this->m_override.usertextures) {
 	try {
-	    auto texture = textureName.find ("_rt_") == 0 || textureName.find ("_alias_") == 0
-		? this->resolveFBO (textureName)
-		: this->getContext ().resolveTexture (textureName);
+	    auto texture = resolvePassTexture (index, textureName);
+	    if (texture == nullptr) {
+		continue;
+	    }
 
 	    const auto it = this->m_textures.find (index);
 	    const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
@@ -964,7 +994,13 @@ void CPass::setupTextureUniforms () {
 
     // binds are set last as they're the most important to be set
     for (const auto& [index, bind] : this->m_binds) {
-	const auto texture = bind == "previous" ? nullptr : this->resolveFBO (bind);
+	std::shared_ptr<const TextureProvider> texture = nullptr;
+	if (bind != "previous") {
+	    texture = resolvePassTexture (index, bind);
+	    if (texture == nullptr) {
+		continue;
+	    }
+	}
 	const auto it = this->m_textures.find (index);
 	const auto chain = std::make_shared<TextureChainEntry> (TextureChainEntry {
 	    .texture = texture,
@@ -998,6 +1034,10 @@ void CPass::setupTextureUniforms () {
     this->addUniform ("g_TextureReductionScale", 1.0f);
     this->m_texture0Resolution = *texture->getResolution ();
     this->addUniform ("g_Texture0Resolution", &this->m_texture0Resolution);
+    for (int i = 0; i < 10; i++) {
+	this->addUniform ("g_Texture" + std::to_string (i) + "MipMapInfo", 1.0f);
+    }
+    this->addUniform ("g_Texture0MipMapInfo", texture->getMipMapInfo ());
 
     for (const auto& [textureIndex, expectedTexture] : this->m_textures) {
 	std::ostringstream namestream;
@@ -1006,6 +1046,10 @@ void CPass::setupTextureUniforms () {
 
 	texture = this->resolveTexture (expectedTexture->texture, textureIndex, texture);
 	this->addUniform (namestream.str (), texture->getResolution ());
+	this->addUniform (
+	    "g_Texture" + std::to_string (textureIndex) + "MipMapInfo",
+	    texture != nullptr ? texture->getMipMapInfo () : 1.0f
+	);
     }
 
     this->addUniform ("g_Texture0Resolution", &this->m_texture0Resolution);

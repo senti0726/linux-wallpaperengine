@@ -100,6 +100,11 @@ public:
      */
     void updateUVs (const glm::ivec4& viewport, const bool vflip);
 
+    /** creates _rt_MipMappedFrameBuffer on first active use (WE 2.9.23: FUN_140172090) */
+    std::shared_ptr<const CFBO> ensureMipMappedFrameBuffer ();
+    /** copies the scene buffer into _rt_MipMappedFrameBuffer and rebuilds its mips before bloom */
+    void updateMipMappedFrameBuffer () const;
+
     /**
      * Updates the destination framebuffer for this wallpaper
      *
@@ -174,6 +179,8 @@ protected:
     std::shared_ptr<const CFBO> m_sceneFBO = nullptr;
     /** an "hdr" scene: _rt_FullFrameBuffer is half float (set before setupFramebuffers) */
     bool m_floatFramebuffers = false;
+    /** dedicated mipmapped copy of the previous finished scene frame, allocated only if a pass samples it */
+    std::shared_ptr<const CFBO> m_mipMappedFBO = nullptr;
 
     GLuint m_vaoBuffer = GL_NONE;
 

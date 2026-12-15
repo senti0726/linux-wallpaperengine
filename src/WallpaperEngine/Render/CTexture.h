@@ -32,6 +32,7 @@ public:
     [[nodiscard]] uint32_t getRealHeight () const override;
     [[nodiscard]] TextureFormat getFormat () const override;
     [[nodiscard]] uint32_t getFlags () const override;
+    [[nodiscard]] float getMipMapInfo () const override;
     [[nodiscard]] const glm::vec4* getResolution () const override;
     [[nodiscard]] const std::vector<FrameSharedPtr>& getFrames () const override;
     [[nodiscard]] bool isAnimated () const override;

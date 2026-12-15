@@ -245,6 +245,13 @@ TextureFormat CTexture::getFormat () const { return this->getHeader ().format; }
 
 uint32_t CTexture::getFlags () const { return this->getHeader ().flags; }
 
+float CTexture::getMipMapInfo () const {
+    if (const auto it = this->m_header->images.find (0); it != this->m_header->images.end () && !it->second.empty ()) {
+	return static_cast<float> (it->second.size ());
+    }
+    return 1.0f;
+}
+
 const Texture& CTexture::getHeader () const { return *this->m_header; }
 
 const glm::vec4* CTexture::getResolution () const { return &this->m_resolution; }

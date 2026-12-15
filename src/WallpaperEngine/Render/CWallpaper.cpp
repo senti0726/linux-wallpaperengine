@@ -425,7 +425,6 @@ void CWallpaper::setupFramebuffers () {
 	1.0, { width, height }, { width, height }
     );
 
-    this->alias ("_rt_MipMappedFrameBuffer", "_rt_FullFrameBuffer");
 }
 
 AudioContext& CWallpaper::getAudioContext () const { return this->m_audioContext; }
@@ -433,7 +432,11 @@ AudioContext& CWallpaper::getAudioContext () const { return this->m_audioContext
 const WallpaperState& CWallpaper::getState () const { return this->m_state; }
 
 std::shared_ptr<const CFBO> CWallpaper::findFBO (const std::string& name) const {
-    const auto fbo = this->find (name);
+    auto fbo = this->find (name);
+
+    if (fbo == nullptr && name == "_rt_MipMappedFrameBuffer") {
+	return const_cast<CWallpaper*> (this)->ensureMipMappedFrameBuffer ();
+    }
 
     if (fbo == nullptr) {
 	sLog.exception ("Cannot find FBO ", name);
@@ -443,6 +446,61 @@ std::shared_ptr<const CFBO> CWallpaper::findFBO (const std::string& name) const 
 }
 
 std::shared_ptr<const CFBO> CWallpaper::getFBO () const { return this->m_sceneFBO; }
+
+std::shared_ptr<const CFBO> CWallpaper::ensureMipMappedFrameBuffer () {
+    if (this->m_mipMappedFBO != nullptr) {
+	return this->m_mipMappedFBO;
+    }
+
+    const uint32_t width = this->m_sceneFBO->getRealWidth ();
+    const uint32_t height = this->m_sceneFBO->getRealHeight ();
+    const uint32_t clamp = this->m_state.getClampingMode ();
+    const uint32_t mipLevels = CFBO::mipCountFor (width, height);
+
+    GLint prevFbo = 0;
+    GLint prevTex = 0;
+    glGetIntegerv (GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glGetIntegerv (GL_TEXTURE_BINDING_2D, &prevTex);
+
+    this->m_mipMappedFBO = this->create (
+	"_rt_MipMappedFrameBuffer",
+	this->m_floatFramebuffers ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888, clamp, 1.0f,
+	{ width, height }, { width, height }, mipLevels
+    );
+
+    glBindFramebuffer (GL_FRAMEBUFFER, prevFbo);
+    glBindTexture (GL_TEXTURE_2D, prevTex);
+    return this->m_mipMappedFBO;
+}
+
+void CWallpaper::updateMipMappedFrameBuffer () const {
+    if (this->m_mipMappedFBO == nullptr) {
+	return;
+    }
+
+    GLint prevRead = 0;
+    GLint prevDraw = 0;
+    glGetIntegerv (GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+    glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &prevDraw);
+    GLboolean mask[4];
+    glGetBooleanv (GL_COLOR_WRITEMASK, mask);
+    const GLboolean scissor = glIsEnabled (GL_SCISSOR_TEST);
+    glDisable (GL_SCISSOR_TEST);
+    glColorMask (GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, this->m_sceneFBO->getFramebuffer ());
+    glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_mipMappedFBO->getFramebuffer ());
+    const GLint w = static_cast<GLint> (this->m_sceneFBO->getRealWidth ());
+    const GLint h = static_cast<GLint> (this->m_sceneFBO->getRealHeight ());
+    glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, prevRead);
+    glBindFramebuffer (GL_DRAW_FRAMEBUFFER, prevDraw);
+    glColorMask (mask[0], mask[1], mask[2], mask[3]);
+    if (scissor) {
+	glEnable (GL_SCISSOR_TEST);
+    }
+    this->m_mipMappedFBO->generateMipmaps ();
+}
+
 
 std::unique_ptr<CWallpaper> CWallpaper::fromWallpaper (
     const Wallpaper& wallpaper, RenderContext& context, AudioContext& audioContext,

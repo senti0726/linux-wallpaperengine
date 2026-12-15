@@ -18,7 +18,7 @@ public:
     static glm::uvec2 sizeFor (const FBO& base, glm::vec2 size);
     std::shared_ptr<CFBO> create (
 	const std::string& name, TextureFormat format, uint32_t flags, float scale, glm::vec2 realSize,
-	glm::vec2 textureSize
+	glm::vec2 textureSize, uint32_t mipLevels = 1
     );
     std::shared_ptr<CFBO> alias (const std::string& newName, const std::string& original);
     [[nodiscard]] std::shared_ptr<CFBO> find (const std::string& name) const;

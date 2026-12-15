@@ -55,10 +55,10 @@ FBOProvider::create (const FBO& base, const uint32_t flags, const glm::vec2 size
 
 std::shared_ptr<CFBO> FBOProvider::create (
     const std::string& name, TextureFormat format, uint32_t flags, float scale, glm::vec2 realSize,
-    glm::vec2 textureSize
+    glm::vec2 textureSize, const uint32_t mipLevels
 ) {
     return this->m_fbos[name] = std::make_shared<CFBO> (
-	       name, format, flags, scale, realSize.x, realSize.y, textureSize.x, textureSize.y
+	       name, format, flags, scale, realSize.x, realSize.y, textureSize.x, textureSize.y, mipLevels
 	   );
 }
 

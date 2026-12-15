@@ -51,6 +51,10 @@ public:
      */
     [[nodiscard]] virtual uint32_t getFlags () const = 0;
     /**
+     * @return WE's mipmap count for g_TextureNMipMapInfo (1 when non-mipmapped)
+     */
+    [[nodiscard]] virtual float getMipMapInfo () const { return 1.0f; }
+    /**
      * @return The list of frames this texture has
      */
     [[nodiscard]] virtual const std::vector<FrameSharedPtr>& getFrames () const = 0;

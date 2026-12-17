@@ -2472,9 +2472,11 @@ void CParticle::setupPass () {
     if (m_useTrailRenderer) {
 	m_passOverride->combos["TRAILRENDERER"] = 1;
     }
-    // WE sets this combo for the alphatocoverage blend mode; genericparticle's GLSL path then discards alpha < 0.5
+    // WE sets this combo for the alphatocoverage blend mode; genericparticle's GLSL path then discards alpha < 0.5.
+    // WE's 2026-12-11 shaders call it NATIVEBLENDPREP == 2; shaders shipped inside older scenes keep the old name
     if (firstPass.blending == BlendingMode_AlphaToCoverage) {
 	m_passOverride->combos["ALPHATOCOVERAGE"] = 1;
+	m_passOverride->combos["NATIVEBLENDPREP"] = 2;
     }
 
     // Force texture 0 to use the input (particle texture) rather than the shader's

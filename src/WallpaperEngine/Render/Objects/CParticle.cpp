@@ -2468,6 +2468,12 @@ void CParticle::setupPass () {
 	if (m_spritesheetAtlas.x > 0.0f && std::abs (m_spritesheetAtlas.x - m_spritesheetTexture.x) > 0.5f) {
 	    m_passOverride->combos["SPRITESHEETBLENDNPOT"] = 1;
 	}
+	// WE crossfades to the next cell (genericparticle.frag SPRITESHEETBLEND) unless the system
+	// has flag 2 or uses randomframe (2.9.23 FUN_1401e7f20). Without it a slow sheet steps:
+	// 2389298730's jellyfish run 23 cells/s, which juddered on 60 fps video
+	if ((m_particle.flags & 2) == 0 && m_particle.animationMode != "randomframe") {
+	    m_passOverride->combos["SPRITESHEETBLEND"] = 1;
+	}
     }
     if (m_useTrailRenderer) {
 	m_passOverride->combos["TRAILRENDERER"] = 1;

@@ -2435,6 +2435,16 @@ void CParticle::setupSpritesheetGeometry () {
     }
     const glm::vec2 cols (static_cast<float> (m_spritesheetCols), static_cast<float> (m_spritesheetRows));
     m_spritesheetCell = texture->isAnimated () ? glm::vec2 (res.z, res.w) : glm::vec2 (res.z, res.w) / cols;
+    // the TEXS header stores the frame size as integers; the frames themselves have the real one.
+    // 2389298730's jellyfish1 is 6x6 cells of 170.67 px listed as 170: the picture slid up to 3.3 px
+    // along each row and snapped back at every wrap, a jolt every 6 cells
+    if (texture->isAnimated () && !texture->getFrames ().empty ()) {
+	const auto& frame = *texture->getFrames ().front ();
+	if (std::abs (frame.width1 - m_spritesheetCell.x) < 1.0f
+	    && std::abs (frame.height1 - m_spritesheetCell.y) < 1.0f) {
+	    m_spritesheetCell = glm::vec2 (frame.width1, frame.height1);
+	}
+    }
     m_spritesheetAtlas = m_spritesheetCell * cols;
     // the GL texture as uploaded: a PNG/JPEG-backed .tex is decoded to its image size (CTexture
     // uploads the mip as stbi gives it), so the header's padded size in res.xy is not what the

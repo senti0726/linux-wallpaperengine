@@ -392,6 +392,7 @@ void CPass::setupRenderReferenceUniforms () {
 		    value->id, 1, GL_FALSE, glm::value_ptr (*static_cast<const glm::mat3*> (*value->value))
 		);
 		break;
+	    case Matrix4x3: break; // only added by pointer
 	}
     }
 }
@@ -399,7 +400,6 @@ void CPass::setupRenderReferenceUniforms () {
 void CPass::setupRenderUniforms () {
     // add uniforms
     for (const auto& value : this->m_uniforms | std::views::values) {
-	    case Matrix4x3: break; // only added by pointer
 	switch (value->type) {
 	    case Double:
 		glUniform1dv (value->id, value->count, static_cast<const double*> (value->value));
@@ -430,6 +430,11 @@ void CPass::setupRenderUniforms () {
 		    value->id, 1, GL_FALSE, glm::value_ptr (*static_cast<const glm::mat3*> (value->value))
 		);
 		break;
+	    case Matrix4x3:
+		glUniformMatrix4x3fv (
+		    value->id, value->count, GL_FALSE, glm::value_ptr (*static_cast<const glm::mat4x3*> (value->value))
+		);
+		break;
 	}
     }
 }
@@ -437,11 +442,6 @@ void CPass::setupRenderUniforms () {
 void CPass::setupRenderAttributes () const {
     if (this->m_setupAttribsCallback) {
 	this->m_setupAttribsCallback ();
-	    case Matrix4x3:
-		glUniformMatrix4x3fv (
-		    value->id, value->count, GL_FALSE, glm::value_ptr (*static_cast<const glm::mat4x3*> (value->value))
-		);
-		break;
 	return;
     }
 
@@ -1400,6 +1400,10 @@ void CPass::addUniform (const std::string& name, const glm::mat3* value) {
     this->addUniform (name, UniformType::Matrix3, value, 1);
 }
 
+void CPass::addUniform (const std::string& name, const glm::mat4x3* value, int count) {
+    this->addUniform (name, UniformType::Matrix4x3, value, count);
+}
+
 void CPass::addUniform (const std::string& name, const glm::mat3** value) {
     this->addUniform (name, UniformType::Matrix3, value);
 }
@@ -1415,7 +1419,3 @@ void CPass::addUniform (const std::string& name, const glm::mat4* value) {
 void CPass::addUniform (const std::string& name, const glm::mat4** value) {
     this->addUniform (name, UniformType::Matrix4, value);
 }
-void CPass::addUniform (const std::string& name, const glm::mat4x3* value, int count) {
-    this->addUniform (name, UniformType::Matrix4x3, value, count);
-}
-

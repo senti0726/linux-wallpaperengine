@@ -253,8 +253,70 @@ static size_t firstUseOfIncludes (const std::string& src, const std::string& inc
     return std::string::npos;
 }
 
+// src with its comments blanked out, same length and line breaks
+static std::string blankComments (std::string src) {
+    for (size_t i = 0; i + 1 < src.size ();) {
+	if (src [i] != '/' || (src [i + 1] != '/' && src [i + 1] != '*')) {
+	    i++;
+	    continue;
+	}
+
+	const bool line = src [i + 1] == '/';
+	const size_t close = src.find (line ? "\n" : "*/", i + 2);
+	const size_t stop = close == std::string::npos ? src.size () : close + (line ? 0 : 2);
+
+	for (; i < stop; i++) {
+	    if (src [i] != '\n')
+		src [i] = ' ';
+	}
+    }
+
+    return src;
+}
+
+// A macro the shader defines after its #include lines replaces the include's one in WE (HLSL only warns), but here the
+// includes land below it, where GLSL rejects the second definition: 3577764342's audio.frag has its own M_PI_2, half pi,
+// while common.h's is two pi. Drop the shader's macros before the includes and define them again after.
+// limit is where the includes go in src, lastInclude the shader's last #include line.
+static void keepOwnMacros (const std::string& src, size_t lastInclude, size_t limit, std::string& includes) {
+    static const std::regex definition (R"((?:^|\n)[ \t]*#[ \t]*define[ \t]+(\w+))");
+    const std::string code = blankComments (src.substr (0, limit));
+    const std::string includeCode = blankComments (includes);
+    std::set<std::string> names;
+    std::string drop, restore;
+
+    for (std::sregex_iterator it (includeCode.begin (), includeCode.end (), definition), last; it != last; ++it)
+	names.insert ((*it) [1].str ());
+
+    for (std::sregex_iterator it (code.begin (), code.end (), definition), last; it != last; ++it) {
+	const std::string name = (*it) [1].str ();
+	const size_t hash = code.find ('#', it->position ());
+
+	if (hash < lastInclude || !names.contains (name))
+	    continue;
+
+	size_t lineEnd = code.find ('\n', hash);
+
+	// a macro can go on over several lines
+	while (lineEnd != std::string::npos) {
+	    const size_t before = code.find_last_not_of (" \t\r", lineEnd - 1);
+	    if (before == std::string::npos || code [before] != '\\')
+		break;
+	    lineEnd = code.find ('\n', lineEnd + 1);
+	}
+
+	const auto [open, close] = enclosingConditions (code, hash);
+	drop += "#undef " + name + "\n";
+	restore += open + "#undef " + name + "\n"
+	    + code.substr (hash, lineEnd == std::string::npos ? std::string::npos : lineEnd - hash) + "\n" + close;
+    }
+
+    if (!drop.empty ())
+	includes = drop + includes + "\n" + restore;
+}
+
 void ShaderUnit::preprocessIncludes () {
-    size_t start = 0, end = 0;
+    size_t start = 0, end = 0, lastInclude = 0;
     // prepare the include content
     while ((start = this->m_preprocessed.find ("#include", end)) != std::string::npos) {
 	// TODO: CHECK FOR ERRORS HERE, MALFORMED INCLUDES WILL NOT BE PROPERLY HANDLED
@@ -287,6 +349,8 @@ void ShaderUnit::preprocessIncludes () {
 	this->m_preprocessed = this->m_preprocessed.replace (start, 2, "//");
 
 	this->m_includes += open + content + close;
+
+	lastInclude = start;
 
 	// go to the end of the line
 	end = start;
@@ -425,6 +489,8 @@ void ShaderUnit::preprocessIncludes () {
 	// no more matches, get the one that happens the earliest
 	// TODO: IS THIS GOOD ENOUGH? MAYBE WE SHOULD BE GETTING THE FIRST #IF BLOCK INSTEAD?
 	latest = std::min (latest, start);
+
+	keepOwnMacros (this->m_preprocessed, lastInclude, latest + 1, this->m_includes);
 
 	// finally insert it there
 	this->m_preprocessed.insert (latest + 1, this->m_includes + '\n');

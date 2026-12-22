@@ -790,7 +790,14 @@ void CScene::renderShadows () {
 	const GLuint vertex = compile (
 	    GL_VERTEX_SHADER,
 	    "#version 330\nlayout (location = 0) in vec3 position;\nlayout (location = 1) in vec2 uv;\n"
-	    "uniform mat4 matrix;\nout vec2 v_uv;\nvoid main () { v_uv = uv; gl_Position = matrix * vec4 (position, 1.0); }\n"
+	    "layout (location = 2) in uvec4 bone;\nlayout (location = 3) in vec4 weight;\n"
+	    "uniform mat4 matrix;\nuniform int skinned;\nuniform vec4 bones[768];\nout vec2 v_uv;\n"
+	    "vec3 posed (uint b) { int i = int (b) * 3; vec4 p = vec4 (position, 1.0);\n"
+	    "    return vec3 (dot (bones[i], p), dot (bones[i + 1], p), dot (bones[i + 2], p)); }\n"
+	    "void main () { v_uv = uv; vec3 p = position;\n"
+	    "    if (skinned != 0) p = posed (bone.x) * weight.x + posed (bone.y) * weight.y + posed (bone.z) * weight.z\n"
+	    "	+ posed (bone.w) * weight.w;\n"
+	    "    gl_Position = matrix * vec4 (p, 1.0); }\n"
 	);
 	const GLuint fragment = compile (
 	    GL_FRAGMENT_SHADER,
@@ -850,6 +857,8 @@ void CScene::renderShadows () {
     glUniform1i (glGetUniformLocation (this->m_shadowProgram, "albedo"), 0);
     const GLint uMatrix = glGetUniformLocation (this->m_shadowProgram, "matrix");
     const GLint uAlphaTest = glGetUniformLocation (this->m_shadowProgram, "alphaTest");
+    const GLint uSkinned = glGetUniformLocation (this->m_shadowProgram, "skinned");
+    const GLint uBones = glGetUniformLocation (this->m_shadowProgram, "bones");
     glDisable (GL_BLEND);
     glDisable (GL_CULL_FACE);
     glEnable (GL_DEPTH_TEST);
@@ -889,7 +898,9 @@ void CScene::renderShadows () {
 	for (const auto* object : this->m_objectsByRenderOrder) {
 	    if (object->is<Objects::CModel> () && !this->isHiddenByParent (*object)
 		&& !this->isFilteredOut (object->getObject ())) {
-		object->as<Objects::CModel> ()->renderShadow (this->m_shadowMatrices[cascade], uMatrix, uAlphaTest);
+		object->as<Objects::CModel> ()->renderShadow (
+		    this->m_shadowMatrices[cascade], uMatrix, uAlphaTest, uSkinned, uBones
+		);
 	    }
 	}
     }

@@ -444,6 +444,8 @@ set(COMMON_SOURCES
     src/WallpaperEngine/Render/Objects/CText.cpp
     src/WallpaperEngine/Render/Objects/CModel.h
     src/WallpaperEngine/Render/Objects/CModel.cpp
+    src/WallpaperEngine/Render/Objects/ModelSkeleton.h
+    src/WallpaperEngine/Render/Objects/ModelSkeleton.cpp
     src/WallpaperEngine/Render/Objects/CLight.h
     src/WallpaperEngine/Render/Objects/CLight.cpp
 

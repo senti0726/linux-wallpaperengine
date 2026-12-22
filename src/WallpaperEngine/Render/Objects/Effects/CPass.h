@@ -85,6 +85,7 @@ public:
     void addUniform (const std::string& name, const glm::mat4* value);
     void addUniform (const std::string& name, const glm::mat3* value);
 
+    void addUniform (const std::string& name, const glm::mat4x3* value, int count);
 private:
     struct TextureChainEntry {
 	std::shared_ptr<const TextureProvider> texture;
@@ -99,7 +100,8 @@ private:
 	Vector2 = 4,
 	Vector3 = 5,
 	Vector4 = 6,
-	Double = 7
+	Double = 7,
+	Matrix4x3 = 8
     };
 
     class UniformEntry {

@@ -97,12 +97,15 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
     } else if (const auto modelIt = it.find ("model");
 	       modelIt != it.end () && modelIt->is_string () && modelIt->get<std::string> ().ends_with (".mdl")) {
 	// a standalone 3D model (3354366708's orbit rings round the globe): drawn by CModel
+	const auto layers = it.optional ("animationlayers");
 	return std::make_unique<MeshObject> (
 	    std::move (basedata),
 	    MeshObjectData {
 		.model = modelIt->get<std::string> (),
 		.castshadow = it.optional ("castshadow", true),
 		.perspective = it.optional ("perspective", false),
+		.animationLayers = layers.has_value () ? parseAnimationLayers (*layers, project)
+						       : std::vector<ImageAnimationLayerUniquePtr> {},
 	    }
 	);
     } else if (shapeIt != it.end ()) {

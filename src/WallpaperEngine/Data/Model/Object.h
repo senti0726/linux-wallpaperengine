@@ -171,6 +171,8 @@ struct MeshObjectData {
     bool castshadow = true;
     /** orthographic scenes: seen by the perspective camera ("perspectiveoverridefov") instead of the flat one */
     bool perspective = false;
+    /** what poses a skinned model */
+    std::vector<ImageAnimationLayerUniquePtr> animationLayers = {};
 };
 
 class MeshObject : public Object, public MeshObjectData {

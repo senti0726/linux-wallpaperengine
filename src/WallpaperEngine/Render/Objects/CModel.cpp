@@ -67,8 +67,9 @@ public:
 
     void upload (
 	const char* vertices, size_t vertexBytes, size_t stride, size_t uvOffset, uint32_t mask, const char* indices,
-	size_t indexBytes, bool wideIndices
+	size_t indexBytes, bool wideIndices, const ModelSkeleton* skeleton
     ) {
+	m_skinned = skeleton != nullptr && (mask & 0x01800000) == 0x01800000;
 	if (!m_material.passes.front ()->textures.empty ()) {
 	    this->detectTexture ();
 	}
@@ -80,6 +81,10 @@ public:
 	auto& material = *m_ownedMaterial->passes.front ();
 	if (material.cullmode == CullingMode_Unknown) {
 	    material.cullmode = CullingMode_Normal;
+	}
+	if (m_skinned) {
+	    material.combos.insert_or_assign ("SKINNING", 1);
+	    material.combos.insert_or_assign ("BONECOUNT", static_cast<int> (skeleton->getBones ().size ()));
 	}
 	// scene fog, unless the material opts out with its FOG combo. Params as common_fog.h reads them:
 	// start, length, density at the start, density gained by the end
@@ -112,6 +117,11 @@ public:
 	m_pass->setModelViewProjectionMatrixInverse (&m_mvpInverse);
 	m_pass->addUniform ("g_NormalModelMatrix", &m_normalMatrix);
 	m_pass->addUniform ("g_EyePosition", &m_eye);
+	if (m_skinned) {
+	    m_pass->addUniform (
+		"g_Bones", skeleton->getBones ().data (), static_cast<int> (skeleton->getBones ().size ())
+	    );
+	}
 	if (distance) {
 	    m_pass->addUniform ("g_FogDistanceColor", &m_fogDistanceColor);
 	    m_pass->addUniform ("g_FogDistanceParams", &m_fogDistanceParams);
@@ -151,6 +161,19 @@ public:
 	if ((mask & 0x6) == 0x6) {
 	    attribute ("a_Tangent4", 4, 24);
 	}
+	// four u32 bone indices and four weights, right before the uv
+	const auto boneIndices = [&] (GLint location) {
+	    glEnableVertexAttribArray (location);
+	    glVertexAttribIPointer (
+		location, 4, GL_UNSIGNED_INT, static_cast<GLsizei> (stride), reinterpret_cast<void*> (uvOffset - 32)
+	    );
+	};
+	if (m_skinned) {
+	    if (const GLint at = glGetAttribLocation (m_pass->getProgramID (), "a_BlendIndices"); at >= 0) {
+		boneIndices (at);
+	    }
+	    attribute ("a_BlendWeights", 4, uvOffset - 16);
+	}
 
 	// the same mesh for the shadow map, at fixed locations
 	glGenVertexArrays (1, &m_shadowVao);
@@ -163,6 +186,13 @@ public:
 	glVertexAttribPointer (
 	    1, 2, GL_FLOAT, GL_FALSE, static_cast<GLsizei> (stride), reinterpret_cast<void*> (uvOffset)
 	);
+	if (m_skinned) {
+	    boneIndices (2);
+	    glEnableVertexAttribArray (3);
+	    glVertexAttribPointer (
+		3, 4, GL_FLOAT, GL_FALSE, static_cast<GLsizei> (stride), reinterpret_cast<void*> (uvOffset - 16)
+	    );
+	}
 	glBindVertexArray (previous);
 
 	m_pass->setGeometryCallback (
@@ -216,13 +246,14 @@ public:
 	glDisable (GL_DEPTH_TEST);
     }
 
-    void drawShadow (const glm::mat4& matrix, GLint uMatrix, GLint uAlphaTest) const {
+    void drawShadow (const glm::mat4& matrix, GLint uMatrix, GLint uAlphaTest, GLint uSkinned) const {
 	const BlendingMode blending = this->getBlending ();
 	if (blending != BlendingMode_Normal && blending != BlendingMode_AlphaToCoverage) {
 	    return;
 	}
 	glUniformMatrix4fv (uMatrix, 1, GL_FALSE, glm::value_ptr (matrix));
 	glUniform1i (uAlphaTest, blending == BlendingMode_AlphaToCoverage ? 1 : 0);
+	glUniform1i (uSkinned, m_skinned ? 1 : 0);
 	glActiveTexture (GL_TEXTURE0);
 	glBindTexture (GL_TEXTURE_2D, m_texture->getTextureID (0));
 	glBindVertexArray (m_shadowVao);
@@ -248,6 +279,7 @@ private:
     glm::vec3 m_fogHeightColor = glm::vec3 (0.0f);
     glm::vec4 m_fogHeightParams = glm::vec4 (0.0f);
     float m_one = 1.0f;
+    bool m_skinned = false;
     glm::vec3 m_white = glm::vec3 (1.0f);
     glm::vec4 m_white4 = glm::vec4 (1.0f);
     GLuint m_vao = 0;
@@ -274,6 +306,20 @@ void CModel::loadMeshes () {
 	return;
     }
     const uint32_t meshes = readU32 (data, 9 + 2 * sizeof (uint32_t));
+    m_skeleton = ModelSkeleton::load (data, offset, m_mesh.model);
+    // no layers and no stored rest pose = the bind pose the vertices are already in
+    if (m_skeleton) {
+	m_skeleton->update (m_mesh.animationLayers, 0.0f);
+	if (std::ranges::all_of (m_skeleton->getBones (), [] (const glm::mat4x3& bone) {
+		return glm::all (glm::lessThan (glm::abs (bone[0] - glm::vec3 (1, 0, 0)), glm::vec3 (1e-4f)))
+		    && glm::all (glm::lessThan (glm::abs (bone[1] - glm::vec3 (0, 1, 0)), glm::vec3 (1e-4f)))
+		    && glm::all (glm::lessThan (glm::abs (bone[2] - glm::vec3 (0, 0, 1)), glm::vec3 (1e-4f)))
+		    && glm::all (glm::lessThan (glm::abs (bone[3]), glm::vec3 (1e-3f)));
+	    })
+	    && m_mesh.animationLayers.empty ()) {
+	    m_skeleton.reset ();
+	}
+    }
     for (uint32_t mesh = 0; mesh < meshes; mesh++) {
 	for (int skipped = 0; skipped < 16 && offset < data.size () && data[offset] == '\0'; skipped++) {
 	    offset++;
@@ -310,7 +356,8 @@ void CModel::loadMeshes () {
 		if (material && !material->passes.empty ()) {
 		    auto part = std::make_unique<CModelPart> (this->getScene (), m_mesh, std::move (material));
 		    part->upload (
-			data.data () + at + 8, vertexBytes, stride, uvOffset, mask, data.data () + indicesAt, indexBytes, wide
+			data.data () + at + 8, vertexBytes, stride, uvOffset, mask, data.data () + indicesAt, indexBytes, wide,
+			m_skeleton.get ()
 		    );
 		    m_parts.push_back (std::move (part));
 		}
@@ -325,13 +372,27 @@ void CModel::loadMeshes () {
 	    break;
 	}
     }
-    sLog.out ("Loaded model ", m_mesh.model, " (", m_mesh.id, ") meshes=", m_parts.size (), " of ", meshes);
+    sLog.out ("Loaded model ", m_mesh.model, " (", m_mesh.id, ") meshes=", m_parts.size (), " of ", meshes, " bones=",
+	m_skeleton ? m_skeleton->getBones ().size () : 0, " animations=", m_skeleton ? m_skeleton->getAnimationCount () : 0
+    );
 }
 
 // scriptable: a model's origin, angles, scale and visible scripts never ran (3509243656's suns stood at their
 // authored spots while its main script moved shared.xx1..zz4)
 CModel::CModel (Wallpapers::CScene& scene, const MeshObject& mesh) :
-    CObject (scene, mesh), ScriptableObject (scene, mesh), m_mesh (mesh) { }
+    CObject (scene, mesh), ScriptableObject (scene, mesh), m_mesh (mesh) {
+    // 3706286085 drives its run cycle's speed and weight from scripts
+    for (std::size_t index = 0; index < mesh.animationLayers.size (); index++) {
+	const auto& layer = *mesh.animationLayers[index];
+	const std::string prefix = "animationlayers[" + std::to_string (index) + "].";
+	for (const auto& [name, setting] : { std::pair { "rate", &layer.rate }, std::pair { "blend", &layer.blend },
+					     std::pair { "visible", &layer.visible } }) {
+	    if ((*setting)->value->getScriptSource ().has_value ()) {
+		this->registerProperty (prefix + name, *(*setting)->value);
+	    }
+	}
+    }
+}
 
 CModel::~CModel () = default;
 
@@ -349,13 +410,31 @@ bool CModel::isTransparent () const {
     });
 }
 
-void CModel::renderShadow (const glm::mat4& lightViewProjection, GLint uMatrix, GLint uAlphaTest) const {
+void CModel::updateSkeleton () const {
+    if (m_skeleton) {
+	m_skeleton->update (m_mesh.animationLayers, this->getScene ().getTime ());
+    }
+}
+
+void CModel::renderShadow (
+    const glm::mat4& lightViewProjection, GLint uMatrix, GLint uAlphaTest, GLint uSkinned, GLint uBones
+) const {
     if (m_parts.empty () || !m_mesh.castshadow || !m_mesh.groupVisible->value->getBool ()) {
 	return;
     }
     const glm::mat4 matrix = lightViewProjection * this->worldMatrix (m_mesh);
+    if (m_skeleton) {
+	this->updateSkeleton ();
+	// as rows: 256 bones of mat4x3 would be past the uniform limit
+	std::vector<glm::mat3x4> rows;
+	rows.reserve (m_skeleton->getBones ().size ());
+	for (const auto& bone : m_skeleton->getBones ()) {
+	    rows.push_back (glm::transpose (bone));
+	}
+	glUniform4fv (uBones, static_cast<GLsizei> (rows.size () * 3), glm::value_ptr (rows.front ()));
+    }
     for (const auto& part : m_parts) {
-	part->drawShadow (matrix, uMatrix, uAlphaTest);
+	part->drawShadow (matrix, uMatrix, uAlphaTest, uSkinned);
     }
 }
 
@@ -364,6 +443,7 @@ void CModel::render () {
 	return;
     }
     const glm::mat4 world = this->worldMatrix (m_mesh);
+    this->updateSkeleton ();
     // solid parts first, then the blended ones, as WE does: a blended part writes no depth, so 3047596375's black body
     // only covers its white outline shell when it is drawn after it
     for (const bool solid : { true, false }) {

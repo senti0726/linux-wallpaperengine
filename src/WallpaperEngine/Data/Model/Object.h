@@ -142,6 +142,8 @@ struct ImageData {
     bool copyBackground = true;
     /** TextData::effectLayer: the text object it belongs to owns the scripts and the placement */
     bool textLayer = false;
+    /** orthographic scenes: seen by the perspective camera ("perspectiveoverridefov") instead of the flat one */
+    bool perspective = false;
 };
 
 class Image : public Object, public ImageData {

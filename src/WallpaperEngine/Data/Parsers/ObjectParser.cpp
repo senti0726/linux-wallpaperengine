@@ -292,6 +292,7 @@ ObjectParser::parseImage (const JSON& it, const Project& project, ObjectData bas
 	    .animationLayers = animationLayers.has_value () ? parseAnimationLayers (*animationLayers, project)
 							    : std::vector<ImageAnimationLayerUniquePtr> {},
 	    .copyBackground = it.optional ("copybackground", true),
+	    .perspective = it.optional ("perspective", false),
 	}
     );
 

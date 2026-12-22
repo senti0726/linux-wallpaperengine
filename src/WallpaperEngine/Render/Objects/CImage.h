@@ -97,6 +97,10 @@ protected:
     void updateScreenSpacePosition ();
     /** a layer placed by the 3D camera; fullscreen layers and the bloom cover the screen whatever the view */
     [[nodiscard]] bool isInPerspective () const;
+    /** a "perspective" layer of a flat scene, seen by Camera::getOverridePerspective */
+    [[nodiscard]] bool isInOverridePerspective () const;
+    /** turned about x or y, itself or by a parent: the 2D transform can't hold it */
+    [[nodiscard]] bool isTilted () const;
 
 private:
     struct PuppetBone {

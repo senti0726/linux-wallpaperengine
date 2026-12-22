@@ -2294,6 +2294,10 @@ CImage::ResolvedTransform CImage::updateGeometryBuffers () {
     if (this->isInPerspective ()) {
 	// the quad stays at its own origin, updateScreenSpacePosition places it with the 3D matrix
 	transform = { { sceneWidth / 2.0f, sceneHeight / 2.0f, 0.0f }, glm::vec3 (1.0f), 0.0f };
+    } else if (this->isInOverridePerspective () && this->isTilted ()) {
+	// the 3D matrix in updateScreenSpacePosition brings the scale and the turn
+	transform.scale = glm::vec3 (1.0f);
+	transform.angle = 0.0f;
     }
     glm::vec3 origin = transform.origin;
     const glm::vec3 scale = transform.scale;
@@ -2321,6 +2325,16 @@ bool CImage::isInPerspective () const {
 	&& !this->getImage ().model->fullscreen;
 }
 
+bool CImage::isInOverridePerspective () const {
+    return this->getImage ().perspective && this->getScene ().getCamera ().isOrthogonal () && this->getId () != -1
+	&& !this->getImage ().model->fullscreen;
+}
+
+bool CImage::isTilted () const {
+    const glm::mat4 world = this->worldMatrix (this->getImage ());
+    return std::abs (world[0].z) > 1e-6f || std::abs (world[1].z) > 1e-6f;
+}
+
 void CImage::updateScreenSpacePosition () {
     const ResolvedTransform transform = this->updateGeometryBuffers ();
 
@@ -2340,7 +2354,19 @@ void CImage::updateScreenSpacePosition () {
     if (this->isInPerspective ()) {
 	rotModel = this->worldMatrixYDown (this->getImage ());
     }
-    glm::mat4 mvp = (coversScreen ? camera.getCanvasProjection () : camera.getProjection ()) * camera.getLookAt () * rotModel;
+    glm::mat4 view = (coversScreen ? camera.getCanvasProjection () : camera.getProjection ()) * camera.getLookAt ();
+    if (this->isInOverridePerspective ()) {
+	// the same camera as perspective particles, models and texts: 3675966045's character stands at z 222 and
+	// WE draws her 1.26x as big (eye at 1080)
+	if (this->isTilted ()) {
+	    rotModel = glm::translate (glm::mat4 (1.0f), this->m_sceneCenter)
+		* glm::mat4 (glm::mat3 (this->worldMatrixYDown (this->getImage ())))
+		* glm::translate (glm::mat4 (1.0f), -this->m_sceneCenter);
+	}
+	rotModel = glm::translate (glm::mat4 (1.0f), { 0.0f, 0.0f, transform.origin.z }) * rotModel;
+	view = camera.getOverridePerspective ().first;
+    }
+    glm::mat4 mvp = view * rotModel;
 
     // Apply parallax displacement if enabled
     // (not a text's effect layer: CText doesn't move texts with the mouse)

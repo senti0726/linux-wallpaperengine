@@ -253,9 +253,11 @@ void CText::setup () {
 
     if (m_valid && m_effectPasses) {
 	const glm::ivec2 size = layerBufferSize ();
+	// float in HDR scenes, as CImage's buffers: brightness above 1 feeds the bloom (3695791724's clock glow)
 	m_layerSource = this->getScene ().create (
-	    "_rt_textLayer_" + std::to_string (this->getId ()), TextureFormat_ARGB8888, TextureFlags_ClampUVs, 1.0f,
-	    size, size
+	    "_rt_textLayer_" + std::to_string (this->getId ()),
+	    this->getScene ().getScene ().hdr ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888,
+	    TextureFlags_ClampUVs, 1.0f, size, size
 	);
 	m_effectLayer = std::make_unique<CImage> (this->getScene (), *m_text.effectLayer);
 	m_effectLayer->setup ();

@@ -230,6 +230,7 @@ struct ParticleEmitter {
     float maxPeriodicDelay;
     float minPeriodicDuration;
     float maxPeriodicDuration;
+    uint32_t maxToEmitPerPeriod; // 0 = no limit
 };
 
 /**
@@ -343,10 +344,11 @@ class MapSequenceAroundControlPointInitializer : public ParticleInitializerBase 
 public:
     MapSequenceAroundControlPointInitializer (
 	UserSettingUniquePtr controlPoint, UserSettingUniquePtr count, UserSettingUniquePtr speedMin,
-	UserSettingUniquePtr speedMax, glm::vec3 axis, glm::vec2 bounds, bool mirror
+	UserSettingUniquePtr speedMax, glm::vec3 axis, glm::vec2 bounds, bool mirror, uint32_t flags
     ) :
 	controlPoint (std::move (controlPoint)), count (std::move (count)), speedMin (std::move (speedMin)),
-	speedMax (std::move (speedMax)), axis (axis), bounds (bounds), mirror (mirror) { }
+	speedMax (std::move (speedMax)), axis (axis), bounds (bounds), mirror (mirror),
+	flags (flags) { }
     UserSettingUniquePtr controlPoint;
     UserSettingUniquePtr count;
     UserSettingUniquePtr speedMin; // x along the ring, y outwards, z along the axis
@@ -354,6 +356,7 @@ public:
     glm::vec3 axis;
     glm::vec2 bounds; // the part of the full turn the sequence covers
     bool mirror;
+    uint32_t flags; // 2 = starts over with each emission period
 };
 
 class MapSequenceBetweenControlPointsInitializer : public ParticleInitializerBase {
@@ -370,7 +373,7 @@ public:
     bool mirror;
     int controlPointStart;
     int controlPointEnd;
-    uint32_t flags; // thinner toward both ends: 1 = position spread, 2 = velocity, 4 = size; 8 = arc
+    uint32_t flags; // thinner toward both ends: 1 = position spread, 2 = velocity, 4 = size; 8 = arc; 0x20 = starts over with each emission period
     float arcAmount;
     glm::vec3 arcDirection;
     float sizeReductionAmount;
@@ -621,6 +624,7 @@ struct ParticleChild {
     std::string name;
     int maxCount;
     int controlPointStartIndex;
+    uint32_t flags; // 2 = starts over with each emission period of the parent
     float probability;
     glm::vec3 angles;
     glm::vec3 origin;

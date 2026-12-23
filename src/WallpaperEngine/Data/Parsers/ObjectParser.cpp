@@ -798,6 +798,7 @@ ParticleEmitter ObjectParser::parseParticleEmitter (const JSON& it) {
 	    .maxPeriodicDelay = it.optional ("maxperiodicdelay", 2.0f),
 	    .minPeriodicDuration = it.optional ("minperiodicduration", 2.0f),
 	    .maxPeriodicDuration = it.optional ("maxperiodicduration", 3.0f),
+	    .maxToEmitPerPeriod = it.optional ("maxtoemitperperiod", 0u),
 	};
     } catch (nlohmann::json::exception& e) {
 	sLog.error ("Error parsing emitter: ", e.what ());
@@ -862,7 +863,7 @@ ParticleInitializerUniquePtr ObjectParser::parseParticleInitializer (const JSON&
 	    it.user ("speedmin", properties, glm::vec3 (0.0f)), it.user ("speedmax", properties, glm::vec3 (0.0f)),
 	    it.user ("axis", properties, glm::vec3 (0.0f, 0.0f, 1.0f))->value->getVec3 (),
 	    it.user ("bounds", properties, glm::vec2 (0.0f, 1.0f))->value->getVec2 (),
-	    it.optional<std::string> ("limitbehavior", "repeat") == "mirror"
+	    it.optional<std::string> ("limitbehavior", "repeat") == "mirror", it.optional ("flags", 0u)
 	);
     } else if (name == "mapsequencebetweencontrolpoints") {
 	return std::make_unique<MapSequenceBetweenControlPointsInitializer> (
@@ -1105,6 +1106,7 @@ ParticleChild ObjectParser::parseParticleChild (const JSON& it, const Project& p
 	.name = name,
 	.maxCount = it.optional ("maxcount", 10), // WE 2.9.23 FUN_1401d4e60
 	.controlPointStartIndex = it.optional ("controlpointstartindex", 0),
+	.flags = it.optional ("flags", 0u),
 	.probability = it.optional ("probability", 1.0f),
 	.angles = parseVec3 ("angles", glm::vec3 (0.0f)),
 	.origin = parseVec3 ("origin", glm::vec3 (0.0f)),

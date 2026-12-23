@@ -150,6 +150,26 @@ protected:
     void setupOperators ();
 
     // Emitter creators
+    /** an emitter's timers, one set per followed particle in an eventfollow child */
+    struct EmitterClock {
+	explicit EmitterClock (const ParticleEmitter& emitter) :
+	    delay (emitter.delay), duration (emitter.duration), instantaneous (emitter.instantaneous) { }
+	float delay;
+	float duration;
+	uint32_t instantaneous; // a burst still to come
+	float pending { 0.0f }; // particles the rate owes, below 0 after a burst
+	float period { 0.0f }; // time left in the period, or minus the time left in the pause
+	uint32_t emittedInPeriod { 0 };
+	bool finished { false };
+    };
+    /** advances the clock and returns how many particles to spawn this frame */
+    uint32_t emissionCount (const ParticleEmitter& emitter, EmitterClock& clock, uint32_t count, float dt);
+    void startPeriod ();
+    void restartEmitters ();
+    /** changes when a mapsequence initializer has to start over */
+    [[nodiscard]] uint32_t sequenceRestarts (bool everyPeriod) const {
+	return m_restarts + (everyPeriod ? m_periodStarts : 0);
+    }
     EmitterFunc createBoxEmitter (const ParticleEmitter& emitter);
     EmitterFunc createSphereEmitter (const ParticleEmitter& emitter);
 
@@ -378,6 +398,8 @@ private:
 	bool isStatic { false };
 	// "eventdeath": spawns an independent one-shot child system at a dying parent particle's position
 	bool isEventDeath { false };
+	// child flag 2: starts over with each period of its parent's periodic emitter
+	bool restartsWithPeriod { false };
 	std::vector<std::unique_ptr<CParticle>> active;
 	std::vector<std::unique_ptr<CParticle>> pool;
     };
@@ -395,5 +417,7 @@ private:
     void updateObjectTransform (); // m_transformedOrigin and the two above, as they are this frame
     glm::mat4 m_childLocal { 1.0f }; // a static/eventdeath child's transform in parent/world space
     uint32_t m_nextUid { 0 };
+    uint32_t m_periodStarts { 0 };
+    uint32_t m_restarts { 0 };
 };
 } // namespace WallpaperEngine::Render::Objects

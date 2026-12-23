@@ -966,7 +966,8 @@ void CText::render () {
 	rebuildTextureFrom (renderedText);
     }
 
-    glm::vec4 color = m_text.color->value->getVec4 ();
+    // three components only: a script's {x, y, z} leaves the fourth at 0, which hid the text (3634342477's theme script)
+    glm::vec4 color (m_text.color->value->getVec3 (), 1.0f);
     if (getScene ().getScene ().hdr) {
 	color = glm::vec4 (glm::vec3 (color) * m_text.brightness->value->getFloat (), color.a);
     }

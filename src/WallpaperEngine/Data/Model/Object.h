@@ -144,6 +144,8 @@ struct ImageData {
     bool textLayer = false;
     /** orthographic scenes: seen by the perspective camera ("perspectiveoverridefov") instead of the flat one */
     bool perspective = false;
+    /** effects reading past the layer's edge get its edge colour, whatever the texture's own flags say */
+    bool clampUVs = false;
 };
 
 class Image : public Object, public ImageData {

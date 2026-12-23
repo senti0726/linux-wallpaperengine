@@ -359,12 +359,14 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	= this->getScene ().getScene ().hdr ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888;
 
     const glm::vec2 bufferSize = glm::min (layerSize, glm::vec2 (bufferLimit));
+    const uint32_t layerFlags
+	= this->m_texture->getFlags () | (this->m_image.clampUVs ? TextureFlags_ClampUVs : TextureFlags_NoFlags);
     const auto mainFBO = scene.create (
-	nameA.str (), layerFormat, this->m_texture->getFlags (), 1, { bufferSize.x, bufferSize.y },
+	nameA.str (), layerFormat, layerFlags, 1, { bufferSize.x, bufferSize.y },
 	{ bufferSize.x, bufferSize.y }
     );
     const auto subFBO = scene.create (
-	nameB.str (), layerFormat, this->m_texture->getFlags (), 1, { bufferSize.x, bufferSize.y },
+	nameB.str (), layerFormat, layerFlags, 1, { bufferSize.x, bufferSize.y },
 	{ bufferSize.x, bufferSize.y }
     );
     this->m_currentMainFBO = this->m_mainFBO = mainFBO;
@@ -1456,7 +1458,7 @@ void CImage::setup () {
 	    for (const auto& fbo : cur->effect->fbos) {
 		this->m_layerSizedFBOs.emplace_back (
 		    fboProvider->create (
-			*fbo, this->m_texture->getFlags (), this->getSize (),
+			*fbo, this->m_mainFBO->getFlags (), this->getSize (),
 			this->getScene ().getScene ().hdr
 		    ),
 		    fbo.get ()

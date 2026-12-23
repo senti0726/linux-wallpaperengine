@@ -59,6 +59,20 @@ static const SceneProperty SCENE_PROPERTIES[] = {
 
 #undef SCENE_PROPERTY
 
+std::vector<std::pair<std::string, WallpaperEngine::Data::Model::DynamicValue*>>
+WallpaperEngine::Scripting::scriptedSceneSettings (const WallpaperEngine::Render::Wallpapers::CScene& scene) {
+    std::vector<std::pair<std::string, WallpaperEngine::Data::Model::DynamicValue*>> settings;
+    for (const auto& property : SCENE_PROPERTIES) {
+	auto& value = property.value (scene.getScene ());
+	const std::string name = property.name;
+	if (!name.starts_with ("bloom")
+	    && (value.getScriptSource ().has_value () || value.getAnimation ().has_value ())) {
+	    settings.emplace_back (name, &value);
+	}
+    }
+    return settings;
+}
+
 JSValue scene_get_property (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
     auto* container = get_opaque (this_val);
     const auto& property = SCENE_PROPERTIES[magic];

@@ -113,6 +113,12 @@ void ShaderUnit::preprocess () {
     static const std::regex packedSpectrum (
 	R"((\bg_AudioSpectrum\d+\w*)\[\s*(\w+)\s*/\s*4\s*\]\s*\[\s*\2\s*%\s*4\s*\])");
     this->m_preprocessed = std::regex_replace (this->m_preprocessed, packedSpectrum, "$1[int ($2)]");
+    // a variable called "input", a reserved word in GLSL (3737268876's own effects/blend.frag)
+    static const std::regex inputVariable (R"(\b(?:float|int|bool|[biu]?vec[234]|mat[234])\s+input\b)");
+    if (std::regex_search (this->m_preprocessed, inputVariable)) {
+	static const std::regex input (R"(\binput\b)");
+	this->m_preprocessed = std::regex_replace (this->m_preprocessed, input, "input_");
+    }
 }
 
 void ShaderUnit::preprocessVariables () {

@@ -17,7 +17,7 @@ CTexture::CTexture (RenderContext& context, TextureUniquePtr header) :
     const GLint internalFormat = this->setupInternalFormat ();
 
     // videos are a bit special, they only have one framebuffer, one mipmap
-    if (this->m_header->isVideoMp4 || this->m_header->flags & TextureFlags_Video) {
+    if (this->m_header->flags & TextureFlags_Video) {
 	if (this->m_header->images.empty () || this->m_header->images.begin ()->second.empty ()) {
 	    sLog.exception ("Cannot load video texture, no mipmaps found");
 	}
@@ -120,7 +120,7 @@ CTexture::~CTexture () {
     // first release the player to prevent using null references
     this->m_player.reset ();
 
-    if (this->m_header->isVideoMp4 || this->m_header->flags & TextureFlags_Video) {
+    if (this->m_header->flags & TextureFlags_Video) {
 	glDeleteTextures (1, this->m_textureID);
     } else {
 	glDeleteTextures (this->m_header->imageCount, this->m_textureID);

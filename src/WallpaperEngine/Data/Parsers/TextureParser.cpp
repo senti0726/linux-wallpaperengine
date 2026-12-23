@@ -44,19 +44,6 @@ TextureUniquePtr TextureParser::parse (const BinaryReader& file) {
 MipmapSharedPtr TextureParser::parseMipmap (const BinaryReader& file, const Texture& header) {
     auto result = std::make_shared<Mipmap> ();
 
-    // TEXB0004 has some extra data in the header that has to be handled
-    if (header.containerVersion == ContainerVersion_TEXB0004) {
-	// some integers that we can ignore as they only seem to affect
-	// the editor
-	std::ignore = file.nextUInt32 ();
-	std::ignore = file.nextUInt32 ();
-	// this format includes some json in the header that we might need
-	// to parse at some point...
-	result->json = file.nextNullTerminatedString ();
-	// last ignorable integer
-	std::ignore = file.nextUInt32 ();
-    }
-
     result->width = file.nextUInt32 ();
     result->height = file.nextUInt32 ();
 
@@ -91,6 +78,24 @@ MipmapSharedPtr TextureParser::parseMipmap (const BinaryReader& file, const Text
 	}
     } else {
 	file.next (result->uncompressedData.get (), result->uncompressedSize);
+    }
+
+    // replacement rectangles for each variant (WE 2.9.23 FUN_140168210). Skipped, so the texture keeps its base
+    // image whatever the user property says
+    if (header.variantCount > 0) {
+	for (uint32_t lists = file.nextUInt32 (); lists > 0; lists--) {
+	    for (uint32_t patches = file.nextUInt32 (); patches > 0; patches--) {
+		// unused, variant id, x, y, width, height, image format
+		for (int i = 0; i < 7; i++) {
+		    std::ignore = file.nextUInt32 ();
+		}
+		const uint32_t size = file.nextUInt32 ();
+		file.base ().seekg (size, std::ios::cur);
+		if (!file.base ()) {
+		    sLog.exception ("Texture variant data runs past the end of the file");
+		}
+	    }
+	}
     }
 
     return result;
@@ -230,15 +235,13 @@ void TextureParser::parseContainer (Texture& header, const BinaryReader& file) {
     if (strncmp (magic, "TEXB0004", 9) == 0) {
 	header.containerVersion = ContainerVersion_TEXB0004;
 	header.freeImageFormat = parseFIF (file.nextUInt32 ());
-	header.isVideoMp4 = file.nextUInt32 () == 1;
-
-	if (header.freeImageFormat == FIF_UNKNOWN && header.isVideoMp4) {
-	    header.freeImageFormat = FIF_MP4;
-	}
-
-	// default to TEXB0003 format here
-	if (header.freeImageFormat != FIF_MP4) {
-	    header.containerVersion = ContainerVersion_TEXB0003;
+	// versions of the image tied to a user property (3737268876's tunic colours). A video is texture flag 0x20
+	header.variantCount = file.nextUInt32 ();
+	for (uint32_t i = 0; i < header.variantCount; i++) {
+	    std::ignore = file.nextUInt32 (); // key
+	    std::ignore = file.nextUInt32 (); // id, which the patches name
+	    std::ignore = file.nextUInt32 (); // flags
+	    std::ignore = file.nextNullTerminatedString (); // {"condition": ...}
 	}
     } else if (strncmp (magic, "TEXB0003", 9) == 0) {
 	header.containerVersion = ContainerVersion_TEXB0003;

@@ -669,6 +669,11 @@ void CPass::setupShaders () {
 
     // copy the combos from the pass
     this->m_combos.insert (this->m_pass.combos.begin (), this->m_pass.combos.end ());
+    // alpha cut-outs: the shader drops what is under half (3737268876's flowers and ocarina buttons were black cards)
+    if (this->m_pass.blending == BlendingMode_AlphaToCoverage) {
+	this->m_combos.insert_or_assign ("ALPHATOCOVERAGE", 1);
+	this->m_combos.insert_or_assign ("NATIVEBLENDPREP", 2);
+    }
 
     // an "hdr" scene: WE compiles every shader with HDR (genericimage4/generic4 add the emissive
     // overbright and g_Brightness only then; common_blending.h tests it with #ifdef, so never define 0)

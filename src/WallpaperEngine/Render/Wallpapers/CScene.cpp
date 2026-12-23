@@ -11,6 +11,7 @@
 
 #include "CScene.h"
 #include "WallpaperEngine/Render/ShadowMap.h"
+#include "WallpaperEngine/Scripting/SceneObject.h"
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
 #include "WallpaperEngine/Logging/Log.h"
 
@@ -152,6 +153,9 @@ CScene::CScene (
     }
 
     this->setupLightSlots ();
+
+    // before the layers, whose scripts read what these set: 3737268876's fov script starts with shared.zooming = 0
+    this->setupSceneSettings ();
 
     // create all objects based off their dependencies
     for (const auto& object : scene->objects) {
@@ -481,6 +485,16 @@ public:
 	this->registerProperty ("bloomhdrthreshold", *bloom.threshold->value);
     }
 };
+
+/** carries the scripts of the other scene settings; draws nothing */
+class CSceneSettings final : public Scripting::ScriptableObject {
+public:
+    CSceneSettings (CScene& scene, const Object& object) : CObject (scene, object), ScriptableObject (scene, object) {
+	for (const auto& [name, value] : Scripting::scriptedSceneSettings (scene)) {
+	    this->registerProperty (name, *value);
+	}
+    }
+};
 } // namespace
 
 Render::CObject* CScene::dispatchObjectType (const Object& object) {
@@ -530,6 +544,14 @@ Render::CObject* CScene::dispatchObjectType (const Object& object) {
     }
 
     return renderObject;
+}
+
+void CScene::setupSceneSettings () {
+    constexpr int id = -2; // -1 is the bloom's
+    this->m_settingsObjectData = ObjectParser::parse (
+	JSON { { "id", id }, { "name", "scenesettingswpenginelinux" }, { "origin", "0 0 0" } }, this->getScene ().project
+    );
+    this->m_objects.emplace (id, new CSceneSettings (*this, *this->m_settingsObjectData));
 }
 
 void CScene::setupLightSlots () {

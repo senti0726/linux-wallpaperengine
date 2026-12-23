@@ -112,8 +112,6 @@ struct Mipmap {
     std::unique_ptr<char[]> compressedData = nullptr;
     /** Pointer to the uncompressed data */
     std::unique_ptr<char[]> uncompressedData = nullptr;
-    /** JSON data */
-    std::string json {};
 };
 
 struct Frame {
@@ -156,8 +154,8 @@ struct Texture {
     TextureFormat format = TextureFormat_UNKNOWN;
     /** Free Image format */
     FIF freeImageFormat = FIF_UNKNOWN;
-    /** Indicates if we have an MP4 video */
-    bool isVideoMp4 = false;
+    /** Versions of the image tied to a user property; their patches follow each mipmap */
+    uint32_t variantCount = 0;
     /** The amount of images in the texture file */
     uint32_t imageCount = 0;
     /** List of mipmaps */

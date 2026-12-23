@@ -131,6 +131,7 @@ private:
     void renderHdrBloom ();
     /** counts the scene's lights per kind and gives each its slot, before any object is created */
     void setupLightSlots ();
+    void setupSceneSettings ();
     void updateLights ();
     /** draws the models into the shadow map of the directional light, from where the camera is now */
     void renderShadows ();
@@ -147,6 +148,7 @@ private:
     glm::vec3 m_cameraForward = { 0.0f, 0.0f, -1.0f };
     ObjectUniquePtr m_bloomObjectData;
     CObject* m_bloomObject = nullptr;
+    ObjectUniquePtr m_settingsObjectData;
     std::map<int, CObject*> m_objects = {};
     /** Objects createObject is in the middle of creating */
     std::set<int> m_creating = {};

@@ -1,11 +1,22 @@
 #pragma once
 #include "quickjs.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "WallpaperEngine/Data/Model/DynamicValue.h"
+
 namespace WallpaperEngine::Render::Wallpapers {
 class CScene;
 }
 namespace WallpaperEngine::Scripting {
 class ScriptEngine;
+
+/** the scene settings that carry a script or a timeline, by name; not bloom's, which the bloom layer runs */
+std::vector<std::pair<std::string, Data::Model::DynamicValue*>>
+scriptedSceneSettings (const Render::Wallpapers::CScene& scene);
+
 class SceneObject {
 public:
     SceneObject (ScriptEngine& engine, Render::Wallpapers::CScene& scene);

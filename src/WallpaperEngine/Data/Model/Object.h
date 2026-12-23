@@ -759,9 +759,12 @@ struct TextData {
     bool limitRows;
     int maxRows;
     bool ellipsis;
-    /** Text blur and drop-shadow styling (rendered in CText::rebuildTextureFrom) */
+    /** Text blur, outline and drop-shadow styling (rendered in CText::rebuildTextureFrom) */
     UserSettingUniquePtr blur;
     UserSettingUniquePtr blurSize;
+    UserSettingUniquePtr outline;
+    UserSettingUniquePtr outlineColor;
+    UserSettingUniquePtr outlineThickness;
     UserSettingUniquePtr dropShadow;
     UserSettingUniquePtr dropShadowColor;
     UserSettingUniquePtr dropShadowOffset;

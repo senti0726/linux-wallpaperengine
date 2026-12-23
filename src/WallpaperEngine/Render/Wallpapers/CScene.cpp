@@ -1065,7 +1065,8 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	if (std::ranges::find (debug.skipObjects, cur->getId ()) != debug.skipObjects.end ()) {
 	    continue;
 	}
-	if (this->isHiddenByParent (*cur)) {
+	// a hidden text still feeds the layers that sample it
+	if (this->isHiddenByParent (*cur) && !(cur->is<Objects::CText> () && this->isDependency (cur->getId ()))) {
 	    continue;
 	}
 	if (this->isFilteredOut (cur->getObject ())) {

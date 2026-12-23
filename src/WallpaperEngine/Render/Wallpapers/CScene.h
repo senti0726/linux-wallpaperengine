@@ -106,12 +106,12 @@ public:
     [[nodiscard]] bool isDestroyed (int id) const { return this->m_destroyedLayers.contains (id); }
     /** the scene loop's skip rules (debug filters, hidden parents), for objects a compose layer draws */
     [[nodiscard]] bool shouldDraw (const CObject& object) const;
+    /** true when any ancestor (usually a group) is hidden: WE hides a hidden parent's children too */
+    [[nodiscard]] bool isHiddenByParent (const CObject& object) const;
 
 protected:
     void renderFrame (const glm::ivec4& viewport) override;
     void updateMouse (const glm::ivec4& viewport);
-    /** true when any ancestor (usually a group) is hidden: WE hides a hidden parent's children too */
-    [[nodiscard]] bool isHiddenByParent (const CObject& object) const;
 
     friend class CWallpaper;
 

@@ -96,20 +96,30 @@ private:
     std::vector<ShapedLine> layoutLines (const std::string& text);
     void initScriptLayer ();
 
-    /** draws the text into m_layerSource and the effect layer onto the scene */
+    /** draws the text into m_layerSource and the effect layer onto the scene (only into its composite if hidden) */
     void renderThroughEffects (
-	const glm::vec4& color, const glm::vec4& shadowColor, float shiftX, const glm::mat4& bufferToScreen
+	const glm::vec4& color, const glm::vec4& shadowColor, float shiftX, const glm::mat4& bufferToScreen, bool hidden
+    );
+    /** the screen behind the text with alpha 0, then the glyphs, into a buffer of layerBufferSize () */
+    void drawIntoBuffer (
+	const CFBO& buffer, const glm::vec4& color, const glm::vec4& shadowColor, const glm::mat4& bufferToScreen
     );
     void applyTextStyle (
-	std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels
+	std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels,
+	std::vector<uint8_t>& outlinePixels
     ) const;
     /** set when the effects run as passes, on a buffer the size of WE's own text buffer */
     bool m_effectPasses = false;
     std::unique_ptr<CImage> m_effectLayer;
     std::shared_ptr<CFBO> m_layerSource;
+    /** _rt_imageLayerComposite_<id>_a of a text without effects that another layer samples */
+    std::shared_ptr<CFBO> m_composite;
     /** the centre of WE's text buffer below the origin, texels (0 for a vertically centred text) */
     float m_bufferOffset = 0.0f;
     [[nodiscard]] glm::ivec2 layerBufferSize () const;
+    /** the outline's width in raster texels, 0 without one */
+    [[nodiscard]] float outlineWidth () const;
+    void setStyleUniforms (const glm::vec4& color, const glm::vec4& shadowColor) const;
 
     const Text& m_text;
     std::string m_lastRenderedText;
@@ -117,6 +127,7 @@ private:
     float m_lastMaxWidth = 0.0f;
     bool m_lastBlur = false;
     float m_lastBlurSize = 0.0f;
+    float m_lastOutline = 0.0f;
     bool m_lastDropShadow = false;
     float m_lastDropShadowSize = 0.0f;
     glm::vec2 m_lastDropShadowOffset = { 0.0f, 0.0f };
@@ -139,6 +150,7 @@ private:
     GLint m_uMVP = -1;
     GLint m_uColor = -1;
     GLint m_uShadowColor = -1;
+    GLint m_uOutlineColor = -1;
     GLint m_uTexture = -1;
     // colorBlendMode the program was built for, and the framebuffer copy it blends against
     int m_programBlendMode = 0;

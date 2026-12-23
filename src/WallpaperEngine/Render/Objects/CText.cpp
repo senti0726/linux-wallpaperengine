@@ -61,17 +61,24 @@ in vec2 vUV;
 uniform sampler2D uTexture;
 uniform vec4 uColor;
 uniform vec4 uShadowColor;
+uniform vec4 uOutlineColor; // a: 1 with an outline
 out vec4 FragColor;
 void main() {
-    vec2 cov = texture(uTexture, vUV).rg;
+    vec3 cov = texture(uTexture, vUV).rgb; // glyphs, shadow, glyphs with their outline
+    vec3 textColor = uColor.rgb;
+    float textCov = cov.r;
+    if (uOutlineColor.a > 0.0) {
+        textColor = mix(uOutlineColor.rgb, uColor.rgb, cov.r);
+        textCov = cov.b;
+    }
     if (uShadowColor.a <= 0.0) {
-        FragColor = BLENDED(uColor.rgb, uColor.a * cov.r);
+        FragColor = BLENDED(textColor, uColor.a * textCov);
         return;
     }
-    float fgAlpha = uColor.a * cov.r;
+    float fgAlpha = uColor.a * textCov;
     float shAlpha = clamp(uShadowColor.a * cov.g, 0.0, 1.0) * uColor.a;
     float outAlpha = fgAlpha + shAlpha * (1.0 - fgAlpha);
-    vec3 outRGB = (uColor.rgb * fgAlpha + uShadowColor.rgb * shAlpha * (1.0 - fgAlpha)) / max(outAlpha, 1e-6);
+    vec3 outRGB = (textColor * fgAlpha + uShadowColor.rgb * shAlpha * (1.0 - fgAlpha)) / max(outAlpha, 1e-6);
     FragColor = BLENDED(outRGB, outAlpha);
 }
 )glsl";
@@ -147,6 +154,9 @@ CText::CText (Wallpapers::CScene& scene, const Text& text) :
     this->registerProperty ("blur", *text.blur->value);
     this->registerProperty ("blursize", *text.blurSize->value);
     this->registerProperty ("dropshadow", *text.dropShadow->value);
+    this->registerProperty ("outline", *text.outline->value);
+    this->registerProperty ("outlinecolor", *text.outlineColor->value);
+    this->registerProperty ("outlinethickness", *text.outlineThickness->value);
     this->registerProperty ("dropshadowcolor", *text.dropShadowColor->value);
     this->registerProperty ("dropshadowoffset", *text.dropShadowOffset->value);
     this->registerProperty ("dropshadowopacity", *text.dropShadowOpacity->value);
@@ -251,14 +261,20 @@ void CText::setup () {
 
     m_valid = m_texture != 0 && m_program != 0 && m_vao != 0;
 
-    if (m_valid && m_effectPasses) {
+    // with effects the effect layer owns the composite
+    const bool ownsComposite = !m_effectPasses && this->getScene ().isDependency (this->getId ());
+
+    if (m_valid && (m_effectPasses || ownsComposite)) {
 	const glm::ivec2 size = layerBufferSize ();
 	// float in HDR scenes, as CImage's buffers: brightness above 1 feeds the bloom (3695791724's clock glow)
-	m_layerSource = this->getScene ().create (
-	    "_rt_textLayer_" + std::to_string (this->getId ()),
+	(ownsComposite ? m_composite : m_layerSource) = this->getScene ().create (
+	    ownsComposite ? "_rt_imageLayerComposite_" + std::to_string (this->getId ()) + "_a"
+			  : "_rt_textLayer_" + std::to_string (this->getId ()),
 	    this->getScene ().getScene ().hdr ? TextureFormat_RGBA16161616f : TextureFormat_ARGB8888,
 	    TextureFlags_ClampUVs, 1.0f, size, size
 	);
+    }
+    if (m_valid && m_effectPasses) {
 	m_effectLayer = std::make_unique<CImage> (this->getScene (), *m_text.effectLayer);
 	m_effectLayer->setup ();
     }
@@ -717,13 +733,15 @@ void CText::rebuildTextureFrom (const std::string& text) {
     const bool useShadow = m_text.dropShadow->value->getBool ();
     m_lastBlur = useBlur;
     m_lastBlurSize = m_text.blurSize->value->getFloat ();
+    const bool useOutline = outlineWidth () > 0.0f;
+    m_lastOutline = outlineWidth ();
     m_lastDropShadow = useShadow;
     m_lastDropShadowSize = m_text.dropShadowSize->value->getFloat ();
     m_lastDropShadowOffset = m_text.dropShadowOffset->value->getVec2 ();
 
-    std::vector<uint8_t> shadowPixels;
-    if (useBlur || useShadow) {
-	applyTextStyle (pixels, width, height, shadowPixels);
+    std::vector<uint8_t> shadowPixels, outlinePixels;
+    if (useBlur || useShadow || useOutline) {
+	applyTextStyle (pixels, width, height, shadowPixels, outlinePixels);
     }
 
     const bool firstUpload = (m_texture == 0);
@@ -732,7 +750,15 @@ void CText::rebuildTextureFrom (const std::string& text) {
     }
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
-    if (useShadow) {
+    if (useOutline) {
+	std::vector<uint8_t> rgbPixels (pixels.size () * 3, 0);
+	for (size_t i = 0; i < pixels.size (); i++) {
+	    rgbPixels[3 * i] = pixels[i];
+	    rgbPixels[3 * i + 1] = useShadow ? shadowPixels[i] : 0;
+	    rgbPixels[3 * i + 2] = outlinePixels[i];
+	}
+	glTexImage2D (GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, rgbPixels.data ());
+    } else if (useShadow) {
 	std::vector<uint8_t> rgPixels (pixels.size () * 2);
 	for (size_t i = 0; i < pixels.size (); i++) {
 	    rgPixels[2 * i] = pixels[i];
@@ -831,6 +857,7 @@ bool CText::buildProgram (const std::string& fragment) {
     m_uMVP = glGetUniformLocation (m_program, "uMVP");
     m_uColor = glGetUniformLocation (m_program, "uColor");
     m_uShadowColor = glGetUniformLocation (m_program, "uShadowColor");
+    m_uOutlineColor = glGetUniformLocation (m_program, "uOutlineColor");
     m_uTexture = glGetUniformLocation (m_program, "uTexture");
     m_uBackdrop = glGetUniformLocation (m_program, "uBackdrop");
     m_uViewport = glGetUniformLocation (m_program, "uViewport");
@@ -946,7 +973,11 @@ void CText::render () {
 	return;
     }
     // groupVisible is the copy a visibility script drives (see CObject::localTransform)
-    if (!m_text.visible->value->getBool () || !m_text.groupVisible->value->getBool ()) {
+    // a hidden text that another layer samples still draws into its composite (3737268876's clock on the HUD)
+    const bool feedsOthers = this->getScene ().isDependency (this->getId ());
+    const bool hidden = !m_text.visible->value->getBool () || !m_text.groupVisible->value->getBool ()
+	|| (feedsOthers && this->getScene ().isHiddenByParent (*this));
+    if (hidden && !feedsOthers) {
 	return;
     }
 
@@ -973,7 +1004,7 @@ void CText::render () {
     const bool styleDirty = (m_text.limitWidth && m_lastMaxWidth != m_text.maxWidth->value->getFloat ())
 	|| m_lastBlur != m_text.blur->value->getBool ()
 	|| (m_lastBlur && m_lastBlurSize != m_text.blurSize->value->getFloat ())
-	|| m_lastDropShadow != m_text.dropShadow->value->getBool ()
+	|| m_lastOutline != outlineWidth () || m_lastDropShadow != m_text.dropShadow->value->getBool ()
 	|| (m_lastDropShadow
 	    && (m_lastDropShadowSize != m_text.dropShadowSize->value->getFloat ()
 		|| m_lastDropShadowOffset != m_text.dropShadowOffset->value->getVec2 ()));
@@ -1052,6 +1083,34 @@ void CText::render () {
 
     const glm::mat4 mvp = view * model;
 
+    const glm::vec4 shadowColor = m_text.dropShadow->value->getBool ()
+	? glm::vec4 (m_text.dropShadowColor->value->getVec3 (), m_text.dropShadowOpacity->value->getFloat ())
+	: glm::vec4 (0.0f);
+
+    if (m_composite != nullptr) {
+	const glm::ivec2 size = layerBufferSize ();
+	if (size != glm::ivec2 (m_composite->getRealWidth (), m_composite->getRealHeight ())) {
+	    m_composite->resize (size.x, size.y);
+	}
+	if (m_programBlendMode != 0) {
+	    glDeleteProgram (m_program);
+	    m_program = 0;
+	    buildShader (0);
+	}
+	GLint target = 0, viewport[4] = { 0, 0, 0, 0 };
+	glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &target);
+	glGetIntegerv (GL_VIEWPORT, viewport);
+	drawIntoBuffer (*m_composite, glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor, bufferToScreen);
+	glBindFramebuffer (GL_FRAMEBUFFER, target);
+	glViewport (viewport[0], viewport[1], viewport[2], viewport[3]);
+    }
+    if (hidden && m_effectLayer == nullptr) {
+#if !NDEBUG
+	glPopDebugGroup ();
+#endif /* DEBUG */
+	return;
+    }
+
     glEnable (GL_BLEND);
     // a transparent overlay keeps premultiplied coverage (CPass::setupRenderFramebuffer)
     if (this->getContext ().getApp ().getContext ().settings.render.transparent) {
@@ -1060,12 +1119,10 @@ void CText::render () {
 	glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
 
-    const glm::vec4 shadowColor = m_text.dropShadow->value->getBool ()
-	? glm::vec4 (m_text.dropShadowColor->value->getVec3 (), m_text.dropShadowOpacity->value->getFloat ())
-	: glm::vec4 (0.0f);
-
     if (m_effectLayer != nullptr) {
-	renderThroughEffects (glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor, shiftX, bufferToScreen);
+	renderThroughEffects (
+	    glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor, shiftX, bufferToScreen, hidden
+	);
 #if !NDEBUG
 	glPopDebugGroup ();
 #endif /* DEBUG */
@@ -1084,8 +1141,7 @@ void CText::render () {
 	glUniform4f (m_uViewport, viewport.x, viewport.y, viewport.z, viewport.w);
     }
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
-    glUniform4f (m_uColor, color.r, color.g, color.b, color.a * alpha);
-    glUniform4f (m_uShadowColor, shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a);
+    setStyleUniforms (glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor);
 
     glActiveTexture (GL_TEXTURE0);
     glBindTexture (GL_TEXTURE_2D, m_texture);
@@ -1105,6 +1161,18 @@ void CText::render () {
 #endif /* DEBUG */
 }
 
+float CText::outlineWidth () const {
+    // WE FUN_140289df0
+    return m_text.outline->value->getBool () ? std::max (m_text.outlineThickness->value->getFloat (), 1.0f) : 0.0f;
+}
+
+void CText::setStyleUniforms (const glm::vec4& color, const glm::vec4& shadowColor) const {
+    const glm::vec4 outline (m_text.outlineColor->value->getVec3 (), m_lastOutline > 0.0f ? 1.0f : 0.0f);
+    glUniform4f (m_uColor, color.r, color.g, color.b, color.a);
+    glUniform4f (m_uShadowColor, shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a);
+    glUniform4f (m_uOutlineColor, outline.r, outline.g, outline.b, outline.a);
+}
+
 glm::ivec2 CText::layerBufferSize () const {
     GLint limit = 8192;
     glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
@@ -1113,7 +1181,8 @@ glm::ivec2 CText::layerBufferSize () const {
 }
 
 void CText::renderThroughEffects (
-    const glm::vec4& color, const glm::vec4& shadowColor, const float shiftX, const glm::mat4& bufferToScreen
+    const glm::vec4& color, const glm::vec4& shadowColor, const float shiftX, const glm::mat4& bufferToScreen,
+    const bool hidden
 ) {
     const glm::ivec2 size = layerBufferSize ();
     if (size != glm::ivec2 (m_layerSource->getRealWidth (), m_layerSource->getRealHeight ())) {
@@ -1126,7 +1195,25 @@ void CText::renderThroughEffects (
     layer.origin->value->update (m_text.origin->value->getVec3 (), source);
     layer.scale->value->update (m_text.groupScale->value->getVec3 (), source);
     layer.angles->value->update (m_text.groupAngles->value->getVec3 (), source);
+    if (layer.visible->value->getBool () == hidden) {
+	layer.visible->value->update (!hidden, source);
+    }
     m_effectLayer->setLayerOffset ({ shiftX, -m_bufferOffset });
+
+    drawIntoBuffer (*m_layerSource, color, shadowColor, bufferToScreen);
+
+    if (m_redirectFBO != nullptr) {
+	// this layer's own matrices are screen ones, so it takes the same mapping
+	m_effectLayer->renderInto (m_redirectFBO, m_redirectToTarget, m_redirectAlpha);
+    } else {
+	m_effectLayer->render ();
+    }
+}
+
+void CText::drawIntoBuffer (
+    const CFBO& buffer, const glm::vec4& color, const glm::vec4& shadowColor, const glm::mat4& bufferToScreen
+) {
+    const glm::ivec2 size (buffer.getRealWidth (), buffer.getRealHeight ());
 
     // the glyph quad into the buffer, texel on texel (the coverage can be odd where the buffer is even)
     const glm::vec2 half = glm::vec2 (size) * 0.5f;
@@ -1141,7 +1228,7 @@ void CText::renderThroughEffects (
     }
     snapshotBackdrop (bufferToScreen, half);
 
-    glBindFramebuffer (GL_FRAMEBUFFER, m_layerSource->getFramebuffer ());
+    glBindFramebuffer (GL_FRAMEBUFFER, buffer.getFramebuffer ());
     glViewport (0, 0, size.x, size.y);
     glColorMask (true, true, true, true);
     glDisable (GL_BLEND);
@@ -1163,21 +1250,13 @@ void CText::renderThroughEffects (
     glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram (m_program);
     glUniformMatrix4fv (m_uMVP, 1, GL_FALSE, glm::value_ptr (mvp));
-    glUniform4f (m_uColor, color.r, color.g, color.b, color.a);
-    glUniform4f (m_uShadowColor, shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a);
+    setStyleUniforms (color, shadowColor);
     glActiveTexture (GL_TEXTURE0);
     glBindTexture (GL_TEXTURE_2D, m_texture);
     glUniform1i (m_uTexture, 0);
     glDrawArrays (GL_TRIANGLES, 0, 6);
     glBindVertexArray (0);
     glDisable (GL_BLEND);
-
-    if (m_redirectFBO != nullptr) {
-	// this layer's own matrices are screen ones, so it takes the same mapping
-	m_effectLayer->renderInto (m_redirectFBO, m_redirectToTarget, m_redirectAlpha);
-    } else {
-	m_effectLayer->render ();
-    }
 }
 
 namespace {
@@ -1258,9 +1337,10 @@ float sampleBilinear (const std::vector<float>& field, int w, int h, float x, fl
 } // namespace
 
 void CText::applyTextStyle (
-    std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels
+    std::vector<uint8_t>& pixels, int& width, int& height, std::vector<uint8_t>& shadowPixels,
+    std::vector<uint8_t>& outlinePixels
 ) const {
-    // Matches WE's font.frag (BLUR_ENABLED / DROP_SHADOW_ENABLED): SampleMSDF evaluates
+    // Matches WE's font.frag (OUTLINE_ENABLED / BLUR_ENABLED / DROP_SHADOW_ENABLED): SampleMSDF evaluates
     // smoothstep(-halfWidth, halfWidth, sdf) with halfWidth = max(radius, 0.5) in text-buffer texels.
     const bool useBlur = m_text.blur->value->getBool ();
     const bool useShadow = m_text.dropShadow->value->getBool ();
@@ -1268,8 +1348,11 @@ void CText::applyTextStyle (
     const float shRadius = useShadow ? std::max (m_text.dropShadowSize->value->getFloat (), 0.5f) : 0.0f;
     const glm::vec2 offset = useShadow ? m_text.dropShadowOffset->value->getVec2 () : glm::vec2 (0.0f);
 
-    const int padX = static_cast<int> (std::ceil (std::max (fgRadius, shRadius + std::abs (offset.x)))) + 2;
-    const int padY = static_cast<int> (std::ceil (std::max (fgRadius, shRadius + std::abs (offset.y)))) + 2;
+    const float outline = outlineWidth ();
+    const int padX
+	= static_cast<int> (std::ceil (outline + std::max (fgRadius, shRadius + std::abs (offset.x)))) + 2;
+    const int padY
+	= static_cast<int> (std::ceil (outline + std::max (fgRadius, shRadius + std::abs (offset.y)))) + 2;
     const int w = width + 2 * padX;
     const int h = height + 2 * padY;
 
@@ -1315,6 +1398,15 @@ void CText::applyTextStyle (
 	}
     }
 
+    if (outline > 0.0f) {
+	outlinePixels.assign (padded.size (), 0);
+	for (size_t i = 0; i < padded.size (); i++) {
+	    const float cov = useBlur ? glm::smoothstep (-fgRadius, fgRadius, sdf[i] + outline)
+				      : std::max (sdf[i] + outline + 0.5f, padded[i]);
+	    outlinePixels[i] = static_cast<uint8_t> (std::lround (std::clamp (cov, 0.0f, 1.0f) * 255.0f));
+	}
+    }
+
     if (useShadow) {
 	shadowPixels.assign (padded.size (), 0);
 	for (int y = 0; y < h; y++) {
@@ -1322,7 +1414,7 @@ void CText::applyTextStyle (
 		const float sd = sampleBilinear (
 		    sdf, w, h, static_cast<float> (x) - offset.x, static_cast<float> (y) - offset.y
 		);
-		const float cov = glm::smoothstep (-shRadius, shRadius, sd);
+		const float cov = glm::smoothstep (-shRadius, shRadius, sd + outline);
 		shadowPixels[static_cast<size_t> (y) * w + x]
 		    = static_cast<uint8_t> (std::lround (std::clamp (cov, 0.0f, 1.0f) * 255.0f));
 	    }

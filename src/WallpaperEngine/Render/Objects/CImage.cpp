@@ -1426,8 +1426,43 @@ void CImage::setup () {
 
     const auto& debug = this->getScene ().getContext ().getApp ().getContext ().settings.render.debug;
 
+    // WE sets BLENDMODE on the layer's own material (FUN_14023fc30), so a puppet's mesh blends with a copy of the
+    // scene triangle by triangle, a later transparent one putting the scene back. Through a buffer the alpha was
+    // squared and those cut-outs were lost (3808922316's shadows)
+    const int colorBlendMode = this->m_image.colorBlendMode->value->getInt ();
+    const bool meshBlends = !debug.baseOnly && this->m_hasPuppetMesh && colorBlendMode > 0 && colorBlendMode != 31
+	&& this->getImage ().model->material->passes.size () == 1
+	&& (*this->getImage ().model->material->passes.begin ())->shader.starts_with ("genericimage");
+    std::shared_ptr<FBOProvider> meshProvider = nullptr;
+    if (meshBlends) {
+	this->m_materials.colorBlending.override = std::make_unique<ImageEffectPassOverride> (ImageEffectPassOverride {
+	    .id = -1,
+	    .combos = { { "BLENDMODE", colorBlendMode } },
+	    .constants = {},
+	    .textures = {},
+	});
+	auto& scene = this->getScene ();
+	auto backdrop = scene.FBOProvider::find ("_rt_puppetBackdrop");
+	if (backdrop == nullptr) {
+	    const auto target = scene.getFBO ();
+	    const glm::vec2 size { target->getRealWidth (), target->getRealHeight () };
+	    backdrop = scene.create (
+		"_rt_puppetBackdrop", target->getFormat (), TextureFlags_ClampUVs, 1.0f, size, size
+	    );
+	}
+	meshProvider = std::make_shared<FBOProvider> (this);
+	meshProvider->share ("_rt_FullFrameBuffer", backdrop);
+    }
+
     // copy pass to the composite layer
     for (const auto& cur : this->getImage ().model->material->passes) {
+	if (meshBlends && !this->m_atlasEffects) {
+	    this->m_passes.push_back (new CPass (
+		*this, meshProvider, *cur, *this->m_materials.colorBlending.override, std::nullopt, std::nullopt
+	    ));
+	    this->m_meshBackdrop = meshProvider->find ("_rt_FullFrameBuffer");
+	    continue;
+	}
 	this->m_passes.push_back (
 	    new CPass (*this, std::make_shared<FBOProvider> (this), *cur, std::nullopt, std::nullopt, std::nullopt)
 	);
@@ -1574,10 +1609,18 @@ void CImage::setup () {
 
     // a puppet whose effects ran on its atlas: draw the result through the mesh
     if (this->m_atlasEffects && this->m_passes.size () > 1) {
-	this->m_passes.push_back (new CPass (
-	    *this, std::make_shared<FBOProvider> (this), **this->getImage ().model->material->passes.begin (),
-	    std::nullopt, this->m_atlasBinds, std::nullopt
-	));
+	if (meshBlends) {
+	    this->m_passes.push_back (new CPass (
+		*this, meshProvider, **this->getImage ().model->material->passes.begin (),
+		*this->m_materials.colorBlending.override, this->m_atlasBinds, std::nullopt
+	    ));
+	    this->m_meshBackdrop = meshProvider->find ("_rt_FullFrameBuffer");
+	} else {
+	    this->m_passes.push_back (new CPass (
+		*this, std::make_shared<FBOProvider> (this), **this->getImage ().model->material->passes.begin (),
+		std::nullopt, this->m_atlasBinds, std::nullopt
+	    ));
+	}
 	// the copy pass already multiplied the atlas by the layer's colour and alpha (g_Color4); WE 2.9.23
 	// resets g_Color4 to (1,1,1,1) before drawing the final pass (FUN_140245280)
 	this->m_neutralColor4 = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -1594,6 +1637,8 @@ void CImage::setup () {
     // overlapping puppet triangles with screen.rgb (3238423642's shoulder bite)
     if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () == 31) {
 	this->m_passes.front ()->setBlendingMode (BlendingMode_Additive);
+    } else if (this->m_meshBackdrop != nullptr) {
+	// the mesh pass blends by itself
     } else if (!debug.baseOnly && this->m_image.colorBlendMode->value->getInt () > 0) {
 	this->m_materials.colorBlending.material
 	    = MaterialParser::load (this->getScene ().getScene ().project, "materials/util/effectpassthrough.json");
@@ -1941,6 +1986,16 @@ void CImage::render () {
 
     for (const auto end = this->m_passes.end (); cur != end; ++cur) {
 	if (std::next (cur) == end) {
+	    if (this->m_meshBackdrop != nullptr) {
+		const auto from = this->m_redirectFBO != nullptr ? this->m_redirectFBO : this->getScene ().getFBO ();
+		glBindFramebuffer (GL_READ_FRAMEBUFFER, from->getFramebuffer ());
+		glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_meshBackdrop->getFramebuffer ());
+		glBlitFramebuffer (
+		    0, 0, static_cast<GLint> (from->getRealWidth ()), static_cast<GLint> (from->getRealHeight ()), 0, 0,
+		    static_cast<GLint> (this->m_meshBackdrop->getRealWidth ()),
+		    static_cast<GLint> (this->m_meshBackdrop->getRealHeight ()), GL_COLOR_BUFFER_BIT, GL_LINEAR
+		);
+	    }
 	    glColorMask (true, true, true, false);
 	}
 	// "copybackground": false on a compose layer: WE clears the layer target to (0, 0, 0, 0) instead of

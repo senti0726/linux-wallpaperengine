@@ -21,6 +21,8 @@ public:
 	glm::vec2 textureSize, uint32_t mipLevels = 1
     );
     std::shared_ptr<CFBO> alias (const std::string& newName, const std::string& original);
+    /** make another provider's buffer answer to this name here */
+    void share (const std::string& name, std::shared_ptr<CFBO> fbo) { this->m_fbos[name] = std::move (fbo); }
     [[nodiscard]] std::shared_ptr<CFBO> find (const std::string& name) const;
 
 private:

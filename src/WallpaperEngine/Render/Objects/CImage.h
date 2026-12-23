@@ -226,6 +226,8 @@ private:
     bool m_atlasEffects = false;
     /** slot 0 = the previous pass, for the final mesh draw (its material names the raw texture) */
     TextureMap m_atlasBinds = { { 0, "previous" } };
+    /** a puppet with a colorBlendMode: the scene behind it, copied before its mesh pass (m_passes.back ()) */
+    std::shared_ptr<const CFBO> m_meshBackdrop = nullptr;
     std::vector<GLfloat> m_puppetRawPositions = {};
     std::vector<GLfloat> m_puppetRawTexCoords = {};
     std::vector<glm::uvec4> m_puppetVertexBones = {};

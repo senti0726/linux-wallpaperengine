@@ -922,6 +922,25 @@ void CText::uploadQuadVertices () {
     glBindVertexArray (0);
 }
 
+glm::vec2 CText::anchorShift (float sceneWidth, float sceneHeight) const {
+    const WallpaperState& state = this->getScene ().getState ();
+    // the crop is known from the first frame on
+    if (m_text.anchor == "none" || !this->getScene ().getCamera ().isOrthogonal () || state.getViewportWidth () <= 0) {
+	return glm::vec2 (0.0f);
+    }
+    const auto has = [this] (const char* side) { return m_text.anchor.find (side) != std::string::npos; };
+    const auto uvs = state.getTextureUVs ();
+    // scene units the output cuts off on each side; bars (scaling "fit") have nothing to draw on, so they don't count
+    const glm::vec2 start = glm::max (glm::vec2 (uvs.ustart, std::min (uvs.vstart, uvs.vend)), 0.0f);
+    const glm::vec2 end = glm::max (1.0f - glm::vec2 (uvs.uend, std::max (uvs.vstart, uvs.vend)), 0.0f);
+    // WE shifts by the cut of the anchored edge, and by half the difference of both edges on an axis without one
+    // (FUN_140289230). Output crops are centred, so that difference is 0 here
+    return glm::vec2 (
+	has ("left") ? start.x * sceneWidth : has ("right") ? -end.x * sceneWidth : 0.0f,
+	has ("top") ? start.y * sceneHeight : has ("bottom") ? -end.y * sceneHeight : 0.0f
+    );
+}
+
 void CText::render () {
     if (!m_valid) {
 	return;
@@ -985,9 +1004,10 @@ void CText::render () {
     const float scene_h = getScene ().getCamera ().getHeight ();
     // Flat text draws on the canvas z = 0 plane like CImage; passing origin.z (e.g. 50 on 3151551777's
     // date widget) pushes the quad in front of the near plane and clips it out
+    const glm::vec2 anchorShift = this->anchorShift (scene_w, scene_h);
     const glm::vec3 gl_origin = {
-	origin.x - scene_w * 0.5f,
-	scene_h * 0.5f - origin.y,
+	origin.x + anchorShift.x - scene_w * 0.5f,
+	scene_h * 0.5f - origin.y + anchorShift.y,
 	0.0f,
     };
 

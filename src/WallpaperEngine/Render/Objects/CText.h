@@ -70,6 +70,8 @@ private:
     /** a script set thisLayer.font: swap m_ftFace, keep the old one if the new font can't load */
     void switchFont (const std::string& path);
     bool loadSystemFont ();
+    /** where `anchor` moves the text so it stays at its screen edge in a cropped scene (y down, scene units) */
+    [[nodiscard]] glm::vec2 anchorShift (float sceneWidth, float sceneHeight) const;
     /** the text's size in points at 300 dpi */
     [[nodiscard]] float pointSize () const;
     void applyFontSize (FT_Face face) const;

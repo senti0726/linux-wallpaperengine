@@ -11,8 +11,8 @@
 
 using namespace WallpaperEngine::Scripting;
 
-extern float g_Time;
-extern float g_TimeLast;
+extern double g_SceneTime;
+extern double g_SceneTimeLast;
 extern float g_Daytime;
 
 static uint32_t EngineInstanceId = 0;
@@ -27,11 +27,11 @@ JSValue engine_open_user_shortcut (JSContext* ctx, JSValueConst this_val, int ar
 JSValue engine_get_frametime (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     // never exactly 0: the fork runs the first update () while loading, before any time has passed, and the "3D Camera"
     // script (3047596375) multiplies by frametime * (1 / frametime), NaN for good from then on
-    return JS_NewFloat64 (ctx, std::max (g_Time - g_TimeLast, 1e-6f));
+    return JS_NewFloat64 (ctx, std::max (static_cast<float> (g_SceneTime - g_SceneTimeLast), 1e-6f));
 }
 
 JSValue engine_get_runtime (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    return JS_NewFloat64 (ctx, g_Time);
+    return JS_NewFloat64 (ctx, g_SceneTime);
 }
 
 JSValue engine_get_daytime (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
@@ -340,7 +340,7 @@ EngineObject::Timeout EngineObject::makeTimer (JSValue function, uint64_t durati
     // (`engine.setTimeout(() => …)`, 3363252053's fireworks) is freed before it fires. runTimers/clear free it
     return Timeout { .callback = JS_DupValue (this->m_engine.getContext (), function),
 		     .duration = duration / 1000.0,
-		     .next = g_Time + duration / 1000.0,
+		     .next = g_SceneTime + duration / 1000.0,
 		     .script = this->m_engine.getRunningModule () };
 }
 
@@ -368,7 +368,7 @@ void EngineObject::tick () {
 
 void EngineObject::runTimers (std::map<uint32_t, Timeout>& timers, bool repeat) {
     JSContext* ctx = this->m_engine.getContext ();
-    const double now = g_Time;
+    const double now = g_SceneTime;
 
     // only the timers due now: a callback can cancel its own timer or any other, and one it makes waits for the
     // next frame (`setTimeout (loop, 0)` inside loop would never let the frame end)

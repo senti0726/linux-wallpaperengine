@@ -1021,6 +1021,7 @@ std::vector<CImage::PuppetLayer> CImage::activePuppetLayers () const {
 	    continue;
 	}
 
+	this->followPuppetRate (index);
 	layers.push_back ({
 	    .animation = animation,
 	    .rate = layer->rate->value->getFloat (),
@@ -1051,12 +1052,29 @@ const CImage::PuppetAnimation* CImage::puppetLayerAnimation (const size_t index)
 }
 
 // the layer's frame before it wraps (loop) or clamps (single): what time * fps * rate + offset gives now
-float CImage::puppetLayerRawFrame (const size_t index) const {
+void CImage::followPuppetRate (const size_t index) const {
     const auto* animation = this->puppetLayerAnimation (index);
     if (animation == nullptr || index >= this->m_puppetLayerClocks.size ()) {
-	return 0.0f;
+	return;
     }
 
+    auto& clock = this->m_puppetLayerClocks[index];
+    const float rate = this->getImage ().animationLayers[index]->rate->value->getFloat ();
+    if (clock.playing && clock.rate.has_value () && *clock.rate != rate) {
+	// the new rate counts from the frame before this one: time * fps * rate alone would jump by the whole uptime
+	const double since = this->getScene ().getTime () - this->getScene ().getDeltaTime ();
+	clock.offset += since * animation->fps * (static_cast<double> (*clock.rate) - rate);
+    }
+    clock.rate = rate;
+}
+
+double CImage::puppetLayerRawFrame (const size_t index) const {
+    const auto* animation = this->puppetLayerAnimation (index);
+    if (animation == nullptr || index >= this->m_puppetLayerClocks.size ()) {
+	return 0.0;
+    }
+
+    this->followPuppetRate (index);
     const auto& clock = this->m_puppetLayerClocks[index];
     if (!clock.playing) {
 	return clock.held;
@@ -1074,9 +1092,9 @@ uint32_t CImage::getPuppetLayerFrameCount (const size_t index) const {
 }
 
 float CImage::getPuppetLayerFrame (const size_t index) const {
-    const float length = static_cast<float> (this->getPuppetLayerFrameCount (index));
-    const float frame = this->puppetLayerRawFrame (index);
-    return length > 0.0f ? std::fmod (std::fmod (frame, length) + length, length) : 0.0f;
+    const double length = this->getPuppetLayerFrameCount (index);
+    const double frame = this->puppetLayerRawFrame (index);
+    return length > 0.0 ? static_cast<float> (std::fmod (std::fmod (frame, length) + length, length)) : 0.0f;
 }
 
 bool CImage::isPuppetLayerPlaying (const size_t index) const {
@@ -1104,9 +1122,9 @@ void CImage::playPuppetLayer (const size_t index) {
 	return;
     }
 
-    const float held = this->m_puppetLayerClocks[index].held;
+    const auto held = static_cast<float> (this->m_puppetLayerClocks[index].held);
     this->m_puppetLayerClocks[index].playing = true;
-    this->m_puppetLayerClocks[index].offset = 0.0f;
+    this->m_puppetLayerClocks[index].offset = 0.0;
     this->setPuppetLayerFrame (index, held);
 }
 
@@ -1122,8 +1140,8 @@ void CImage::pausePuppetLayer (const size_t index) {
 void CImage::stopPuppetLayer (const size_t index) {
     this->pausePuppetLayer (index);
     if (index < this->m_puppetLayerClocks.size ()) {
-	this->m_puppetLayerClocks[index].held = 0.0f;
-	this->m_puppetLayerClocks[index].ticked = 0.0f;
+	this->m_puppetLayerClocks[index].held = 0.0;
+	this->m_puppetLayerClocks[index].ticked = 0.0;
     }
 }
 
@@ -1135,8 +1153,8 @@ void CImage::passPuppetEvents () {
 	if (animation == nullptr || animation->events.empty () || !layers[index]->visible->value->getBool ()) {
 	    continue;
 	}
-	const float frame = this->puppetLayerRawFrame (index);
-	const float before = std::exchange (this->m_puppetLayerClocks[index].ticked, frame);
+	const double frame = this->puppetLayerRawFrame (index);
+	const double before = std::exchange (this->m_puppetLayerClocks[index].ticked, frame);
 	const auto mode = animation->mode == "single" ? TimelineAnimation::Single
 	    : animation->mode == "mirror"	      ? TimelineAnimation::Mirror
 						      : TimelineAnimation::Loop;
@@ -1155,12 +1173,12 @@ void CImage::updatePuppetAnimation () {
 
     this->passPuppetEvents ();
 
-    // g_Time: the scene clock, which --record steps exactly, so renders stay reproducible
+    // the scene clock, which --record steps exactly, so renders stay reproducible
     this->posePuppet (this->activePuppetLayers (), this->getScene ().getTime (), this->m_puppetSkinnedPositions);
     this->updatePuppetPositionBuffer (this->m_puppetSize, this->m_puppetSkinnedPositions);
 }
 
-std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& layers, const float time) const {
+std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& layers, const double time) const {
     const auto poseMatrix = [] (const PuppetAnimationFrame& pose) {
 	return glm::scale (glm::translate (glm::mat4 (1.0f), pose.position) * glm::mat4_cast (pose.rotation), pose.scale);
     };
@@ -1171,26 +1189,26 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
 	    .scale = glm::mix (from.scale, to.scale, blend),
 	};
     };
-    const auto framePosition = [] (const PuppetLayer& layer, const float time) {
+    const auto framePosition = [] (const PuppetLayer& layer, const double time) -> float {
 	const auto& animation = *layer.animation;
-	const auto length = static_cast<float> (animation.frameCount);
-	float frame = layer.clock.playing ? time * animation.fps * layer.rate + layer.clock.offset : layer.clock.held;
+	const auto length = static_cast<double> (animation.frameCount);
+	double frame = layer.clock.playing ? time * animation.fps * layer.rate + layer.clock.offset : layer.clock.held;
 
-	if (length <= 0.0f) {
+	if (length <= 0.0) {
 	    return 0.0f;
 	}
 	if (animation.mode == "single") {
-	    return std::clamp (frame, 0.0f, length);
+	    return static_cast<float> (std::clamp (frame, 0.0, length));
 	}
 	if (animation.mode == "mirror") {
-	    frame = std::fmod (frame, length * 2.0f);
-	    if (frame < 0.0f) {
-		frame += length * 2.0f;
+	    frame = std::fmod (frame, length * 2.0);
+	    if (frame < 0.0) {
+		frame += length * 2.0;
 	    }
-	    return frame > length ? length * 2.0f - frame : frame;
+	    return static_cast<float> (frame > length ? length * 2.0 - frame : frame);
 	}
 	frame = std::fmod (frame, length);
-	return frame < 0.0f ? frame + length : frame;
+	return static_cast<float> (frame < 0.0 ? frame + length : frame);
     };
 
     const size_t boneCount = this->m_puppetBones.size ();
@@ -1245,7 +1263,7 @@ std::optional<glm::mat4> CImage::puppetAttachment (const std::string& name) cons
     return world * it->second.local;
 }
 
-void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float time, std::vector<GLfloat>& positions) const {
+void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const double time, std::vector<GLfloat>& positions) const {
     const size_t boneCount = this->m_puppetBones.size ();
     std::vector<glm::mat4> skin = this->posePuppetBones (layers, time);
     for (size_t bone = 0; bone < boneCount; bone++) {
@@ -2043,6 +2061,7 @@ void CImage::render () {
     glPushDebugGroup (GL_DEBUG_SOURCE_APPLICATION, 0, -1, str.c_str ());
 #endif /* DEBUG */
 
+    const bool transparent = this->getContext ().getApp ().getContext ().settings.render.transparent;
     auto cur = this->m_passes.begin ();
 
     for (const auto end = this->m_passes.end (); cur != end; ++cur) {
@@ -2057,7 +2076,11 @@ void CImage::render () {
 		    static_cast<GLint> (this->m_meshBackdrop->getRealHeight ()), GL_COLOR_BUFFER_BIT, GL_LINEAR
 		);
 	    }
-	    glColorMask (true, true, true, false);
+	    // a transparent overlay needs the coverage the image adds to the scene (see CPass's blending)
+	    glColorMask (
+		true, true, true,
+		transparent && this->m_redirectFBO == nullptr && (*cur)->getDestination () == this->getScene ().getFBO ()
+	    );
 	}
 	// "copybackground": false on a compose layer: WE clears the layer target to (0, 0, 0, 0) instead of
 	// copying the scene into it (3351179520's circular text showed a squashed scene copy in a trapezoid)
@@ -2094,6 +2117,11 @@ void CImage::render () {
 	if (cur == this->m_passes.begin () && this->m_image.model->passthrough) {
 	    this->renderComposeChildren ((*cur)->getDestination ());
 	}
+    }
+
+    // a plain text, the next frame's clear and the blit to the window write alpha too
+    if (transparent) {
+	glColorMask (true, true, true, true);
     }
 
     if (this->m_redirectFBO == nullptr && this->getScene ().isDependency (this->getId ())) {

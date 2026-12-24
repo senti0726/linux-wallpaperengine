@@ -85,7 +85,7 @@ GLFWOpenGLDriver::~GLFWOpenGLDriver () { glfwTerminate (); }
 
 Output::Output& GLFWOpenGLDriver::getOutput () { return *this->m_output; }
 
-float GLFWOpenGLDriver::getRenderTime () const { return static_cast<float> (glfwGetTime ()); }
+double GLFWOpenGLDriver::getRenderTime () const { return glfwGetTime (); }
 
 bool GLFWOpenGLDriver::closeRequested () { return glfwWindowShouldClose (this->m_window); }
 
@@ -111,7 +111,7 @@ glm::ivec2 GLFWOpenGLDriver::getFramebufferSize () const {
 uint32_t GLFWOpenGLDriver::getFrameCounter () const { return this->m_frameCounter; }
 
 void GLFWOpenGLDriver::dispatchEventQueue () {
-    static float startTime, endTime, minimumTime = 1.0f / this->m_context.settings.render.maximumFPS;
+    static double startTime, endTime, minimumTime = 1.0 / this->m_context.settings.render.maximumFPS;
     // get the start time of the frame
     startTime = this->getRenderTime ();
     // clear the screen

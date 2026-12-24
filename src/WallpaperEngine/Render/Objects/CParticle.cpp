@@ -17,7 +17,7 @@
 #include <tuple>
 #include <utility>
 
-extern float g_Time;
+extern double g_SceneTime;
 extern float g_Frametime;
 
 using namespace WallpaperEngine::Render::Objects;
@@ -233,12 +233,12 @@ void CParticle::render () {
 	return;
     }
 
-    // Initialize time on first render to avoid huge dt spike. A flag, not m_time == 0: g_Time is
+    // Initialize time on first render to avoid huge dt spike. A flag, not m_time == 0: g_SceneTime is
     // 0.0 on the first frame, so that test passed twice and every starttime warm-up ran twice
     // (wallpaper/PROGRESS.md session 30)
     if (!m_started) {
 	m_started = true;
-	m_time = g_Time;
+	m_time = g_SceneTime;
 	// "starttime": WE starts the system already this many seconds old, so slow falling snow
 	// (3366554210, starttime 15) fills the screen from the first frame instead of entering from
 	// one edge. The time the operators see runs up to now
@@ -247,7 +247,7 @@ void CParticle::render () {
 	// from the first frame; a rate-scaled warm-up (session 16, tuned against an old
 	// linux-wallpaperengine render mistaken for WE) never emits it (wallpaper/PROGRESS.md
 	// session 30)
-	startUp (g_Time);
+	startUp (g_SceneTime);
 	// Skip update on first frame to avoid weird initial burst
 	// This ensures all particles start from a clean state
 	if (m_useRopeRenderer) {
@@ -260,8 +260,8 @@ void CParticle::render () {
     }
 
     // Update particles
-    float dt = g_Time - static_cast<float> (m_time);
-    m_time = g_Time;
+    float dt = static_cast<float> (g_SceneTime - m_time);
+    m_time = g_SceneTime;
 
     if (dt > 0.0f) {
 	// Cap dt to prevent simulation instability
@@ -323,6 +323,7 @@ void CParticle::updateControlPoints () {
 
 void CParticle::update (float dt) {
     m_simTime += dt;
+    m_lastStep = dt;
     // a script can move the object or a parent: 3232289987's 2953 only gets its place from one
     this->updateObjectTransform ();
     const float screenWidth = static_cast<float> (getScene ().getWidth ());
@@ -689,7 +690,9 @@ bool CParticle::hasActiveEmitters () const {
 	} else if (emitter.instantaneous > 0) {
 	    const bool periodic = (emitter.flags & 4) != 0
 		&& (emitter.duration <= 0.0f || simTime < static_cast<double> (emitter.delay + emitter.duration));
-	    if (periodic || simTime <= static_cast<double> (emitter.delay)) {
+	    // the step a delay runs out in emits nothing yet, the burst is the next one's (emissionCount)
+	    const bool owed = emitter.delay > 0.0f && simTime - m_lastStep <= static_cast<double> (emitter.delay) + 1e-4;
+	    if (periodic || owed || simTime <= static_cast<double> (emitter.delay)) {
 		return true;
 	    }
 	}
@@ -1600,7 +1603,7 @@ InitializerFunc CParticle::createTurbulentVelocityRandomInitializer (const Turbu
 	const float phase
 	    = WallpaperEngine::Maths::randomFloat (m_rng, phaseMinVal->getFloat (), phaseMaxVal->getFloat ());
 
-	const float angle = simplexNoise1 ((phase + g_Time) * timeScale) * glm::pi<float> () * scaleVal->getFloat ()
+	const float angle = simplexNoise1 ((phase + static_cast<float> (g_SceneTime)) * timeScale) * glm::pi<float> () * scaleVal->getFloat ()
 	    + offsetVal->getFloat ();
 	glm::vec3 result = glm::mat3 (glm::rotate (glm::mat4 (1.0f), angle, right)) * forward;
 	result.y = -result.y;
@@ -3391,7 +3394,7 @@ void CParticle::renderRope () {
     // UV scrolling: shift UV along the rope over time (1 UV cycle per second)
     float scrollOffset = 0.0f;
     if (m_ropeUVScrolling && usableLength > 0.0f) {
-	scrollOffset = std::fmod (static_cast<float> (g_Time), 10000.0f) * usableLength;
+	scrollOffset = static_cast<float> (std::fmod (g_SceneTime, 10000.0)) * usableLength;
     }
 
     for (uint32_t s = 0; s < totalSubSegments; s++) {

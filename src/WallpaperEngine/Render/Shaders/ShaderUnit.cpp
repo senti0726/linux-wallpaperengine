@@ -249,8 +249,14 @@ static size_t firstUseOfIncludes (const std::string& src, const std::string& inc
 	    lineStart = ++i;
 	} else if (std::isspace (static_cast<unsigned char> (c))) {
 	    i++;
-	} else if (src.compare (i, 2, "//") == 0 || (c == '#' && src.find_first_not_of (" \t", lineStart) == i)) {
+	} else if (src.compare (i, 2, "//") == 0) {
 	    i = std::min (src.find ('\n', i), src.size ());
+	} else if (c == '#' && src.find_first_not_of (" \t", lineStart) == i) {
+	    // to the end of the directive, over the lines a trailing backslash continues it on
+	    do {
+		i = std::min (src.find ('\n', i + 1), src.size ());
+	    } while (i < src.size ()
+		     && (src [i - 1] == '\\' || (src [i - 1] == '\r' && src [i - 2] == '\\')));
 	} else if (src.compare (i, 2, "/*") == 0) {
 	    const size_t close = src.find ("*/", i + 2);
 	    i = close == std::string::npos ? src.size () : close + 2;

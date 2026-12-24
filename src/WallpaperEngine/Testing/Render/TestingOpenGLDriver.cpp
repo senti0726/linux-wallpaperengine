@@ -67,7 +67,7 @@ void* TestingOpenGLDriver::getProcAddress (const char* name) const {
     return reinterpret_cast<void*> (glfwGetProcAddress (name));
 }
 
-float TestingOpenGLDriver::getRenderTime () const { return static_cast<float> (glfwGetTime ()); }
+double TestingOpenGLDriver::getRenderTime () const { return glfwGetTime (); }
 
 bool TestingOpenGLDriver::closeRequested () { return glfwWindowShouldClose (this->m_window); }
 
@@ -92,7 +92,7 @@ glm::ivec2 TestingOpenGLDriver::getFramebufferSize () const {
 
 uint32_t TestingOpenGLDriver::getFrameCounter () const { return this->m_frameCounter; }
 void TestingOpenGLDriver::dispatchEventQueue () {
-    static float startTime, endTime, minimumTime = 1.0f / this->m_context.settings.render.maximumFPS;
+    static double startTime, endTime, minimumTime = 1.0 / this->m_context.settings.render.maximumFPS;
     // get the start time of the frame
     startTime = this->getRenderTime ();
     // clear the screen

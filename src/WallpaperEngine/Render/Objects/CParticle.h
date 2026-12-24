@@ -284,6 +284,7 @@ private:
     // Simulation clock: advances by the rate-scaled dt, like WE's per-system time (+0x3f0, FUN_1402308a0).
     // Operators and noise read this, not wall time
     double m_simTime { 0.0 };
+    float m_lastStep { 0.0f };
 
     // CPass-based rendering
     Effects::CPass* m_pass { nullptr };

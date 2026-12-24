@@ -22,6 +22,7 @@ extern "C" {
 #include <filesystem>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <set>
 
@@ -205,7 +206,12 @@ TextureCache::resolveUser (const Data::Model::Project& project, const std::strin
 
 	if (video) {
 	    std::ifstream stream (file, std::ios::binary);
-	    mipmap->uncompressedSize = static_cast<int> (std::filesystem::file_size (file));
+	    const auto size = std::filesystem::file_size (file);
+	    if (size > static_cast<uintmax_t> (std::numeric_limits<int>::max ())) {
+		sLog.error ("The user video is too large (2 GiB at most) ", file.string ());
+		return nullptr;
+	    }
+	    mipmap->uncompressedSize = static_cast<int> (size);
 	    mipmap->uncompressedData = std::make_unique<char[]> (mipmap->uncompressedSize);
 
 	    if (!stream.read (mipmap->uncompressedData.get (), mipmap->uncompressedSize)) {

@@ -49,8 +49,10 @@ public:
     static void cleanup ();
     /**
      * Shows the application until it's closed
+     *
+     * @return false when it had a recording to make and that is missing frames or ffmpeg failed
      */
-    void show ();
+    bool show ();
     /**
      * Handles a OS signal sent to this PID
      *
@@ -161,6 +163,8 @@ private:
      * Closes the pipe to ffmpeg and waits for it to finish writing the video file
      */
     void stopRecording ();
+    /** Ends the run with the recording marked as broken */
+    void failRecording ();
 
     struct ActivePlaylist {
 	ApplicationContext::PlaylistDefinition definition;
@@ -210,6 +214,7 @@ private:
     std::vector<uint8_t> m_recordingBuffer {};
     /** Frames written to ffmpeg so far */
     uint32_t m_recordedFrames = 0;
+    bool m_recordingFailed = false;
     /** Frames to record in total, calculated from the requested duration and the FPS limit */
     uint32_t m_recordingFrameCount = 0;
     /** Dimensions of the wallpaper being recorded */

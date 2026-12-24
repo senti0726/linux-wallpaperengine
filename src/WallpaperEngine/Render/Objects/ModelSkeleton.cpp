@@ -349,12 +349,13 @@ void ModelSkeleton::pause (const size_t layer) { this->clock (layer).playing = f
 void ModelSkeleton::stop (const size_t layer) { this->clock (layer) = { .playing = false }; }
 
 void ModelSkeleton::update (
-    const std::vector<Data::Model::ImageAnimationLayerUniquePtr>& layers, const float time
+    const std::vector<Data::Model::ImageAnimationLayerUniquePtr>& layers, const double time
 ) {
     if (m_posed && time == m_time) {
 	return;
     }
-    const double elapsed = std::max (0.0, static_cast<double> (time) - m_time);
+    // a model made mid-run starts its animations now, not a whole uptime in
+    const double elapsed = m_posed ? std::max (0.0, time - m_time) : 0.0;
     m_time = time;
     m_posed = true;
     m_clocks.resize (layers.size ());

@@ -420,8 +420,8 @@ void WaylandOpenGLDriver::dispatchEventQueue () {
     // TODO: WRITE A NON-BLOCKING VERSION OF THIS ONCE PARTICLE SIMULATION STARTS WORKING
     // TODO: OTHERWISE wl_display_dispatch WILL BLOCK IF NO SURFACES ARE BEING DRAWN
     // read every frame: an overlay's controller changes the rate as it runs (fps N on stdin)
-    static float startTime, endTime;
-    const float minimumTime = 1.0f / this->m_context.settings.render.maximumFPS;
+    static double startTime, endTime;
+    const double minimumTime = 1.0 / this->m_context.settings.render.maximumFPS;
     // get the start time of the frame
     startTime = this->getRenderTime ();
 
@@ -441,12 +441,8 @@ void WaylandOpenGLDriver::dispatchEventQueue () {
 
 Output::Output& WaylandOpenGLDriver::getOutput () { return this->m_output; }
 
-float WaylandOpenGLDriver::getRenderTime () const {
-    return static_cast<float> (std::chrono::duration_cast<std::chrono::microseconds> (
-				   std::chrono::high_resolution_clock::now () - renderStart
-	   )
-				   .count ())
-	/ 1000000.0;
+double WaylandOpenGLDriver::getRenderTime () const {
+    return std::chrono::duration<double> (std::chrono::steady_clock::now () - renderStart).count ();
 }
 
 bool WaylandOpenGLDriver::closeRequested () { return this->m_requestedExit; }

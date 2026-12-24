@@ -167,11 +167,17 @@ void CFBO::resize (uint32_t width, uint32_t height) {
 
     GLfloat previousClearColor[4] = {};
     glGetFloatv (GL_COLOR_CLEAR_VALUE, previousClearColor);
+    // the caller goes on drawing into what it had bound (a text whose size changed)
+    GLint previousDraw = 0, previousRead = 0;
+    glGetIntegerv (GL_DRAW_FRAMEBUFFER_BINDING, &previousDraw);
+    glGetIntegerv (GL_READ_FRAMEBUFFER_BINDING, &previousRead);
     glBindFramebuffer (GL_FRAMEBUFFER, this->m_framebuffer);
     glColorMask (true, true, true, true);
     glClearColor (0.0f, 0.0f, 0.0f, this->m_mipLevels > 1 ? 1.0f : 0.0f);
     glClear (GL_COLOR_BUFFER_BIT);
     glClearColor (previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]);
+    glBindFramebuffer (GL_DRAW_FRAMEBUFFER, previousDraw);
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, previousRead);
     if (this->m_mipLevels > 1) {
 	this->m_mipLevels = mipCountFor (width, height);
 	glBindTexture (GL_TEXTURE_2D, this->m_texture);

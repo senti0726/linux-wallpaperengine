@@ -27,7 +27,7 @@ public:
     void tick ();
 
 protected:
-    // timers count scene time (g_Time), not the wall clock, so they keep step with the rest of the
+    // timers count scene time (g_SceneTime), not the wall clock, so they keep step with the rest of the
     // scene when --record renders slower than real time
     struct Timeout {
 	JSValue callback;

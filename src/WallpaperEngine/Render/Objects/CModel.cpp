@@ -234,7 +234,8 @@ public:
 	// the scene buffer is upside down, which turns the winding over (as in CModel::render)
 	glFrontFace (GL_CW);
 	glCullFace (GL_BACK);
-	glColorMask (true, true, true, false);
+	// a transparent overlay needs the coverage too (as in CImage::render)
+	glColorMask (true, true, true, this->getScene ().getContext ().getApp ().getContext ().settings.render.transparent);
 	if (flat) {
 	    // a layer at z 0 already sits outside the flat camera's near plane
 	    glEnable (GL_DEPTH_CLAMP);
@@ -310,7 +311,7 @@ void CModel::loadMeshes () {
     m_skeleton = ModelSkeleton::load (data, offset, m_mesh.model);
     // no layers and no stored rest pose = the bind pose the vertices are already in
     if (m_skeleton) {
-	m_skeleton->update (m_mesh.animationLayers, 0.0f);
+	m_skeleton->update (m_mesh.animationLayers, this->getScene ().getTime ());
 	if (std::ranges::all_of (m_skeleton->getBones (), [] (const glm::mat4x3& bone) {
 		return glm::all (glm::lessThan (glm::abs (bone[0] - glm::vec3 (1, 0, 0)), glm::vec3 (1e-4f)))
 		    && glm::all (glm::lessThan (glm::abs (bone[1] - glm::vec3 (0, 1, 0)), glm::vec3 (1e-4f)))

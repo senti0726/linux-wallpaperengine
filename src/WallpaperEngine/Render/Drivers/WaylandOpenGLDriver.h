@@ -62,7 +62,7 @@ public:
     ~WaylandOpenGLDriver ();
 
     [[nodiscard]] Output::Output& getOutput () override;
-    float getRenderTime () const override;
+    double getRenderTime () const override;
     bool closeRequested () override;
     void resizeWindow (glm::ivec2 size) override;
     void resizeWindow (glm::ivec4 sizeandpos) override;
@@ -103,7 +103,8 @@ private:
     ApplicationContext& m_context;
     WaylandMouseInput m_mouseInput;
 
-    std::chrono::high_resolution_clock::time_point renderStart = std::chrono::high_resolution_clock::now ();
+    // steady: the wall clock can jump, and counts the time spent suspended
+    std::chrono::steady_clock::time_point renderStart = std::chrono::steady_clock::now ();
 };
 } // namespace WallpaperEngine::Render::Drivers
 #endif /* ENABLE_WAYLAND */

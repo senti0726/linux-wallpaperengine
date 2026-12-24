@@ -5,7 +5,7 @@
 #include "WallpaperEngine/Data/Model/Object.h"
 #include "WallpaperEngine/Data/Parsers/MaterialParser.h"
 
-extern float g_Time;
+extern double g_SceneTime;
 
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render::Objects;
@@ -48,7 +48,7 @@ double CRenderable::getTextureAnimationClock () const {
 	return this->m_textureAnimationHeld;
     }
 
-    return static_cast<double> (g_Time) - this->m_textureAnimationOffset;
+    return g_SceneTime - this->m_textureAnimationOffset;
 }
 
 uint32_t CRenderable::getTextureAnimationFrameCount () const {
@@ -82,7 +82,7 @@ void CRenderable::playTextureAnimation () {
 	return;
     }
 
-    this->m_textureAnimationOffset = static_cast<double> (g_Time) - this->m_textureAnimationHeld;
+    this->m_textureAnimationOffset = g_SceneTime - this->m_textureAnimationHeld;
     this->m_textureAnimationPlaying = true;
 }
 
@@ -119,7 +119,7 @@ void CRenderable::setTextureAnimationFrame (uint32_t frame) {
     }
 
     if (this->m_textureAnimationPlaying) {
-	this->m_textureAnimationOffset = static_cast<double> (g_Time) - start;
+	this->m_textureAnimationOffset = g_SceneTime - start;
     } else {
 	this->m_textureAnimationHeld = start;
     }

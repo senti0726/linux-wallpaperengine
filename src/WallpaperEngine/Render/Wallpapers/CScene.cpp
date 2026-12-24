@@ -24,8 +24,8 @@
 #include <random>
 #include <ranges>
 
-extern float g_Time;
-extern float g_TimeLast;
+extern double g_SceneTime;
+extern double g_SceneTimeLast;
 
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render;
@@ -843,8 +843,8 @@ void CScene::updateCamera () {
     const auto& shake = scene.camera.shake;
     if (shake.enabled->value->getBool ()) {
 	const float speed = shake.speed->value->getFloat ();
-	const float t = speed * speed * g_Time;
-	glm::vec2 v { std::cos (t), std::sin (t * 1.333f) };
+	const double t = static_cast<double> (speed * speed) * g_SceneTime;
+	glm::vec2 v { std::cos (t), std::sin (t * 1.333) };
 	const float power = std::pow (shake.roughness->value->getFloat (), 3.0f);
 	if (power > 0.001f && power != 1.0f) {
 	    const float length = glm::length (v);
@@ -1124,7 +1124,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	const float influence = this->getScene ().camera.parallax.mouseInfluence->value->getFloat ();
 	const float amount = this->getScene ().camera.parallax.amount->value->getFloat ();
 	const float delay = glm::clamp (
-	    this->getScene ().camera.parallax.delay->value->getFloat () * (g_Time - g_TimeLast), 0.0f, 1.0f
+	    this->getScene ().camera.parallax.delay->value->getFloat () * this->getDeltaTime (), 0.0f, 1.0f
 	);
 
 	const glm::vec2 centeredMouse = this->m_mousePosition - glm::vec2 (0.5f, 0.5f);
@@ -1139,7 +1139,7 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	: glm::vec2 (0.5f, 0.5f) + this->m_parallaxDisplacement;
 
     // timeline animations (keyframed properties) first, so scripts read this frame's values
-    WallpaperEngine::Data::Model::DynamicValue::tickAnimations (g_Time);
+    WallpaperEngine::Data::Model::DynamicValue::tickAnimations (g_SceneTime);
 
     // run a tick in the javascript logic
     this->getScriptEngine ().tick ();
@@ -1646,7 +1646,7 @@ void CScene::updateMouse (const glm::ivec4& viewport) {
 	if (const char* at = getenv ("WPE_POINTER"); at != nullptr) {
 	    double x0 = 0.5, y0 = 0.5, x1 = 0.0, y1 = 0.0, period = 0.0;
 	    if (sscanf (at, "%lf,%lf,%lf,%lf,%lf", &x0, &y0, &x1, &y1, &period) == 5 && period > 0.0) {
-		const double t = 0.5 - 0.5 * cos (g_Time * 2.0 * M_PI / period);
+		const double t = 0.5 - 0.5 * cos (g_SceneTime * 2.0 * M_PI / period);
 		x0 += (x1 - x0) * t;
 		y0 += (y1 - y0) * t;
 	    }
@@ -1705,13 +1705,13 @@ int CScene::getPixelHeight () const {
     return static_cast<int> (std::lround (this->m_camera->getHeight () * this->m_renderScale));
 }
 
-float CScene::getTime () const { return g_Time; }
+double CScene::getTime () const { return g_SceneTime; }
 
-float CScene::getDeltaTime () const { return g_Time - g_TimeLast; }
+float CScene::getDeltaTime () const { return static_cast<float> (g_SceneTime - g_SceneTimeLast); }
 
 float CScene::getFps () const {
-    const float dt = g_Time - g_TimeLast;
-    // Guard against the first frame (where g_TimeLast is 0 so dt == g_Time)
+    const float dt = this->getDeltaTime ();
+    // Guard against the first frame (where g_SceneTimeLast is 0 so dt == g_SceneTime)
     // and division by zero on the very first call.
     if (dt <= 1e-6f) {
 	return 60.0f;

@@ -61,7 +61,7 @@ int main (int argc, char* argv[]) {
 	std::signal (SIGKILL, signalhandler);
 
 	// show the wallpaper application
-	app->show ();
+	const bool complete = app->show ();
 
 	// remove signal handlers before destroying app
 	std::signal (SIGINT, SIG_DFL);
@@ -70,7 +70,7 @@ int main (int argc, char* argv[]) {
 
 	delete app;
 
-	return 0;
+	return complete ? 0 : 1;
     } catch (const std::exception& e) {
 	std::cerr << e.what () << std::endl;
 	return 1;

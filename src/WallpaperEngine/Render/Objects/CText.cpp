@@ -226,13 +226,8 @@ CText::~CText () {
 }
 
 void CText::setup () {
-    const bool scripted = m_text.text->value->getScriptSource ().has_value ();
+    // set up even when empty: another layer's script can write it later (3047405322's volume percentage)
     const auto& text = m_text.text->value->getString ();
-
-    // Nothing to render and no script to produce text later → bail.
-    if (text.empty () && !scripted) {
-	return;
-    }
 
     if (!initFreeType ()) {
 	return;
@@ -651,6 +646,30 @@ std::vector<CText::ShapedLine> CText::layoutLines (const std::string& text) {
     return result;
 }
 
+namespace {
+// a width x height plane averaged down by `factor` on both axes
+std::vector<uint8_t> shrinkPlane (const std::vector<uint8_t>& from, int width, int height, int factor) {
+    const int outWidth = (width + factor - 1) / factor;
+    const int outHeight = (height + factor - 1) / factor;
+    std::vector<uint8_t> to (static_cast<size_t> (outWidth) * outHeight);
+    for (int y = 0; y < outHeight; y++) {
+	const int endY = std::min (height, (y + 1) * factor);
+	for (int x = 0; x < outWidth; x++) {
+	    const int endX = std::min (width, (x + 1) * factor);
+	    size_t sum = 0;
+	    for (int row = y * factor; row < endY; row++) {
+		for (int col = x * factor; col < endX; col++) {
+		    sum += from[static_cast<size_t> (row) * width + col];
+		}
+	    }
+	    to[static_cast<size_t> (y) * outWidth + x]
+		= static_cast<uint8_t> (sum / (static_cast<size_t> (endY - y * factor) * (endX - x * factor)));
+	}
+    }
+    return to;
+}
+} // namespace
+
 void CText::rebuildTextureFrom (const std::string& text) {
     // Lays the lines out, then rasterizes every glyph into a single grayscale bitmap. Lines stack one font
     // line-height apart and are aligned left, centre or right (horizontalalign) within the widest.
@@ -686,7 +705,7 @@ void CText::rebuildTextureFrom (const std::string& text) {
 	const int lineX = (m_text.alignment == "left" ? 0 : m_text.alignment == "right" ? slack : slack / 2) - minX;
 
 	for (const auto& glyph : lines[l].glyphs) {
-	    if (FT_Load_Glyph (glyph.face, glyph.index, FT_LOAD_RENDER) != 0) {
+	    if (FT_Load_Glyph (glyph.face, glyph.index, FT_LOAD_RENDER | FT_LOAD_NO_BITMAP) != 0) {
 		continue;
 	    }
 
@@ -743,6 +762,21 @@ void CText::rebuildTextureFrom (const std::string& text) {
     if (useBlur || useShadow || useOutline) {
 	applyTextStyle (pixels, width, height, shadowPixels, outlinePixels);
     }
+    m_quadSize = { static_cast<float> (width), static_cast<float> (height) };
+
+    // a raster past the GPU's limit would not upload at all: a coarser one, stretched over the same quad
+    GLint limit = 8192;
+    glGetIntegerv (GL_MAX_TEXTURE_SIZE, &limit);
+    if (const int longest = std::max (width, height); longest > limit) {
+	const int factor = (longest + limit - 1) / limit;
+	for (auto* plane : { &pixels, &shadowPixels, &outlinePixels }) {
+	    if (!plane->empty ()) {
+		*plane = shrinkPlane (*plane, width, height, factor);
+	    }
+	}
+	width = (width + factor - 1) / factor;
+	height = (height + factor - 1) / factor;
+    }
 
     const bool firstUpload = (m_texture == 0);
     if (firstUpload) {
@@ -779,7 +813,6 @@ void CText::rebuildTextureFrom (const std::string& text) {
     }
 
     m_textureSize = { width, height };
-    m_quadSize = { static_cast<float> (width), static_cast<float> (height) };
     // scripts' "size": WE's buffer, before scale (they fit backgrounds to it); the padding counts only for a
     // text that needs the buffer (FUN_140258900)
     m_scriptSize.update (
@@ -978,6 +1011,11 @@ void CText::render () {
     const bool hidden = !m_text.visible->value->getBool () || !m_text.groupVisible->value->getBool ()
 	|| (feedsOthers && this->getScene ().isHiddenByParent (*this));
     if (hidden && !feedsOthers) {
+	return;
+    }
+    // empty and no script of its own: nothing to draw until another layer's script writes it
+    if (!feedsOthers && m_text.text->value->getString ().empty ()
+	&& !m_text.text->value->getScriptSource ().has_value ()) {
 	return;
     }
 

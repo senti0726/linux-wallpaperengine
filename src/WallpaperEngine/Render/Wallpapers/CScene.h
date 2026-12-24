@@ -66,9 +66,9 @@ public:
     [[nodiscard]] int getPixelHeight () const override;
 
     // Time accessors used by dynamic text layers (CText + ScriptEngine).
-    // Read from the application-wide g_Time/g_TimeLast globals that other
+    // Read from the application-wide g_SceneTime/g_SceneTimeLast globals that other
     // renderers already consume via extern (e.g. CParticle).
-    [[nodiscard]] float getTime () const;
+    [[nodiscard]] double getTime () const;
     [[nodiscard]] float getDeltaTime () const;
     [[nodiscard]] float getFps () const;
 

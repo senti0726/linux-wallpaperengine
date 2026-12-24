@@ -47,8 +47,7 @@ using namespace WallpaperEngine::Scripting;
 using namespace WallpaperEngine::Data::Model;
 
 extern char** environ;
-extern float g_Time;
-extern float g_TimeLast;
+extern double g_SceneTime;
 
 void scriptengine_dump (JSContext* ctx, JSValueConst obj) {
     JSPropertyEnum* props;
@@ -367,7 +366,7 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 	    JS_NewCFunction (
 		this->m_context,
 		[] (JSContext* ctx, JSValueConst, int, JSValueConst*) -> JSValue {
-		    return JS_NewFloat64 (ctx, static_cast<double> (g_Time) * 1000.0);
+		    return JS_NewFloat64 (ctx, g_SceneTime * 1000.0);
 		},
 		"__sceneNow", 0
 	    )

@@ -36,8 +36,11 @@
 
 #define FULLSCREEN_CHECK_WAIT_TIME 250
 
+// the scene clock, in double: a float's step is 1/64 s after 36 h, which made a live overlay judder
+double g_SceneTime;
+double g_SceneTimeLast;
+// the shaders' copy of it
 float g_Time;
-float g_TimeLast;
 float g_Frametime;
 float g_Daytime;
 
@@ -797,7 +800,7 @@ void WallpaperApplication::recordFrame () {
 
     if (!this->makeAnyViewportCurrent ()) {
 	sLog.error ("Cannot make a viewport current to read the frame from, stopping the recording");
-	this->m_recordedFrames = this->m_recordingFrameCount;
+	this->failRecording ();
 	return;
     }
 
@@ -822,7 +825,9 @@ void WallpaperApplication::recordFrame () {
     glBindFramebuffer (GL_FRAMEBUFFER, 0);
 
     if (const GLenum error = glGetError (); error != GL_NO_ERROR) {
-	sLog.error ("Cannot obtain pixel data for the recording. OpenGL error: ", error);
+	// going on would leave a jump in the video, the scene clock doesn't wait
+	sLog.error ("Cannot obtain pixel data for the recording, stopping it. OpenGL error: ", error);
+	this->failRecording ();
 	return;
     }
 
@@ -835,12 +840,17 @@ void WallpaperApplication::recordFrame () {
 
 	if (fwrite (this->m_recordingBuffer.data () + source * stride, 1, stride, this->m_recordingPipe) != stride) {
 	    sLog.error ("Cannot write frame data to ffmpeg, stopping the recording");
-	    this->m_recordedFrames = this->m_recordingFrameCount;
+	    this->failRecording ();
 	    return;
 	}
     }
 
     this->m_recordedFrames++;
+}
+
+void WallpaperApplication::failRecording () {
+    this->m_recordingFailed = true;
+    this->m_context.state.general.keepRunning = false;
 }
 
 void WallpaperApplication::stopRecording () {
@@ -850,7 +860,10 @@ void WallpaperApplication::stopRecording () {
 
     sLog.out ("Waiting for ffmpeg to finish writing ", this->m_context.settings.recording.path);
 
-    pclose (this->m_recordingPipe);
+    if (const int status = pclose (this->m_recordingPipe); status != 0) {
+	sLog.error ("ffmpeg failed, wait status ", status);
+	this->m_recordingFailed = true;
+    }
     this->m_recordingPipe = nullptr;
 }
 
@@ -1199,7 +1212,7 @@ void WallpaperApplication::render () {
 	// WPE_EPOCH=unix seconds: a recording's wall clock starts there and follows the scene clock, so day/night
 	// scenes can be compared with a WE capture made at a fixed time. ScriptEngine's Date does the same
 	if (static const char* epoch = getenv ("WPE_EPOCH"); epoch != nullptr && m_context.settings.recording.record) {
-	    seconds = static_cast<time_t> (atoll (epoch)) + static_cast<time_t> (g_Time);
+	    seconds = static_cast<time_t> (atoll (epoch)) + static_cast<time_t> (g_SceneTime);
 	}
 	timeinfo = localtime (&seconds);
 	// include tm_sec: dropping seconds made 20:00:20 evaluate as 1200/1440 (0.8333333f < 20/24 in double),
@@ -1208,9 +1221,9 @@ void WallpaperApplication::render () {
 	    / (24.0f * 3600.0f);
 
 	// keep track of the previous frame's time
-	g_TimeLast = g_Time;
+	g_SceneTimeLast = g_SceneTime;
 	// calculate the current time value
-	g_Time = m_videoDriver->getRenderTime ();
+	g_SceneTime = m_videoDriver->getRenderTime ();
 
 	// while recording the clock advances one frame at a time instead of following the wall clock, so the
 	// resulting video plays back at the right speed no matter how long each frame takes to render and encode.
@@ -1219,11 +1232,13 @@ void WallpaperApplication::render () {
 	// match a 60 fps render of the same scene (particles off by up to 158/255). Now frame n of any
 	// recording is scene time (delay + n) / fps, the same on every run.
 	if (this->m_context.settings.recording.record) {
-	    g_Time = static_cast<float> (this->m_videoDriver->getFrameCounter ())
+	    g_SceneTime = static_cast<float> (this->m_videoDriver->getFrameCounter ())
 		/ this->m_context.settings.render.maximumFPS;
 	}
 	// the shader uniform: nothing to measure on the first frame
-	g_Frametime = g_TimeLast > 0.0f ? std::max (g_Time - g_TimeLast, 0.0f) : 0.0f;
+	g_Frametime
+	    = g_SceneTimeLast > 0.0 ? std::max (static_cast<float> (g_SceneTime - g_SceneTimeLast), 0.0f) : 0.0f;
+	g_Time = static_cast<float> (g_SceneTime);
 	// update audio recorder
 	m_audioDriver->update ();
 	// update the media source
@@ -1314,14 +1329,25 @@ void WallpaperApplication::cleanup () {
     SDL_Quit ();
 }
 
-void WallpaperApplication::show () {
+bool WallpaperApplication::show () {
     setup ();
     while (this->m_context.state.general.keepRunning) {
 	render ();
     }
     // flush the video before the rest of the app goes away
     stopRecording ();
+
+    const bool complete = !this->m_context.settings.recording.record
+	|| (!this->m_recordingFailed && this->m_recordedFrames >= this->m_recordingFrameCount
+	    && this->m_recordingFrameCount > 0);
+    if (!complete) {
+	sLog.error (
+	    "The recording is not complete: ", this->m_recordedFrames, " of ", this->m_recordingFrameCount, " frames"
+	);
+    }
+
     cleanup ();
+    return complete;
 }
 
 void WallpaperApplication::update (Render::Drivers::Output::OutputViewport* viewport) {

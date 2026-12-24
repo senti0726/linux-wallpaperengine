@@ -32,7 +32,7 @@ public:
     static std::unique_ptr<ModelSkeleton> load (const std::vector<char>& data, size_t from, const std::string& name);
 
     /** moves every layer's clock to `time` and rebuilds the bone matrices; once per frame is enough */
-    void update (const std::vector<Data::Model::ImageAnimationLayerUniquePtr>& layers, float time);
+    void update (const std::vector<Data::Model::ImageAnimationLayerUniquePtr>& layers, double time);
 
     /** bind space to posed space, per bone: what g_Bones holds */
     [[nodiscard]] const std::vector<glm::mat4x3>& getBones () const { return m_skin; }
@@ -106,7 +106,7 @@ private:
     Clock& clock (size_t layer);
     std::vector<Clock> m_clocks = {};
     std::vector<Data::Model::AnimationEvent> m_passed = {};
-    float m_time = 0.0f;
+    double m_time = 0.0;
     bool m_posed = false;
 };
 } // namespace WallpaperEngine::Render::Objects

@@ -145,12 +145,14 @@ private:
     /** a puppet animation layer's own clock, moved by its script (WE's IAnimationLayer: play, pause, setFrame) */
     struct PuppetLayerClock {
 	/** frames added to time * fps * rate while playing */
-	float offset = 0.0f;
+	double offset = 0.0;
+	/** the rate `offset` goes with; nothing until the first look at it */
+	std::optional<float> rate = std::nullopt;
 	bool playing = true;
 	/** the frame it holds while paused or stopped */
-	float held = 0.0f;
+	double held = 0.0;
 	/** the unwrapped frame whose events have fired */
-	float ticked = 0.0f;
+	double ticked = 0.0;
     };
 
     struct PuppetLayer {
@@ -172,8 +174,8 @@ private:
     void updatePuppetAnimation ();
     /** reports the events the layers' animations passed since the last frame to the scripts */
     void passPuppetEvents ();
-    void posePuppet (const std::vector<PuppetLayer>& layers, float time, std::vector<GLfloat>& positions) const;
-    [[nodiscard]] std::vector<glm::mat4> posePuppetBones (const std::vector<PuppetLayer>& layers, float time) const;
+    void posePuppet (const std::vector<PuppetLayer>& layers, double time, std::vector<GLfloat>& positions) const;
+    [[nodiscard]] std::vector<glm::mat4> posePuppetBones (const std::vector<PuppetLayer>& layers, double time) const;
     [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size);
     void updatePuppetPositionBuffer (const glm::vec2& size, const std::vector<GLfloat>& rawPositions);
     void setupPuppetGeometryCallback (Effects::CPass* pass) const;
@@ -253,9 +255,12 @@ private:
     std::map<std::string, PuppetAttachment> m_puppetAttachments = {};
     std::vector<PuppetAnimation> m_puppetAnimations = {};
     /** indexed like the image's animationlayers */
-    std::vector<PuppetLayerClock> m_puppetLayerClocks = {};
+    /** mutable: followPuppetRate () */
+    mutable std::vector<PuppetLayerClock> m_puppetLayerClocks = {};
     [[nodiscard]] const PuppetAnimation* puppetLayerAnimation (size_t index) const;
-    [[nodiscard]] float puppetLayerRawFrame (size_t index) const;
+    [[nodiscard]] double puppetLayerRawFrame (size_t index) const;
+    /** keeps the layer's frame where it was when its rate changes (a timeline or a user property on it) */
+    void followPuppetRate (size_t index) const;
     glm::vec2 m_puppetSize = {};
     /** centre of the puppet canvas in mesh units (y up), away from the origin only when it was clipped to the screen */
     glm::vec2 m_puppetOffset = {};

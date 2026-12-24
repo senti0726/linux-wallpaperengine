@@ -129,7 +129,7 @@ void ShaderUnit::preprocessVariables () {
 	// Extract a line from the string
 	std::string line = this->m_preprocessed.substr (start, end - start);
 	const size_t combo = line.find ("// [COMBO] ");
-	const size_t uniform = line.find ("uniform ");
+	const size_t uniform = std::min (line.find ("uniform "), line.find ("uniform\t"));
 	// "//{" without the space counts too (3244466773's dot pattern kept alpha at 0)
 	const size_t comment = std::min (line.find ("// "), line.find ("//{"));
 	const size_t semicolon = line.find (';');
@@ -143,19 +143,18 @@ void ShaderUnit::preprocessVariables () {
 	    semicolon < comment
 	) {
 	    // uniforms with comments should never have a value assigned, use this fact to detect the required parts
-	    const size_t last_space = line.find_last_of (' ', semicolon);
+	    // the last two words before the semicolon are type and name, with any run of spaces or tabs between them
+	    // (3643916956's circle has "uniform vec2  u_center;" and its centre stayed at 0 0)
+	    std::istringstream words (line.substr (0, semicolon));
+	    std::string word, type, name;
 
-	    if (last_space != std::string::npos) {
-		const size_t previous_space = line.find_last_of (' ', last_space - 1);
+	    while (words >> word) {
+		type = std::move (name);
+		name = std::move (word);
+	    }
 
-		if (previous_space != std::string::npos) {
-		    // extract type and name
-		    std::string type = line.substr (previous_space + 1, last_space - previous_space - 1);
-		    std::string name = line.substr (last_space + 1, semicolon - last_space - 1);
-		    std::string json = line.substr (comment + 2);
-
-		    this->parseParameterConfiguration (type, name, json);
-		}
+	    if (!type.empty ()) {
+		this->parseParameterConfiguration (type, name, line.substr (comment + 2));
 	    }
 	}
 

@@ -1801,6 +1801,13 @@ void CImage::extendShapeQuad (glm::vec2& size) {
 void CImage::setupPasses () {
     this->m_lightPassMatrices.clear ();
     this->m_lightPassMatrices.reserve (this->m_passes.size ());
+    // shaders with LIGHTING place their vertices with g_ViewProjectionMatrix * g_ModelMatrix, lights or not
+    const bool worldMatrices = !this->getScene ().getLightArrays ().empty ()
+	|| std::ranges::any_of (this->m_passes, [] (const Effects::CPass* pass) {
+	       const auto& combos = pass->getPass ().combos;
+	       const auto lighting = combos.find ("LIGHTING");
+	       return lighting != combos.end () && lighting->second != 0;
+	   });
     // do a pass on everything and setup proper inputs and values
     std::shared_ptr<const CFBO> drawTo = this->m_currentMainFBO;
     std::shared_ptr<const TextureProvider> asInput = this->getTexture ();
@@ -1865,9 +1872,10 @@ void CImage::setupPasses () {
 	    }
 	}
 
-	// lit scenes: g_ModelMatrix must put v_WorldPos where the light origins are (unlit scenes keep the
-	// layer ortho, which no shader output depends on, so their renders stay bit-exact)
-	if (!this->getScene ().getLightArrays ().empty ()) {
+	// g_ModelMatrix must put v_WorldPos where the light origins are, and the two matrices together the layer on the
+	// screen (3652110998's unlit Milky Way was off it). Other layers keep the layer ortho, which no shader output
+	// depends on, so their renders stay bit-exact
+	if (worldMatrices) {
 	    // a puppet drawn straight to the screen still feeds layer-local positions
 	    const glm::mat4* model = (drawTo == this->getScene ().getFBO () && !meshPass) ? &this->m_lightModelScreenLocal
 											  : &this->m_lightModelCopy;

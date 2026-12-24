@@ -1010,7 +1010,11 @@ std::vector<CImage::PuppetLayer> CImage::activePuppetLayers () const {
 	layers.push_back ({
 	    .animation = animation,
 	    .rate = layer->rate->value->getFloat (),
-	    .weight = std::clamp (layer->blend->value->getFloat (), 0.0f, 1.0f),
+	    // an additive layer may add more than its change (3842265910: 1.3)
+	    .weight = std::clamp (
+		layer->blend->value->getFloat (), 0.0f,
+		layer->additive->value->getBool () ? std::numeric_limits<float>::max () : 1.0f
+	    ),
 	    .additive = layer->additive->value->getBool (),
 	    .clock = index < this->m_puppetLayerClocks.size () ? this->m_puppetLayerClocks[index] : PuppetLayerClock {},
 	});
@@ -1203,7 +1207,7 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
 		// Taken from the track's first frame (upstream PR #625), 3521337568's "动画 6", whose first frame
 		// is far from bind but later frames are near it, drew Lucy ~1.3x too large and shifted left
 		const glm::mat4 delta = glm::inverse (this->m_puppetBones[bone].restLocal) * sampled;
-		local = local * (layer.weight >= 1.0f ? delta : glm::mat4 (1.0f) + layer.weight * (delta - glm::mat4 (1.0f)));
+		local = local * (layer.weight == 1.0f ? delta : glm::mat4 (1.0f) + layer.weight * (delta - glm::mat4 (1.0f)));
 	    } else {
 		local = layer.weight >= 1.0f ? sampled : local + layer.weight * (sampled - local);
 	    }

@@ -2218,7 +2218,17 @@ void CImage::renderHiddenDependency () {
     }
 
     for (Effects::CPass* pass : this->m_passes) {
+	// the last pass carries the layer's own blend mode, meant for the scene. Here nothing clears its target, so a
+	// translucent one piled up frame after frame (3648665981's scrolling maze became a blue smear). The layer's
+	// buffers hold what the pass writes, as in renderDependencyComposite; a lone puppet mesh pass keeps its blend
+	if (pass != this->m_passes.back () || (this->m_passes.size () == 1 && this->m_hasPuppetMesh)) {
+	    pass->render ();
+	    continue;
+	}
+	const BlendingMode blending = pass->getBlendingMode ();
+	pass->setBlendingMode (BlendingMode_Normal);
 	pass->render ();
+	pass->setBlendingMode (blending);
     }
 
     // dependents sample _rt_imageLayerComposite_<id>_a by name, and the ping-pong may have ended on _b

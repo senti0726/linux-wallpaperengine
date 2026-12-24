@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <string>
 
 #include "PlaybackRecorder.h"
@@ -33,9 +34,13 @@ public:
     void update () override;
 
 private:
+    /** Opens a new connection to the sound server, dropping the old one and its stream */
+    void connect ();
+
     pa_mainloop* m_mainloop;
     pa_mainloop_api* m_mainloopApi;
-    pa_context* m_context;
+    pa_context* m_context = nullptr;
+    std::chrono::steady_clock::time_point m_lastConnect;
     PulseAudioData m_captureData;
 
     float m_audioFFTbuffer[WAVE_BUFFER_SIZE] = { 0.0f };

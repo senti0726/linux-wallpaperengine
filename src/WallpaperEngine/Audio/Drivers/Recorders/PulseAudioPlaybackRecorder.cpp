@@ -2,6 +2,7 @@
 #include "PulseAudioPlaybackRecorder.h"
 #include "WallpaperEngine/Logging/Log.h"
 #include <cmath>
+#include <algorithm>
 #include <cstring>
 #include <glm/common.hpp>
 
@@ -119,7 +120,9 @@ void pa_server_info_cb (pa_context* ctx, const pa_server_info* info, void* userd
     // Every sink/source event used to land here and open a new stream, without disconnecting the old one,
     // whose own start was another source event: 22 live capture streams within seconds. Only a different
     // default sink re-takes it now, and the old stream is disconnected first
-    if (recorder->captureStream && recorder->monitorName == monitor_name) {
+    // (or a stream that failed or ended)
+    if (recorder->captureStream && recorder->monitorName == monitor_name
+	&& PA_STREAM_IS_GOOD (pa_stream_get_state (recorder->captureStream))) {
 	return;
     }
 
@@ -188,7 +191,7 @@ void pa_context_notify_cb (pa_context* ctx, void* userdata) {
 		break;
 	    }
 	case PA_CONTEXT_FAILED:
-	    sLog.error ("PulseAudio context initialization failed. Audio processing is disabled");
+	    sLog.debug ("No connection to the sound server, audio processing waits for it");
 	    break;
 	default:
 	    break;
@@ -203,19 +206,39 @@ PulseAudioPlaybackRecorder::PulseAudioPlaybackRecorder () :
     ) {
     this->m_mainloop = pa_mainloop_new ();
     this->m_mainloopApi = pa_mainloop_get_api (this->m_mainloop);
+    this->connect ();
+
+    // wait for the sound server's answer; without one update () keeps trying
+    while (PA_CONTEXT_IS_GOOD (pa_context_get_state (this->m_context))
+	   && pa_context_get_state (this->m_context) != PA_CONTEXT_READY) {
+	if (pa_mainloop_iterate (this->m_mainloop, 1, nullptr) < 0) {
+	    break;
+	}
+    }
+
+    if (pa_context_get_state (this->m_context) != PA_CONTEXT_READY) {
+	sLog.error ("Cannot connect to the sound server, audio processing is off until it answers");
+    }
+}
+
+void PulseAudioPlaybackRecorder::connect () {
+    if (this->m_captureData.captureStream) {
+	pa_stream_set_state_callback (this->m_captureData.captureStream, nullptr, nullptr);
+	pa_stream_set_read_callback (this->m_captureData.captureStream, nullptr, nullptr);
+	pa_stream_unref (this->m_captureData.captureStream);
+	this->m_captureData.captureStream = nullptr;
+    }
+
+    if (this->m_context) {
+	pa_context_set_state_callback (this->m_context, nullptr, nullptr);
+	pa_context_disconnect (this->m_context);
+	pa_context_unref (this->m_context);
+    }
+
+    this->m_lastConnect = std::chrono::steady_clock::now ();
     this->m_context = pa_context_new (this->m_mainloopApi, "wallpaperengine-audioprocessing");
-
     pa_context_set_state_callback (this->m_context, &pa_context_notify_cb, &this->m_captureData);
-
-    if (pa_context_connect (this->m_context, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
-	sLog.error ("PulseAudio connection failed! Audio processing is disabled");
-	return;
-    }
-
-    // wait until the context is ready
-    while (pa_context_get_state (this->m_context) != PA_CONTEXT_READY) {
-	pa_mainloop_iterate (this->m_mainloop, 1, nullptr);
-    }
+    pa_context_connect (this->m_context, nullptr, PA_CONTEXT_NOFLAGS, nullptr);
 }
 
 PulseAudioPlaybackRecorder::~PulseAudioPlaybackRecorder () {
@@ -233,6 +256,17 @@ PulseAudioPlaybackRecorder::~PulseAudioPlaybackRecorder () {
 }
 
 void PulseAudioPlaybackRecorder::update () {
+    // the sound server went away (a restart), or never was there: the bars fall, and a new try every few seconds
+    if (!PA_CONTEXT_IS_GOOD (pa_context_get_state (this->m_context))) {
+	std::fill_n (this->m_FFTdestination64, 64, 0.0f);
+	std::fill_n (this->m_FFTdestination32, 32, 0.0f);
+	std::fill_n (this->m_FFTdestination16, 16, 0.0f);
+
+	if (std::chrono::steady_clock::now () - this->m_lastConnect > std::chrono::seconds (5)) {
+	    this->connect ();
+	}
+    }
+
     pa_mainloop_iterate (this->m_mainloop, 0, nullptr);
 
     // interpolate current values to the destination

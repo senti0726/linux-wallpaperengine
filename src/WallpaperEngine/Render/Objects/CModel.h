@@ -49,6 +49,8 @@ public:
     /** the same names as CImage's: thisLayer.getAnimationLayer () drives puppets and models alike */
     [[nodiscard]] const MeshObject& getMesh () const { return m_mesh; }
     [[nodiscard]] size_t getPuppetLayerCount () const { return m_mesh.animationLayers.size (); }
+    /** an attachment point (MDAT) of the model at the current scene time, in the model's own space */
+    [[nodiscard]] std::optional<glm::mat4> attachmentPoint (const std::string& name) const;
     [[nodiscard]] uint32_t getPuppetLayerFrameCount (size_t index) const;
     [[nodiscard]] float getPuppetLayerFrame (size_t index) const;
     [[nodiscard]] bool isPuppetLayerPlaying (size_t index) const;

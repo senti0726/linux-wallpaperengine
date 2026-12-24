@@ -420,6 +420,14 @@ void CModel::updateSkeleton () const {
     }
 }
 
+std::optional<glm::mat4> CModel::attachmentPoint (const std::string& name) const {
+    if (m_skeleton == nullptr) {
+	return std::nullopt;
+    }
+    this->updateSkeleton ();
+    return m_skeleton->getAttachment (name);
+}
+
 uint32_t CModel::layerAnimation (const size_t index) const {
     return static_cast<uint32_t> (m_mesh.animationLayers[index]->animation->value->getInt ());
 }

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +36,8 @@ public:
 
     /** bind space to posed space, per bone: what g_Bones holds */
     [[nodiscard]] const std::vector<glm::mat4x3>& getBones () const { return m_skin; }
+    /** an attachment point (MDAT) in the last posed frame, in the model's own space */
+    [[nodiscard]] std::optional<glm::mat4> getAttachment (const std::string& name) const;
     [[nodiscard]] size_t getAnimationCount () const { return m_animations.size (); }
 
     /** the events the visible layers' animations passed since the last call */
@@ -95,6 +99,10 @@ private:
     std::vector<Bone> m_bones = {};
     std::vector<Animation> m_animations = {};
     std::vector<glm::mat4x3> m_skin = {};
+    /** the posed bones themselves, without the bind pose taken out */
+    std::vector<glm::mat4> m_world = {};
+    /** attachment points: their bone, and their matrix in its space */
+    std::map<std::string, std::pair<uint16_t, glm::mat4>> m_attachments = {};
     Clock& clock (size_t layer);
     std::vector<Clock> m_clocks = {};
     std::vector<Data::Model::AnimationEvent> m_passed = {};

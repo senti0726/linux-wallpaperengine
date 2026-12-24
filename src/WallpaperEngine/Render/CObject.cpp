@@ -14,6 +14,7 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/CFBO.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
+#include "WallpaperEngine/Render/Objects/CModel.h"
 
 using namespace WallpaperEngine;
 using namespace WallpaperEngine::Render;
@@ -207,6 +208,18 @@ glm::mat4 CObject::worldMatrix (const Object& object) const {
 	node[3] = glm::vec4 (local.origin, 1.0f);
 	world = node * world;
 	const CObject* parent = current->parent.has_value () ? this->getScene ().getObject (*current->parent) : nullptr;
+	// "attachment": a point on a bone of the parent stands between the two, as in resolveTransform.
+	// 3696819731's pilot, wing trails and jet flames hang on their models this way, 3708206626's whole sky and sun
+	if (current->attachment.has_value () && parent != nullptr) {
+	    const auto* model = dynamic_cast<const Objects::CModel*> (parent);
+	    const auto* image = dynamic_cast<const Objects::CImage*> (parent);
+	    const auto point = model != nullptr ? model->attachmentPoint (*current->attachment)
+		: image != nullptr		? image->puppetAttachment (*current->attachment)
+						: std::nullopt;
+	    if (point.has_value ()) {
+		world = *point * world;
+	    }
+	}
 	current = parent != nullptr ? &parent->getObject () : nullptr;
     }
     return world;

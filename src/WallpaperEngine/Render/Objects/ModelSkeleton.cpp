@@ -167,6 +167,28 @@ ModelSkeleton::load (const std::vector<char>& data, const size_t from, const std
     }
 
     const size_t mdla = view.find ("MDLA000", bonesEnd);
+
+    // attachment points stand before the animations: u32 section end, u16 count, then per point u16 bone, name,
+    // 4x4 matrix in the bone's space (the same section as a puppet's, see CImage::loadPuppetAnimationData)
+    if (const size_t mdat = view.substr (0, mdla).find ("MDAT000", bonesEnd); mdat != std::string_view::npos) {
+	try {
+	    Reader in (data, mdat + MARKER_SIZE);
+	    in.read<uint32_t> ();
+	    const auto points = in.read<uint16_t> ();
+	    for (uint16_t index = 0; index < points; index++) {
+		const auto bone = in.read<uint16_t> ();
+		const auto point = in.string ();
+		glm::mat4 local;
+		in.bytes (glm::value_ptr (local), sizeof (float) * 16);
+		if (bone < boneCount) {
+		    skeleton->m_attachments[point] = { bone, local };
+		}
+	    }
+	} catch (const std::exception& e) {
+	    sLog.error ("Attachment points of model ", name, " did not parse: ", e.what ());
+	}
+    }
+
     if (mdla != std::string_view::npos) {
 	try {
 	    Reader in (data, mdla + MARKER_SIZE);
@@ -257,6 +279,14 @@ ModelSkeleton::load (const std::vector<char>& data, const size_t from, const std
 
     skeleton->m_skin.assign (boneCount, glm::mat4x3 (1.0f));
     return skeleton;
+}
+
+std::optional<glm::mat4> ModelSkeleton::getAttachment (const std::string& name) const {
+    const auto match = m_attachments.find (name);
+    if (match == m_attachments.end () || match->second.first >= m_world.size ()) {
+	return std::nullopt;
+    }
+    return m_world[match->second.first] * match->second.second;
 }
 
 const ModelSkeleton::Animation* ModelSkeleton::findAnimation (const uint32_t id) const {
@@ -380,7 +410,8 @@ void ModelSkeleton::update (
 	);
     }
 
-    std::vector<glm::mat4> world (m_bones.size ());
+    auto& world = m_world;
+    world.resize (m_bones.size ());
     for (size_t bone = 0; bone < m_bones.size (); bone++) {
 	const Bone& cur = m_bones[bone];
 	glm::mat4 local = cur.restLocal;

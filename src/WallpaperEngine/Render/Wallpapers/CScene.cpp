@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
+#include <random>
 #include <ranges>
 
 extern float g_Time;
@@ -471,9 +473,131 @@ public:
 class CSceneCamera final : public Scripting::ScriptableObject {
 public:
     CSceneCamera (CScene& scene, const SceneCamera& camera) :
-	CObject (scene, camera), ScriptableObject (scene, camera) {
+	CObject (scene, camera), ScriptableObject (scene, camera), m_data (camera) {
 	this->registerProperty ("zoom", *camera.zoom->value);
+
+	// WPE_SEED=N makes the order repeatable, WPE_CAMERA_PATH=N starts with path N (from 0)
+	const char* seed = getenv ("WPE_SEED");
+	m_rng.seed (seed != nullptr && *seed != '\0' ? strtoul (seed, nullptr, 10) + camera.id : std::random_device () ());
+	const char* first = getenv ("WPE_CAMERA_PATH");
+	if (first != nullptr && *first != '\0' && !camera.paths.empty ()) {
+	    this->start (strtoul (first, nullptr, 10) % camera.paths.size ());
+	}
     }
+
+    /**
+     * Plays the paths, as WE 2.9.23 does (FUN_140250cf0, FUN_140251b50): the next one is drawn from a bag without
+     * the last one played, and the object itself moves to the eye, so its children come along
+     */
+    void playPaths (const float delta) {
+	if (m_data.paths.empty () || m_finished) {
+	    return;
+	}
+	if (!m_current.has_value ()) {
+	    this->start (this->next ());
+	} else {
+	    m_time += delta;
+	    const auto& eye = m_data.paths[*m_current].eye;
+	    if (eye.mode == TimelineAnimation::Single && m_time * eye.fps >= eye.length) {
+		if (!m_data.repeatSequence && m_played >= m_data.paths.size ()) {
+		    m_finished = true;
+		    if (m_data.disableAfterCompletion) {
+			m_data.groupVisible->value->update (false, DynamicValue::UpdateSource::Script);
+		    }
+		} else {
+		    this->start (this->next ());
+		}
+	    }
+	}
+	this->apply ();
+    }
+
+    [[nodiscard]] float getFov () const {
+	return this->sampled (&CameraPath::fov, m_data.fov->value->getFloat ());
+    }
+    [[nodiscard]] float getZoom () const {
+	return this->sampled (&CameraPath::zoom, m_data.zoom->value->getFloat ());
+    }
+
+private:
+    void start (const size_t path) {
+	m_current = path;
+	m_time = 0.0f;
+	m_played++;
+    }
+
+    size_t next () {
+	const size_t count = m_data.paths.size ();
+	if (m_data.sequential) {
+	    return m_current.has_value () ? (*m_current + 1) % count : 0;
+	}
+	if (m_bag.empty ()) {
+	    for (size_t i = 0; i < count; i++) {
+		m_bag.push_back (i);
+	    }
+	}
+	size_t pick = std::uniform_int_distribution<size_t> (0, m_bag.size () - 1) (m_rng);
+	if (m_bag.size () > 1 && m_current.has_value () && m_bag[pick] == *m_current) {
+	    pick = (pick + 1) % m_bag.size ();
+	}
+	const size_t path = m_bag[pick];
+	m_bag.erase (m_bag.begin () + static_cast<std::ptrdiff_t> (pick));
+	return path;
+    }
+
+    [[nodiscard]] float frame () const {
+	TimelineAnimation clock;
+	const auto& eye = m_data.paths[*m_current].eye;
+	clock.fps = eye.fps;
+	clock.length = eye.length;
+	clock.mode = eye.mode;
+	clock.paused = true;
+	clock.position = m_time;
+	return clock.getFrame ();
+    }
+
+    [[nodiscard]] float sampled (TimelineAnimation CameraPath::* curve, const float fallback) const {
+	if (!m_current.has_value ()) {
+	    return fallback;
+	}
+	const auto& track = m_data.paths[*m_current].*curve;
+	return track.channels.empty () || track.channels[0].empty () ? fallback : track.sample (0, this->frame ());
+    }
+
+    [[nodiscard]] glm::vec3 sampled (const TimelineAnimation& track, glm::vec3 value) const {
+	const float at = this->frame ();
+	for (size_t i = 0; i < 3 && i < track.channels.size (); i++) {
+	    if (!track.channels[i].empty ()) {
+		value[static_cast<int> (i)] = track.sample (i, at);
+	    }
+	}
+	return value;
+    }
+
+    void apply () {
+	const auto& path = m_data.paths[*m_current];
+	const glm::vec3 eye = this->sampled (path.eye, m_data.origin->value->getVec3 ());
+	const glm::vec3 center = this->sampled (path.center, eye + glm::vec3 (0.0f, 0.0f, -1.0f));
+	const glm::vec3 up = this->sampled (path.up, glm::vec3 (0.0f, 1.0f, 0.0f));
+	if (glm::length (glm::cross (center - eye, up)) < 1e-6f) {
+	    return;
+	}
+	// the angles whose Rz * Ry * Rx is the view's turn, the order every object uses
+	const glm::mat3 turn = glm::transpose (glm::mat3 (glm::lookAt (eye, center, up)));
+	const glm::vec3 angles { std::atan2 (turn[1][2], turn[2][2]),
+				 std::atan2 (-turn[0][2], glm::length (glm::vec2 (turn[1][2], turn[2][2]))),
+				 std::atan2 (turn[0][1], turn[0][0]) };
+	m_data.origin->value->update (eye, DynamicValue::UpdateSource::Script);
+	m_data.groupAngles->value->update (angles, DynamicValue::UpdateSource::Script);
+    }
+
+    const SceneCamera& m_data;
+    std::mt19937 m_rng;
+    std::vector<size_t> m_bag;
+    std::optional<size_t> m_current;
+    size_t m_played = 0;
+    float m_time = 0.0f;
+    bool m_finished = false;
 };
 
 /** carries the scripts of an HDR scene's bloom settings; draws nothing */
@@ -665,15 +789,18 @@ void CScene::updateCamera () {
 	    if (camera == nullptr || this->isHiddenByParent (*camera)) {
 		continue;
 	    }
+	    auto* moving = dynamic_cast<CSceneCamera*> (this->m_objects.at (object->id));
+	    moving->playPaths (this->getDeltaTime ());
 	    // the camera looks down its own -z; its scale (0.5 in 3589454154) is the editor icon's
 	    glm::mat4 world = camera->worldMatrix (*object);
 	    for (int i = 0; i < 3; i++) {
 		world[i] = glm::normalize (world[i]);
 	    }
 	    this->m_cameraForward = -glm::vec3 (world[2]);
+	    // a path has its own fov, and its zoom is for flat scenes
 	    const auto* data = object->as<SceneCamera> ();
 	    this->m_camera->setPerspectiveView (
-		glm::inverse (world), data->fov->value->getFloat (), data->zoom->value->getFloat ()
+		glm::inverse (world), moving->getFov (), data->paths.empty () ? data->zoom->value->getFloat () : 1.0f
 	    );
 	    break;
 	}
@@ -695,10 +822,12 @@ void CScene::updateCamera () {
 	if (camera == nullptr || this->isHiddenByParent (*camera)) {
 	    continue;
 	}
+	auto* moving = dynamic_cast<CSceneCamera*> (this->m_objects.at (object->id));
+	moving->playPaths (this->getDeltaTime ());
 	const auto transform = camera->resolveTransform (*object);
 	position = glm::vec2 (transform.origin);
 	angle = transform.angle;
-	zoom *= object->as<SceneCamera> ()->zoom->value->getFloat ();
+	zoom *= moving->getZoom ();
 	break;
     }
 

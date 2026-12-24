@@ -1,4 +1,5 @@
 #include "ObjectParser.h"
+#include "DynamicValueParser.h"
 #include "EffectParser.h"
 #include "MaterialParser.h"
 #include "ModelParser.h"
@@ -18,6 +19,64 @@
 
 using namespace WallpaperEngine::Data::Parsers;
 using namespace WallpaperEngine::Data::Model;
+
+namespace {
+bool flagOr (const JSON& it, const char* key, const bool fallback) {
+    const auto value = it.find (key);
+    return value != it.end () && value->is_boolean () ? value->get<bool> () : fallback;
+}
+
+std::string textOr (const JSON& it, const char* key) {
+    const auto value = it.find (key);
+    return value != it.end () && value->is_string () ? value->get<std::string> () : std::string ();
+}
+
+// a camera object's "path" file: {"paths": [{"eye": {c0, c1, c2}, "center", "up", "fov": [...keys], "zoom", "options"}]}
+std::vector<CameraPath> parseCameraPaths (const JSON& it, const Project& project) {
+    std::vector<CameraPath> result;
+    const std::string filename = textOr (it, "path");
+    if (filename.empty ()) {
+	return result;
+    }
+    try {
+	const auto data = WallpaperEngine::Data::JSON::parseFile (project.assetLocator->readString (filename));
+	const auto paths = data.find ("paths");
+	if (paths == data.end () || !paths->is_array ()) {
+	    return result;
+	}
+	for (const auto& path : *paths) {
+	    if (!path.is_object () || !flagOr (path, "visible", true)) {
+		continue;
+	    }
+	    const auto options = path.find ("options");
+	    const auto curve = [&path, &options] (const char* key) {
+		const auto keys = path.find (key);
+		JSON block = JSON::object ();
+		if (keys != path.end () && keys->is_object ()) {
+		    block = *keys;
+		} else if (keys != path.end () && keys->is_array ()) {
+		    block["c0"] = *keys;
+		}
+		if (options != path.end ()) {
+		    block["options"] = *options;
+		}
+		return DynamicValueParser::parseTimeline (block);
+	    };
+	    result.push_back ({
+		.name = textOr (path, "name"),
+		.eye = curve ("eye"),
+		.center = curve ("center"),
+		.up = curve ("up"),
+		.fov = curve ("fov"),
+		.zoom = curve ("zoom"),
+	    });
+	}
+    } catch (const std::exception& e) {
+	sLog.error ("Cannot read camera paths ", filename, ": ", e.what ());
+    }
+    return result;
+}
+} // namespace
 
 ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
     const auto imageIt = it.find ("image");
@@ -86,6 +145,10 @@ ObjectUniquePtr ObjectParser::parse (const JSON& it, const Project& project) {
 	    std::move (basedata), SceneCameraData {
 				       .zoom = it.user ("zoom", project.properties, 1.0f),
 				       .fov = it.user ("fov", project.properties, 50.0f),
+				       .paths = parseCameraPaths (it, project),
+				       .sequential = textOr (it, "queuemode") == "sequential",
+				       .repeatSequence = flagOr (it, "repeatsequence", true),
+				       .disableAfterCompletion = flagOr (it, "disableaftercompletion", false),
 				   }
 	);
     } else if (shapeIt != it.end () && shapeIt->is_string () && shapeIt->get<std::string> () == "quad") {

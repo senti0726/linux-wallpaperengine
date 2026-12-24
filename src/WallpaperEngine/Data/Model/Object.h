@@ -814,13 +814,34 @@ public:
 };
 
 /**
- * Camera object ("camera": "default"): the last visible one in the scene's list is the view. Its camera paths
- * ("path") are not read: every scene seen so far has an empty list there
+ * One flight of a camera object: where the eye is, what it looks at and its up, a channel per component, played over
+ * eye.length frames. fov counts in perspective scenes, zoom in flat ones
+ */
+struct CameraPath {
+    std::string name;
+    TimelineAnimation eye;
+    TimelineAnimation center;
+    TimelineAnimation up;
+    TimelineAnimation fov;
+    TimelineAnimation zoom;
+};
+
+/**
+ * Camera object ("camera": "default"): the last visible one in the scene's list is the view. The paths in its "path"
+ * file play one after another and move it
  */
 struct SceneCameraData {
     UserSettingUniquePtr zoom;
     /** vertical field of view in degrees, perspective scenes only */
     UserSettingUniquePtr fov;
+    /** the visible ones */
+    std::vector<CameraPath> paths;
+    /** "queuemode": the file's order, or shuffled */
+    bool sequential = false;
+    /** "repeatsequence": start over once every path has played, else stay at the end of the last */
+    bool repeatSequence = true;
+    /** "disableaftercompletion": without a repeat, hide the camera at the end */
+    bool disableAfterCompletion = false;
 };
 
 class SceneCamera : public Object, public SceneCameraData {

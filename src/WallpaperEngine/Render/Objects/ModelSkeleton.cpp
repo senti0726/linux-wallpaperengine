@@ -143,8 +143,13 @@ ModelSkeleton::load (const std::vector<char>& data, const size_t from, const std
 		Animation animation;
 		animation.id = in.read<uint32_t> ();
 		in.read<uint32_t> ();
-		in.string (); // name
+		const auto title = in.string ();
 		animation.mode = in.string ();
+		// an animation made in WE's editor can leave its mode empty: it loops. 3737268876's Link lost his
+		// "Glance" layer to it. The name guards against zero bytes read as a record
+		if (animation.mode.empty () && !title.empty ()) {
+		    animation.mode = "loop";
+		}
 		if (animation.mode != "loop" && animation.mode != "mirror" && animation.mode != "single") {
 		    throw std::runtime_error ("unknown animation mode");
 		}

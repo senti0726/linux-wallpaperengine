@@ -42,31 +42,36 @@ using namespace WallpaperEngine::Data::Model;
 using ScriptLayerHandle = int;
 static constexpr ScriptLayerHandle kInvalidLayerHandle = 0;
 
+/** one property script and what it runs with */
+struct LoadedModule {
+    DynamicValue& value;
+    JSValue module;
+    /** this script's `thisLayer`: the global is set to it before each update () */
+    JSValue layer = JS_UNDEFINED;
+    /** this script's `thisObject` when it isn't the layer: a puppet animation layer's visible script gets its
+     * IAnimationLayer, an effect's its IEffect or IMaterial */
+    JSValue object = JS_UNDEFINED;
+    /** a timer callback threw once already */
+    bool timerFailed = false;
+    /** update () threw once already: later throws stay quiet (one log line per script, not per frame) */
+    bool updateFailed = false;
+    /** the same for animationEvent () */
+    bool eventFailed = false;
+    /** the property is `angles`: scripts see and return degrees, the scene keeps radians */
+    bool degrees = false;
+    /** its layer was destroyed: never called again */
+    bool retired = false;
+    /** its top level is running: scriptProperties still has the script's own defaults */
+    bool loading = false;
+    /** its start phases are over: only update () and events from here on */
+    bool started = false;
+    /** its layer's place in scene.json; layers the file doesn't list come after, by id */
+    std::size_t place = 0;
+};
+
 class ScriptEngine : private AnimationListener {
 public:
-    struct LoadedModule {
-	DynamicValue& value;
-	JSValue module;
-	/** this script's `thisLayer`: the global is set to it before each update () */
-	JSValue layer = JS_UNDEFINED;
-	/** this script's `thisObject` when it isn't the layer: a puppet animation layer's visible script gets its
-	 * IAnimationLayer, an effect's its IEffect or IMaterial */
-	JSValue object = JS_UNDEFINED;
-	/** update () threw once already: later throws stay quiet (one log line per script, not per frame) */
-	bool updateFailed = false;
-	/** the same for animationEvent () */
-	bool eventFailed = false;
-	/** the property is `angles`: scripts see and return degrees, the scene keeps radians */
-	bool degrees = false;
-	/** its layer was destroyed: never called again */
-	bool retired = false;
-	/** its top level is running: scriptProperties still has the script's own defaults */
-	bool loading = false;
-	/** its start phases are over: only update () and events from here on */
-	bool started = false;
-	/** its layer's place in scene.json; layers the file doesn't list come after, by id */
-	std::size_t place = 0;
-    };
+    using LoadedModule = Scripting::LoadedModule;
     struct JSObjectAdapters {
 	std::unique_ptr<Adapters::VectorAdapter<4>> vec4;
 	std::unique_ptr<Adapters::VectorAdapter<3>> vec3;
@@ -83,6 +88,10 @@ public:
     JSContext* getContext () const { return m_context; }
     JSValue getGlobalThis () const { return m_globalThis; }
     LoadedModule* getRunningModule () const { return m_runningModule; }
+    /** makes this script's layer the global thisLayer / thisObject, and the script the running one */
+    void enterScript (LoadedModule& loaded);
+    /** logs the pending exception and clears it */
+    void logException (const char* context) const;
     JSValue dynamicToJs (DynamicValue& value) const;
     /** dynamicToJs for a user or script property: 0.6 stays 0.6, as in WE, where a float gives 0.6000000238418579 */
     JSValue settingToJs (DynamicValue& value) const;
@@ -239,8 +248,6 @@ private:
     bool m_starting = false;
     /** the settings bound to a user property hold the scene's stored value until every init () has run */
     bool m_storedValues = false;
-    /** makes this script's layer the global thisLayer / thisObject, and the script the running one */
-    void enterScript (LoadedModule& loaded);
     void initScript (const std::string& key, LoadedModule& loaded);
     void updateScript (const std::string& key, LoadedModule& loaded);
     /** WE's script order: the layers as scene.json lists them, the properties of one layer by name */

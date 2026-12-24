@@ -84,6 +84,10 @@ MipmapSharedPtr TextureParser::parseMipmap (const BinaryReader& file, const Text
     // image whatever the user property says
     if (header.variantCount > 0) {
 	for (uint32_t lists = file.nextUInt32 (); lists > 0; lists--) {
+	    // a read past the end gives an old value, so a broken count would go on for billions of rounds
+	    if (!file.base ()) {
+		sLog.exception ("Texture variant data runs past the end of the file");
+	    }
 	    for (uint32_t patches = file.nextUInt32 (); patches > 0; patches--) {
 		// unused, variant id, x, y, width, height, image format
 		for (int i = 0; i < 7; i++) {
@@ -242,6 +246,9 @@ void TextureParser::parseContainer (Texture& header, const BinaryReader& file) {
 	    std::ignore = file.nextUInt32 (); // id, which the patches name
 	    std::ignore = file.nextUInt32 (); // flags
 	    std::ignore = file.nextNullTerminatedString (); // {"condition": ...}
+	    if (!file.base ()) {
+		sLog.exception ("Texture variant list runs past the end of the file");
+	    }
 	}
     } else if (strncmp (magic, "TEXB0003", 9) == 0) {
 	header.containerVersion = ContainerVersion_TEXB0003;

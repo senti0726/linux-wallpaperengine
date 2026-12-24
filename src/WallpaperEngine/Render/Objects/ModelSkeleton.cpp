@@ -75,7 +75,11 @@ std::vector<AnimationEvent> WallpaperEngine::Render::Objects::readAnimationEvent
     const std::vector<char>& data, const size_t from, const size_t to
 ) {
     std::vector<AnimationEvent> events;
-    const std::string_view span (data.data () + from, std::min (to, data.size ()) - from);
+    const size_t end = std::min (to, data.size ());
+    if (from >= end) {
+	return events;
+    }
+    const std::string_view span (data.data () + from, end - from);
     const size_t first = span.find ("{\"");
     if (first == std::string_view::npos || first < sizeof (uint32_t) + sizeof (float)) {
 	return events;

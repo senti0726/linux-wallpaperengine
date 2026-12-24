@@ -6,7 +6,8 @@
 #include "WallpaperEngine/Logging/Log.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
 
-#include <ranges>
+#include <utility>
+#include <vector>
 
 using namespace WallpaperEngine::Scripting;
 
@@ -102,19 +103,16 @@ JSValue engine_get_user_properties (
 JSValue engine_stop_interval (
     JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic, JSValueConst* func_data
 ) {
-    if (argc != 1) {
-	return JS_ThrowTypeError (ctx, "%s: bad call #2 (fork)", __func__);
-    }
-
     const auto it = engineInstances.find (magic);
 
     if (it == engineInstances.end ()) {
 	return JS_ThrowTypeError (ctx, "%s: bad call #3 (fork)", __func__);
     }
 
+    // the timer this function was made for: scripts call it without arguments (`stop ()`, 2067939514's album art)
     int id = 0;
 
-    JS_ToInt32 (ctx, &id, argv[0]);
+    JS_ToInt32 (ctx, &id, func_data[0]);
 
     it->second.clearInterval (id);
 
@@ -124,19 +122,16 @@ JSValue engine_stop_interval (
 JSValue engine_stop_timeout (
     JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic, JSValueConst* func_data
 ) {
-    if (argc != 1) {
-	return JS_ThrowTypeError (ctx, "%s: bad call #4 (fork)", __func__);
-    }
-
     const auto it = engineInstances.find (magic);
 
     if (it == engineInstances.end ()) {
 	return JS_ThrowTypeError (ctx, "%s: bad call #5 (fork)", __func__);
     }
 
+    // the timer this function was made for: scripts call it without arguments (`stop ()`, 2067939514's album art)
     int id = 0;
 
-    JS_ToInt32 (ctx, &id, argv[0]);
+    JS_ToInt32 (ctx, &id, func_data[0]);
 
     it->second.clearTimeout (id);
 
@@ -177,11 +172,11 @@ JSValue engine_set_interval (JSContext* ctx, JSValueConst this_val, int argc, JS
 	return JS_ThrowTypeError (ctx, "%s: bad call #8 (fork)", __func__);
     }
 
-    int id = it->second.reserveNextIntervalId (function, delay);
+    int id = it->second.reserveNextIntervalId (function, std::max (delay, 0));
 
     JSValue args[] = { JS_NewInt32 (ctx, id) };
 
-    return JS_NewCFunctionData (ctx, engine_stop_interval, 2, magic, 1, args);
+    return JS_NewCFunctionData (ctx, engine_stop_interval, 0, magic, 1, args);
 }
 
 JSValue engine_set_timeout (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
@@ -207,11 +202,11 @@ JSValue engine_set_timeout (JSContext* ctx, JSValueConst this_val, int argc, JSV
 	return JS_ThrowTypeError (ctx, "%s: bad call #11 (fork)", __func__);
     }
 
-    int id = it->second.reserveNextTimeoutId (function, delay);
+    int id = it->second.reserveNextTimeoutId (function, std::max (delay, 0));
 
     JSValue args[] = { JS_NewInt32 (ctx, id) };
 
-    return JS_NewCFunctionData (ctx, engine_stop_timeout, 2, magic, 1, args);
+    return JS_NewCFunctionData (ctx, engine_stop_timeout, 0, magic, 1, args);
 }
 
 EngineObject::EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& scene) :
@@ -330,83 +325,94 @@ EngineObject::~EngineObject () {
 
 uint32_t EngineObject::reserveNextTimeoutId (JSValue function, uint64_t duration) {
     const auto id = ++this->m_nextTimeoutId;
-    // the callback is borrowed from the caller's arguments: keep a reference, or a callback made inline
-    // (`engine.setTimeout(() => …)`, 3363252053's fireworks) is freed before it fires. tick/clear free it
-    function = JS_DupValue (this->m_engine.getContext (), function);
-
-    this->m_timeouts[id] = Timeout { .callback = function,
-				     .duration = duration / 1000.0,
-				     .next = g_Time + duration / 1000.0 };
-
+    this->m_timeouts[id] = this->makeTimer (function, duration);
     return id;
 }
 
 uint32_t EngineObject::reserveNextIntervalId (JSValue function, uint64_t duration) {
     const auto id = ++this->m_nextIntervalId;
-    function = JS_DupValue (this->m_engine.getContext (), function);
-
-    this->m_intervals[id]
-	= Timeout { .callback = function,
-		    .duration = duration / 1000.0,
-		    .next = g_Time + duration / 1000.0 };
-
+    this->m_intervals[id] = this->makeTimer (function, duration);
     return id;
 }
 
-void EngineObject::clearInterval (uint32_t id) {
-    const auto it = this->m_intervals.find (id);
-
-    if (it == this->m_intervals.end ()) {
-	return;
-    }
-
-    JS_FreeValue (this->getEngine ().getContext (), it->second.callback);
-
-    this->m_intervals.erase (id);
+EngineObject::Timeout EngineObject::makeTimer (JSValue function, uint64_t duration) const {
+    // the callback is borrowed from the caller's arguments: keep a reference, or a callback made inline
+    // (`engine.setTimeout(() => …)`, 3363252053's fireworks) is freed before it fires. runTimers/clear free it
+    return Timeout { .callback = JS_DupValue (this->m_engine.getContext (), function),
+		     .duration = duration / 1000.0,
+		     .next = g_Time + duration / 1000.0,
+		     .script = this->m_engine.getRunningModule () };
 }
 
-void EngineObject::clearTimeout (uint32_t id) {
-    const auto it = this->m_timeouts.find (id);
+void EngineObject::clearInterval (uint32_t id) { this->clearTimer (this->m_intervals, id); }
 
-    if (it == this->m_timeouts.end ()) {
+void EngineObject::clearTimeout (uint32_t id) { this->clearTimer (this->m_timeouts, id); }
+
+void EngineObject::clearTimer (std::map<uint32_t, Timeout>& timers, uint32_t id) {
+    const auto it = timers.find (id);
+
+    if (it == timers.end ()) {
 	return;
     }
 
-    JS_FreeValue (this->getEngine ().getContext (), it->second.callback);
-
-    this->m_timeouts.erase (id);
+    // out of the map first: freeing the callback can run finalizers
+    JSValue callback = it->second.callback;
+    timers.erase (it);
+    JS_FreeValue (this->m_engine.getContext (), callback);
 }
 
 void EngineObject::tick () {
+    this->runTimers (this->m_intervals, true);
+    this->runTimers (this->m_timeouts, false);
+}
+
+void EngineObject::runTimers (std::map<uint32_t, Timeout>& timers, bool repeat) {
+    JSContext* ctx = this->m_engine.getContext ();
     const double now = g_Time;
 
-    // check any interval and run them if needed
-    for (auto& timeout : this->m_intervals | std::views::values) {
-	if (timeout.next > now) {
+    // only the timers due now: a callback can cancel its own timer or any other, and one it makes waits for the
+    // next frame (`setTimeout (loop, 0)` inside loop would never let the frame end)
+    std::vector<uint32_t> due;
+    for (const auto& [id, timer] : timers) {
+	if (timer.next <= now) {
+	    due.push_back (id);
+	}
+    }
+
+    for (const auto id : due) {
+	const auto it = timers.find (id);
+	if (it == timers.end ()) {
 	    continue;
 	}
 
-	timeout.next = now + timeout.duration;
-
-	JS_Call (this->m_engine.getContext (), timeout.callback, JS_NULL, 0, nullptr);
-    }
-
-    std::vector<uint32_t> removeTimeouts;
-
-    // check any timeout and run them if needed
-    for (auto& [id, timeout] : this->m_timeouts) {
-	if (timeout.next > now) {
+	auto* script = it->second.script;
+	if (script != nullptr && script->retired) {
+	    this->clearTimer (timers, id);
 	    continue;
 	}
 
-	JS_Call (this->m_engine.getContext (), timeout.callback, JS_NULL, 0, nullptr);
+	JSValue callback = JS_DupValue (ctx, it->second.callback);
+	if (repeat) {
+	    it->second.next = now + it->second.duration;
+	} else {
+	    this->clearTimer (timers, id);
+	}
 
-	JS_FreeValue (this->m_engine.getContext (), timeout.callback);
+	// the callback sees the thisLayer / thisObject of the script that set the timer, not of the last one that ran
+	if (script != nullptr) {
+	    this->m_engine.enterScript (*script);
+	}
 
-	removeTimeouts.push_back (id);
-    }
-
-    for (auto id : removeTimeouts) {
-	this->m_timeouts.erase (id);
+	JSValue result = JS_Call (ctx, callback, JS_NULL, 0, nullptr);
+	if (JS_IsException (result)) {
+	    // once per script, as for update ()
+	    if (script == nullptr || !std::exchange (script->timerFailed, true)) {
+		this->m_engine.logException (repeat ? "setInterval" : "setTimeout");
+	    } else {
+		JS_FreeValue (ctx, JS_GetException (ctx));
+	    }
+	}
+	JS_FreeValue (ctx, result);
+	JS_FreeValue (ctx, callback);
     }
 }

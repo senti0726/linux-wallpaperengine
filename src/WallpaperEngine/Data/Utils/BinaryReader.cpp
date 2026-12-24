@@ -10,7 +10,7 @@ using namespace WallpaperEngine::Data::Utils;
 BinaryReader::BinaryReader (ReadStreamSharedPtr file) : m_input (std::move (file)) { }
 
 uint32_t BinaryReader::nextUInt32 () const {
-    char buffer[4];
+    char buffer[4] = {};
 
     this->m_input->read (buffer, 4);
 
@@ -22,7 +22,7 @@ uint32_t BinaryReader::nextUInt32 () const {
 }
 
 int BinaryReader::nextInt () const {
-    char buffer[4];
+    char buffer[4] = {};
 
     this->m_input->read (buffer, 4);
 
@@ -64,7 +64,7 @@ std::string BinaryReader::nextSizedString () const {
 void BinaryReader::next (char* out, size_t size) const { this->m_input->read (out, size); }
 
 char BinaryReader::next () const {
-    char buffer;
+    char buffer = 0;
     this->m_input->read (&buffer, 1);
     return buffer;
 }

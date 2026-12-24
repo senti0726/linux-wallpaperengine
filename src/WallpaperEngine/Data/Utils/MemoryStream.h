@@ -12,14 +12,15 @@ struct MemoryStream : std::istream, private std::streambuf {
 
     std::streambuf::pos_type
     seekoff (std::streambuf::off_type off, std::ios_base::seekdir dir, std::ios_base::openmode which) override {
-	if (dir == std::ios_base::cur) {
-	    gbump (off);
-	} else if (dir == std::ios_base::end) {
-	    setg (eback (), egptr () + off, egptr ());
-	} else if (dir == std::ios_base::beg) {
-	    setg (eback (), eback () + off, egptr ());
+	const std::streambuf::off_type size = egptr () - eback ();
+	const std::streambuf::off_type base
+	    = dir == std::ios_base::cur ? gptr () - eback () : (dir == std::ios_base::end ? size : 0);
+	// outside the file the seek fails: a texture's own sizes come here, and the next read would leave the buffer
+	if (off < -base || off > size - base) {
+	    return std::streambuf::pos_type (std::streambuf::off_type (-1));
 	}
-	return gptr () - eback ();
+	setg (eback (), eback () + base + off, egptr ());
+	return std::streambuf::pos_type (base + off);
     }
 
     std::unique_ptr<char[]> m_buffer;

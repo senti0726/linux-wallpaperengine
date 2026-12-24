@@ -181,8 +181,12 @@ std::vector<AnimationEvent> WallpaperEngine::Data::Model::crossedEvents (
 	first = std::max (first, last - 16.0);
 	// one that starts at 0 hasn't come round from the end (measured in 2.9.23)
 	if (from == 0.0 && !backwards) {
-	    first = 0.0;
+	    first = std::max (0.0, last - 16.0);
 	}
+    }
+    // far out, a pass more or less is lost in rounding (a broken file's rate) and the loop below would not end
+    if (!(std::abs (first) < 1e9 && std::abs (last) < 1e9)) {
+	return {};
     }
 
     std::vector<std::pair<double, const AnimationEvent*>> found;

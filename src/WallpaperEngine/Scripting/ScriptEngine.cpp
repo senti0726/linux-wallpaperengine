@@ -451,6 +451,7 @@ void ScriptEngine::feedAudio () {
 ScriptEngine::~ScriptEngine () {
     DynamicValue::removeAnimationListener (*this);
     this->m_unregisterMediaUpdateCallback ();
+    this->m_unregisterAlbumArtUpdateCallback ();
 
     for (const auto& module : this->m_scriptModules | std::views::values) {
 	JS_FreeValue (this->m_context, module.module);
@@ -502,6 +503,8 @@ static void logJSException (JSContext* ctx, const char* context) {
     }
     JS_FreeValue (ctx, exc);
 }
+
+void ScriptEngine::logException (const char* context) const { logJSException (this->m_context, context); }
 
 void ScriptEngine::installBuiltins () {
     if (this->m_builtinsInstalled || !this->m_context) {

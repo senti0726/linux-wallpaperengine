@@ -9,6 +9,7 @@ class CScene;
 }
 namespace WallpaperEngine::Scripting {
 class ScriptEngine;
+struct LoadedModule;
 class EngineObject {
 public:
     EngineObject (ScriptEngine& engine, Render::Wallpapers::CScene& scene);
@@ -32,7 +33,13 @@ protected:
 	JSValue callback;
 	double duration;
 	double next;
+	/** the script that set it */
+	LoadedModule* script;
     };
+
+    Timeout makeTimer (JSValue function, uint64_t duration) const;
+    void clearTimer (std::map<uint32_t, Timeout>& timers, uint32_t id);
+    void runTimers (std::map<uint32_t, Timeout>& timers, bool repeat);
 
     uint32_t m_nextTimeoutId = 0;
     uint32_t m_nextIntervalId = 0;

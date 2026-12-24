@@ -241,18 +241,13 @@ void CParticle::render () {
 	m_time = g_Time;
 	// "starttime": WE starts the system already this many seconds old, so slow falling snow
 	// (3366554210, starttime 15) fills the screen from the first frame instead of entering from
-	// one edge. Stepped at 30 Hz like a live run; the time the operators see runs up to now
-	if (m_particle.startTime > 0.0f) {
-	    // Emitters and gravity read the model matrix (screen-space offset/gravity), which is
-	    // otherwise first set at the first draw, after this warm-up.
-	    updateMatrices ();
-	    // The warm-up is starttime seconds of simulation time, NOT scaled by the instanceoverride
-	    // rate timescale. Real WE draws 1444077782's "Light shafts 0" (starttime 10, rate 0.01)
-	    // from the first frame; a rate-scaled warm-up (session 16, tuned against an old
-	    // linux-wallpaperengine render mistaken for WE) never emits it (wallpaper/PROGRESS.md
-	    // session 30)
-	    warmUp (g_Time);
-	}
+	// one edge. The time the operators see runs up to now
+	// The warm-up is starttime seconds of simulation time, NOT scaled by the instanceoverride
+	// rate timescale. Real WE draws 1444077782's "Light shafts 0" (starttime 10, rate 0.01)
+	// from the first frame; a rate-scaled warm-up (session 16, tuned against an old
+	// linux-wallpaperengine render mistaken for WE) never emits it (wallpaper/PROGRESS.md
+	// session 30)
+	startUp (g_Time);
 	// Skip update on first frame to avoid weird initial burst
 	// This ensures all particles start from a clean state
 	if (m_useRopeRenderer) {
@@ -487,6 +482,21 @@ void CParticle::update (float dt) {
     if (!m_children.empty ()) {
 	this->updateMatrices ();
     }
+    if (m_warmingUp) {
+	// WE 2.9.23 steps children where it draws (FUN_14020a5a0), so a warm-up only ages the system itself:
+	// 3726523866's snow (starttime 15, rate 0.19) starts without its fog
+	for (auto& child : m_children) {
+	    if (child.system && child.system->m_follow != nullptr) {
+		std::erase_if (child.system->m_followers, [this] (const Follower& follower) {
+		    return std::none_of (
+			m_particles.begin (), m_particles.begin () + m_particleCount,
+			[&follower] (const ParticleInstance& p) { return p.uid == follower.uid && p.isAlive (); }
+		    );
+		});
+	    }
+	}
+	return;
+    }
     for (auto& child : m_children) {
 	if (child.isEventDeath) {
 	    for (size_t i = 0; i < child.active.size ();) {
@@ -604,11 +614,7 @@ void CParticle::spawnEventDeath (const glm::vec3& deadPosition) {
 	    inst->m_childLocal = glm::translate (glm::mat4 (1.0f), deadPosition) * child.baseLocal;
 	}
 	inst->m_time = m_time;
-	inst->updateMatrices ();
-
-	if (inst->m_particle.startTime > 0.0f) {
-	    inst->warmUp (m_time);
-	}
+	inst->startUp (m_time);
 
 	child.active.push_back (std::move (inst));
     }
@@ -3197,6 +3203,21 @@ void CParticle::renderSprites () {
 #endif
 }
 
+void CParticle::startUp (double time) {
+    // Emitters and gravity read the model matrix (screen-space offset/gravity), which is otherwise first set
+    // at the first draw, after this
+    updateMatrices ();
+    if (m_particle.startTime > 0.0f) {
+	warmUp (time);
+    }
+    // each static child runs its own starttime, not its parent's (WE 2.9.23 FUN_1402093c0, once per system)
+    for (auto& child : m_children) {
+	if (child.isStatic) {
+	    child.system->startUp (time);
+	}
+    }
+}
+
 void CParticle::warmUp (double endTime) {
     // WE FUN_14022ebe0 (system setup): the whole starttime, no cap, in fixed steps of 0.05 s for
     // systems with maxcount < 500 and 0.2 s from 500 up (t = 0; do { step; t += dt } while
@@ -3213,10 +3234,12 @@ void CParticle::warmUp (double endTime) {
 	t += step;
     } while (t < m_particle.startTime);
     m_time = endTime - static_cast<double> (step) * steps;
+    m_warmingUp = true;
     for (int i = 0; i < steps; i++) {
 	m_time += step;
 	update (step);
     }
+    m_warmingUp = false;
     m_time = endTime;
     if (m_ropeTrail) {
 	for (uint32_t i = 0; i < m_particleCount; i++) {

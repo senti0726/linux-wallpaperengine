@@ -211,6 +211,7 @@ protected:
     void updateRopeTrails (float dt);
     // "starttime" warm-up: run the system starttime seconds ahead before its first frame
     void warmUp (double endTime);
+    void startUp (double time);
     void setupPass ();
     void setupGeometryCallbacks (Effects::CPass& pass, GLuint vao);
     void setupParticleUniforms (
@@ -273,6 +274,7 @@ private:
 
     double m_time { 0.0 };
     bool m_started { false };
+    bool m_warmingUp { false };
     bool m_paused { false }; // a script paused or stopped the emitters, see isPaused ()
     uint32_t m_pendingEmit { 0 }; // emitParticles () calls since the last update
     uint32_t m_forcedEmit { 0 }; // set while those run: each emitter spawns this many, whatever its timers say

@@ -46,7 +46,20 @@ public:
 	const glm::mat4& lightViewProjection, GLint uMatrix, GLint uAlphaTest, GLint uSkinned, GLint uBones
     ) const;
 
+    /** the same names as CImage's: thisLayer.getAnimationLayer () drives puppets and models alike */
+    [[nodiscard]] const MeshObject& getMesh () const { return m_mesh; }
+    [[nodiscard]] size_t getPuppetLayerCount () const { return m_mesh.animationLayers.size (); }
+    [[nodiscard]] uint32_t getPuppetLayerFrameCount (size_t index) const;
+    [[nodiscard]] float getPuppetLayerFrame (size_t index) const;
+    [[nodiscard]] bool isPuppetLayerPlaying (size_t index) const;
+    void setPuppetLayerFrame (size_t index, float frame);
+    void playPuppetLayer (size_t index);
+    void pausePuppetLayer (size_t index);
+    void stopPuppetLayer (size_t index);
+
 private:
+    /** the animation id of a layer the object has */
+    [[nodiscard]] uint32_t layerAnimation (size_t index) const;
     void loadMeshes ();
     void updateSkeleton () const;
 

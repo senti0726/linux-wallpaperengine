@@ -12,6 +12,7 @@ using namespace WallpaperEngine::Data::Model;
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <utility>
 
 namespace {
 // every value with a timeline animation; values live as long as the scene data that owns them
@@ -28,6 +29,11 @@ std::vector<DynamicValue*>& boundValues () {
 
 bool belongsTo (const DynamicValue* property, const Properties& properties) {
     return std::ranges::any_of (properties, [property] (const auto& entry) { return entry.second.get () == property; });
+}
+
+std::vector<AnimationListener*>& animationListeners () {
+    static std::vector<AnimationListener*> listeners;
+    return listeners;
 }
 
 /** the scene time of the last tickAnimations (): what a script's play () counts from */
@@ -119,7 +125,7 @@ void TimelineAnimation::play () {
 	return;
     }
     if (this->ended) {
-	this->position = 0.0;
+	this->position = this->ticked = 0.0;
     }
     this->paused = this->ended = false;
     this->since = animationNow;
@@ -131,7 +137,7 @@ void TimelineAnimation::pause () {
 }
 
 void TimelineAnimation::stop () {
-    this->position = 0.0;
+    this->position = this->ticked = 0.0;
     this->paused = true;
     this->ended = false;
 }
@@ -139,6 +145,7 @@ void TimelineAnimation::stop () {
 void TimelineAnimation::setFrame (float frame) {
     // an ended one shows the new frame and stays ended: play () then starts over, as WE's
     this->position = this->fps > 0.0f ? std::clamp (frame, 0.0f, this->length) / this->fps : 0.0;
+    this->ticked = this->position;
     this->since = animationNow;
 }
 
@@ -146,6 +153,64 @@ void TimelineAnimation::setRate (double newRate) {
     this->position = this->getPosition ();
     this->since = animationNow;
     this->rate = newRate;
+}
+
+std::vector<AnimationEvent> WallpaperEngine::Data::Model::crossedEvents (
+    const std::vector<AnimationEvent>& events, const double from, const double to, const double length,
+    const TimelineAnimation::Mode mode, const bool ended
+) {
+    if (events.empty () || length <= 0.0 || (from == to && !ended)) {
+	return {};
+    }
+
+    const bool backwards = to < from;
+    const auto passed = [&] (const double at) {
+	// an ended one stands on its end only to within rounding
+	const double reach = ended ? 1e-4 : 0.0;
+	return backwards ? at <= from && (at > to || (ended && at >= to - reach))
+			 : at >= from && (at < to || (ended && at <= to + reach));
+    };
+
+    // in unwrapped frames every pass of the loop holds each event once, a mirror's there-and-back twice
+    const double period = mode == TimelineAnimation::Mirror ? length * 2.0 : length;
+    double first = 0.0, last = 0.0;
+    if (mode != TimelineAnimation::Single) {
+	first = std::floor (std::min (from, to) / period) - 1.0;
+	last = std::floor (std::max (from, to) / period);
+	// a clock that jumped far doesn't call a script thousands of times
+	first = std::max (first, last - 16.0);
+	// one that starts at 0 hasn't come round from the end (measured in 2.9.23)
+	if (from == 0.0 && !backwards) {
+	    first = 0.0;
+	}
+    }
+
+    std::vector<std::pair<double, const AnimationEvent*>> found;
+    for (double pass = first; pass <= last; pass++) {
+	for (const auto& event : events) {
+	    const double frame = event.frame;
+	    if (frame < 0.0 || frame > length) {
+		continue;
+	    }
+	    if (const double at = pass * period + frame; passed (at)) {
+		found.emplace_back (at, &event);
+	    }
+	    // a turning point is met once
+	    if (const double at = (pass + 1.0) * period - frame;
+		mode == TimelineAnimation::Mirror && frame > 0.0 && frame < length && passed (at)) {
+		found.emplace_back (at, &event);
+	    }
+	}
+    }
+    std::ranges::stable_sort (found, [backwards] (const auto& a, const auto& b) {
+	return backwards ? a.first > b.first : a.first < b.first;
+    });
+
+    std::vector<AnimationEvent> result;
+    for (const auto& [at, event] : found) {
+	result.push_back (*event);
+    }
+    return result;
 }
 
 TimelineAnimation* DynamicValue::findAnimation (const DynamicValue* value) {
@@ -171,19 +236,35 @@ void DynamicValue::setAnimation (const TimelineAnimation& animation) {
 
 const std::optional<TimelineAnimation>& DynamicValue::getAnimation () const { return this->m_animation; }
 
+void DynamicValue::addAnimationListener (AnimationListener& listener) { animationListeners ().push_back (&listener); }
+
+void DynamicValue::removeAnimationListener (AnimationListener& listener) { std::erase (animationListeners (), &listener); }
+
 void DynamicValue::tickAnimations (double time) {
+    const auto listeners = animationListeners ();
+    for (auto* listener : listeners) {
+	listener->animationsTicking ();
+    }
+
     animationNow = time;
-    for (DynamicValue* value : animatedValues ()) {
+    // a copy: an event's handler can create and destroy layers, and their values with them
+    const auto values = animatedValues ();
+    bool handled = false;
+    for (DynamicValue* value : values) {
+	if (handled && findAnimation (value) == nullptr) {
+	    continue;
+	}
 	auto& anim = *value->m_animation;
 	if (anim.channels.empty ()) {
 	    continue;
 	}
+	bool ended = false;
 	if (anim.mode == TimelineAnimation::Single && anim.length > 0.0f && anim.fps > 0.0f && anim.isPlaying ()) {
 	    const double end = anim.length / anim.fps;
 	    const double position = anim.getPosition ();
 	    if (anim.rate < 0.0 ? position <= 0.0 : position >= end) {
 		anim.position = anim.rate < 0.0 ? 0.0 : end;
-		anim.ended = true;
+		anim.ended = ended = true;
 	    }
 	}
 	const float frame = anim.getFrame ();
@@ -207,6 +288,22 @@ void DynamicValue::tickAnimations (double time) {
 	    case Vec3: value->update (glm::vec3 (vec (3)), UpdateSource::Script); break;
 	    case Vec4: value->update (vec (4), UpdateSource::Script); break;
 	    case String: break;
+	}
+
+	// before the handlers: a setFrame () in one of them says where the clock goes on
+	const double position = anim.getPosition ();
+	const double before = std::exchange (anim.ticked, position);
+	if (anim.events.empty () || !anim.parent.empty ()) {
+	    continue;
+	}
+	for (const auto& event :
+	     crossedEvents (anim.events, before * anim.fps, position * anim.fps, anim.length, anim.mode, ended)) {
+	    for (auto* listener : listeners) {
+		if (findAnimation (value) != nullptr) {
+		    listener->animationEvent (*value, event);
+		    handled = true;
+		}
+	    }
 	}
     }
 }

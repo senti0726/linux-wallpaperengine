@@ -4,16 +4,19 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <string_view>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <nlohmann/json.hpp>
 
 #include "WallpaperEngine/Data/Model/DynamicValue.h"
 #include "WallpaperEngine/Data/Model/UserSetting.h"
 #include "WallpaperEngine/Logging/Log.h"
 
+using namespace WallpaperEngine::Data::Model;
 using namespace WallpaperEngine::Render::Objects;
 
 namespace {
@@ -60,6 +63,33 @@ private:
 
     const std::vector<char>& m_data;
 };
+
+/**
+ * The events in the metadata after an animation's tracks: a count, then per event its time in seconds and a JSON text
+ * {"frame":31,"name":"Look Left"}, not sorted. What stands before the count depends on the file's version, so find the
+ * first text and step back over its time and the count
+ */
+std::vector<AnimationEvent> readEvents (const std::vector<char>& data, const size_t from, const size_t to) {
+    std::vector<AnimationEvent> events;
+    const std::string_view span (data.data () + from, std::min (to, data.size ()) - from);
+    const size_t first = span.find ("{\"");
+    if (first == std::string_view::npos || first < sizeof (uint32_t) + sizeof (float)) {
+	return events;
+    }
+    try {
+	Reader in (data, from + first - sizeof (uint32_t) - sizeof (float));
+	const auto count = in.read<uint32_t> ();
+	for (uint32_t index = 0; index < count && in.cursor < to; index++) {
+	    in.read<float> ();
+	    const auto event = nlohmann::json::parse (in.string ());
+	    events.push_back ({ .frame = event.at ("frame").get<float> (), .name = event.at ("name").get<std::string> () });
+	}
+    } catch (const std::exception& e) {
+	sLog.error ("Animation events did not parse: ", e.what ());
+    }
+    std::ranges::stable_sort (events, {}, &AnimationEvent::frame);
+    return events;
+}
 
 constexpr size_t MARKER_SIZE = 9;
 constexpr uint32_t FRAME_SIZE = sizeof (float) * 9;
@@ -189,14 +219,22 @@ ModelSkeleton::load (const std::vector<char>& data, const size_t from, const std
 	    };
 
 	    size_t at = in.cursor;
+	    const auto readLastEvents = [&] (const size_t from, const size_t to) {
+		if (!skeleton->m_animations.empty () && to > from) {
+		    skeleton->m_animations.back ().events = readEvents (data, from, to);
+		}
+	    };
 	    for (uint32_t index = 0; index < count; index++) {
+		const size_t metadata = at;
 		// version-dependent metadata sits between records: step to the next byte where a whole one parses
 		for (;; at++) {
 		    if (at >= sectionEnd) {
 			throw std::runtime_error ("could not find animation " + std::to_string (index));
 		    }
 		    try {
-			skeleton->m_animations.push_back (readRecord (at));
+			auto animation = readRecord (at);
+			readLastEvents (metadata, at);
+			skeleton->m_animations.push_back (std::move (animation));
 			at = in.cursor;
 			break;
 		    } catch (const std::exception&) {
@@ -206,6 +244,7 @@ ModelSkeleton::load (const std::vector<char>& data, const size_t from, const std
 		    }
 		}
 	    }
+	    readLastEvents (at, sectionEnd);
 	} catch (const std::exception& e) {
 	    sLog.error ("Animations of model ", name, ": ", e.what ());
 	}
@@ -220,6 +259,56 @@ const ModelSkeleton::Animation* ModelSkeleton::findAnimation (const uint32_t id)
     return match == m_animations.end () ? nullptr : &*match;
 }
 
+double ModelSkeleton::Animation::fold (const double position) const {
+    const double length = this->frameCount;
+    if (length <= 0.0) {
+	return 0.0;
+    }
+    if (this->mode == "single") {
+	return std::clamp (position, 0.0, length);
+    }
+    const double period = this->mode == "mirror" ? length * 2.0 : length;
+    const double frame = std::fmod (std::fmod (position, period) + period, period);
+    return frame > length ? period - frame : frame;
+}
+
+ModelSkeleton::Clock& ModelSkeleton::clock (const size_t layer) {
+    if (layer >= m_clocks.size ()) {
+	m_clocks.resize (layer + 1);
+    }
+    return m_clocks[layer];
+}
+
+uint32_t ModelSkeleton::getFrameCount (const uint32_t id) const {
+    const auto* animation = this->findAnimation (id);
+    return animation == nullptr ? 0 : animation->frameCount;
+}
+
+double ModelSkeleton::getFrame (const size_t layer, const uint32_t id) const {
+    const auto* animation = this->findAnimation (id);
+    return animation == nullptr || layer >= m_clocks.size () ? 0.0 : animation->fold (m_clocks[layer].frame);
+}
+
+bool ModelSkeleton::isPlaying (const size_t layer) const { return layer >= m_clocks.size () || m_clocks[layer].playing; }
+
+void ModelSkeleton::setFrame (const size_t layer, const double frame) {
+    auto& clock = this->clock (layer);
+    clock.frame = clock.ticked = frame;
+}
+
+void ModelSkeleton::play (const size_t layer) {
+    auto& clock = this->clock (layer);
+    if (clock.ended) {
+	clock.frame = clock.ticked = 0.0;
+    }
+    clock.ended = false;
+    clock.playing = true;
+}
+
+void ModelSkeleton::pause (const size_t layer) { this->clock (layer).playing = false; }
+
+void ModelSkeleton::stop (const size_t layer) { this->clock (layer) = { .playing = false }; }
+
 void ModelSkeleton::update (
     const std::vector<Data::Model::ImageAnimationLayerUniquePtr>& layers, const float time
 ) {
@@ -229,7 +318,7 @@ void ModelSkeleton::update (
     const double elapsed = std::max (0.0, static_cast<double> (time) - m_time);
     m_time = time;
     m_posed = true;
-    m_frames.resize (layers.size (), 0.0);
+    m_clocks.resize (layers.size ());
 
     struct Active {
 	const Animation* animation;
@@ -246,20 +335,30 @@ void ModelSkeleton::update (
 	if (animation == nullptr) {
 	    continue;
 	}
-	double& position = m_frames[index];
-	position += elapsed * animation->fps * layer.rate->value->getFloat ();
-
+	Clock& clock = m_clocks[index];
 	const double length = animation->frameCount;
-	double frame = 0.0;
-	if (length > 0.0) {
-	    if (animation->mode == "single") {
-		frame = std::clamp (position, 0.0, length);
-	    } else {
-		const double period = animation->mode == "mirror" ? length * 2.0 : length;
-		frame = std::fmod (std::fmod (position, period) + period, period);
-		frame = frame > length ? period - frame : frame;
+	const bool single = animation->mode == "single";
+	bool ended = false;
+	if (clock.playing) {
+	    const double step = elapsed * animation->fps * layer.rate->value->getFloat ();
+	    clock.frame += step;
+	    if (single && length > 0.0 && (step < 0.0 ? clock.frame <= 0.0 : step > 0.0 && clock.frame >= length)) {
+		clock.frame = step < 0.0 ? 0.0 : length;
+		clock.playing = false;
+		clock.ended = ended = true;
 	    }
 	}
+	const double before = std::exchange (clock.ticked, clock.frame);
+	// at blend 0 too, but not from a hidden layer (measured in 2.9.23)
+	if (!animation->events.empty () && layer.visible->value->getBool ()) {
+	    const auto mode = single ? TimelineAnimation::Single
+		: animation->mode == "mirror" ? TimelineAnimation::Mirror : TimelineAnimation::Loop;
+	    std::ranges::move (
+		crossedEvents (animation->events, before, clock.frame, length, mode, ended), std::back_inserter (m_passed)
+	    );
+	}
+
+	const double frame = animation->fold (clock.frame);
 	const float weight = std::clamp (layer.blend->value->getFloat (), 0.0f, 1.0f);
 	if (!layer.visible->value->getBool () || weight <= 0.0f) {
 	    continue;

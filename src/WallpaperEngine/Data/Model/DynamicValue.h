@@ -40,6 +40,12 @@ struct TimelineKey {
     glm::vec2 front = { 1.0f, 0.0f };
 };
 
+/** a named point on an animation: scripts of its layer get it in animationEvent (event, value) */
+struct AnimationEvent {
+    float frame = 0.0f;
+    std::string name;
+};
+
 struct TimelineAnimation {
     std::vector<std::vector<TimelineKey>> channels; // c0, c1, ... (sorted by frame)
     float fps = 30.0f;
@@ -57,6 +63,8 @@ struct TimelineAnimation {
      * its children follow */
     std::string parent;
     std::vector<std::string> children;
+    /** sorted by frame, the file's order where two share one. Of linked timelines only the owner's fire */
+    std::vector<AnimationEvent> events;
 
     /** its own clock, as WE 2.9.23: position (seconds) + time since `since` * rate while it plays. "startpaused"
      * and stop () hold it at 0, an ended "single" one at its end; a held timeline still drives its value */
@@ -65,6 +73,8 @@ struct TimelineAnimation {
     double rate = 1.0;
     bool paused = false;
     bool ended = false;
+    /** the position whose events have fired: the last tick's, or where a script moved the clock since */
+    double ticked = 0.0;
 
     [[nodiscard]] double getPosition () const;
     /** the frame shown: the position folded into [0, length] by the mode */
@@ -79,6 +89,24 @@ struct TimelineAnimation {
 
     /** value of channel `c` at `frame` (already folded into [0, length] by the caller) */
     [[nodiscard]] float sample (size_t c, float frame) const;
+};
+
+/**
+ * The events an animation's clock passes on its way from frame `from` to frame `to` (both unwrapped), in the order it
+ * meets them. WE 2.9.23's rule: the frame it leaves counts and the one it reaches doesn't, unless a "single" ends there
+ */
+[[nodiscard]] std::vector<AnimationEvent> crossedEvents (
+    const std::vector<AnimationEvent>& events, double from, double to, double length, TimelineAnimation::Mode mode, bool ended
+);
+
+/** what DynamicValue::tickAnimations () reports to: the script engines */
+class AnimationListener {
+public:
+    virtual ~AnimationListener () = default;
+    /** a new frame starts, before any timeline moves */
+    virtual void animationsTicking () = 0;
+    /** the timeline on `value` passed an event; its new value is already set */
+    virtual void animationEvent (const DynamicValue& value, const AnimationEvent& event) = 0;
 };
 
 /**
@@ -219,6 +247,8 @@ public:
      * Evaluates every animated value at the given scene time (seconds)
      */
     static void tickAnimations (double time);
+    static void addAnimationListener (AnimationListener& listener);
+    static void removeAnimationListener (AnimationListener& listener);
 
 private:
     /**

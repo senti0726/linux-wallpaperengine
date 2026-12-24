@@ -21,6 +21,7 @@
 #include "WallpaperEngine/Render/Objects/Effects/CPass.h"
 #include "WallpaperEngine/Render/RenderContext.h"
 #include "WallpaperEngine/Render/Wallpapers/CScene.h"
+#include "WallpaperEngine/Scripting/ScriptEngine.h"
 
 using namespace WallpaperEngine::Render::Objects;
 
@@ -387,7 +388,7 @@ CModel::CModel (Wallpapers::CScene& scene, const MeshObject& mesh) :
 	const std::string prefix = "animationlayers[" + std::to_string (index) + "].";
 	for (const auto& [name, setting] : { std::pair { "rate", &layer.rate }, std::pair { "blend", &layer.blend },
 					     std::pair { "visible", &layer.visible } }) {
-	    if ((*setting)->value->getScriptSource ().has_value ()) {
+	    if ((*setting)->value->getScriptSource ().has_value () || (*setting)->value->getAnimation ().has_value ()) {
 		this->registerProperty (prefix + name, *(*setting)->value);
 	    }
 	}
@@ -413,6 +414,51 @@ bool CModel::isTransparent () const {
 void CModel::updateSkeleton () const {
     if (m_skeleton) {
 	m_skeleton->update (m_mesh.animationLayers, this->getScene ().getTime ());
+	for (auto& event : m_skeleton->takeEvents ()) {
+	    this->getScene ().getScriptEngine ().queueAnimationEvent (this->getId (), std::move (event));
+	}
+    }
+}
+
+uint32_t CModel::layerAnimation (const size_t index) const {
+    return static_cast<uint32_t> (m_mesh.animationLayers[index]->animation->value->getInt ());
+}
+
+uint32_t CModel::getPuppetLayerFrameCount (const size_t index) const {
+    return m_skeleton && index < this->getPuppetLayerCount () ? m_skeleton->getFrameCount (this->layerAnimation (index)) : 0;
+}
+
+float CModel::getPuppetLayerFrame (const size_t index) const {
+    return m_skeleton && index < this->getPuppetLayerCount ()
+	? static_cast<float> (m_skeleton->getFrame (index, this->layerAnimation (index)))
+	: 0.0f;
+}
+
+bool CModel::isPuppetLayerPlaying (const size_t index) const {
+    return m_skeleton && index < this->getPuppetLayerCount () && m_skeleton->isPlaying (index);
+}
+
+void CModel::setPuppetLayerFrame (const size_t index, const float frame) {
+    if (m_skeleton && index < this->getPuppetLayerCount ()) {
+	m_skeleton->setFrame (index, frame);
+    }
+}
+
+void CModel::playPuppetLayer (const size_t index) {
+    if (m_skeleton && index < this->getPuppetLayerCount ()) {
+	m_skeleton->play (index);
+    }
+}
+
+void CModel::pausePuppetLayer (const size_t index) {
+    if (m_skeleton && index < this->getPuppetLayerCount ()) {
+	m_skeleton->pause (index);
+    }
+}
+
+void CModel::stopPuppetLayer (const size_t index) {
+    if (m_skeleton && index < this->getPuppetLayerCount ()) {
+	m_skeleton->stop (index);
     }
 }
 

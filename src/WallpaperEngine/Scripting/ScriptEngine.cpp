@@ -251,6 +251,7 @@ static void logJSException (JSContext* ctx, const char* context);
 
 ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& mediaSource) :
     m_scene (scene), m_mediaSource (mediaSource) {
+    DynamicValue::addAnimationListener (*this);
     this->m_unregisterMediaUpdateCallback
 	= mediaSource.addMetadataListener ([this] (const Media::MediaSource::MediaInfo& info) {
 	      this->notifyMediaUpdate (info);
@@ -448,6 +449,7 @@ void ScriptEngine::feedAudio () {
 }
 
 ScriptEngine::~ScriptEngine () {
+    DynamicValue::removeAnimationListener (*this);
     this->m_unregisterMediaUpdateCallback ();
 
     for (const auto& module : this->m_scriptModules | std::views::values) {
@@ -1283,6 +1285,59 @@ void ScriptEngine::retireScripts (int id) {
 	if (key.ends_with (suffix)) {
 	    module.retired = true;
 	}
+    }
+    std::erase_if (this->m_timelineOwners, [id] (const auto& entry) { return entry.second == id; });
+    std::erase_if (this->m_modelEvents, [id] (const auto& entry) { return entry.first == id; });
+}
+
+void ScriptEngine::ownTimeline (const DynamicValue& value, const int id) {
+    this->m_timelineOwners.insert_or_assign (&value, id);
+}
+
+void ScriptEngine::queueAnimationEvent (const int id, AnimationEvent event) {
+    this->m_modelEvents.emplace_back (id, std::move (event));
+}
+
+void ScriptEngine::animationsTicking () {
+    const auto events = std::exchange (this->m_modelEvents, {});
+    for (const auto& [id, event] : events) {
+	this->notifyAnimationEvent (id, event);
+    }
+}
+
+void ScriptEngine::animationEvent (const DynamicValue& value, const AnimationEvent& event) {
+    if (const auto owner = this->m_timelineOwners.find (&value); owner != this->m_timelineOwners.end ()) {
+	this->notifyAnimationEvent (owner->second, event);
+    }
+}
+
+void ScriptEngine::notifyAnimationEvent (const int id, const AnimationEvent& event) {
+    const std::string suffix = "_" + std::to_string (id);
+    // a copy: a handler can create layers, whose scripts join the list
+    const auto scripts = this->m_scriptOrder;
+    for (auto* script : scripts) {
+	auto& [key, loaded] = *script;
+	if (!loaded.started || loaded.retired || !key.ends_with (suffix)) {
+	    continue;
+	}
+	this->enterScript (loaded);
+	JSValue object = JS_NewObject (this->m_context);
+	JS_SetPropertyStr (this->m_context, object, "frame", JS_NewFloat64 (this->m_context, event.frame));
+	JS_SetPropertyStr (this->m_context, object, "name", JS_NewString (this->m_context, event.name.c_str ()));
+	JSValue args[] = { object, this->propertyToJs (loaded.value, loaded.degrees) };
+	JSValue result = this->call (loaded.module, 2, args, "animationEvent");
+	if (JS_IsException (result)) {
+	    if (!std::exchange (loaded.eventFailed, true)) {
+		logJSException (this->m_context, (key + ".animationEvent").c_str ());
+	    } else {
+		JS_FreeValue (this->m_context, JS_GetException (this->m_context));
+	    }
+	} else if (!JS_IsUndefined (result)) {
+	    this->jsToProperty (result, loaded.value, loaded.degrees);
+	}
+	JS_FreeValue (this->m_context, result);
+	JS_FreeValue (this->m_context, args[0]);
+	JS_FreeValue (this->m_context, args[1]);
     }
 }
 

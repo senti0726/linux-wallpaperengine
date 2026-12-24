@@ -185,7 +185,8 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     // editor values. The passes bind the uniforms to these same DynamicValues, so running the script is enough
     // (a text's effect layer leaves them to its text: thisLayer is the text)
     for (std::size_t e = 0; e < image.effects.size () && !image.textLayer; e++) {
-	if (image.effects[e]->visible->value->getScriptSource ().has_value ()) {
+	if (const auto& visible = *image.effects[e]->visible->value;
+	    visible.getScriptSource ().has_value () || visible.getAnimation ().has_value ()) {
 	    this->registerProperty ("effects[" + std::to_string (e) + "].visible", *image.effects[e]->visible->value);
 	}
 
@@ -205,8 +206,15 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
     // (ScriptEngine::queueScript): 3363252053 starts its body's additive sway at 93% so the two don't move together
     this->m_puppetLayerClocks.resize (image.animationLayers.size ());
     for (std::size_t a = 0; a < image.animationLayers.size (); a++) {
-	if (image.animationLayers[a]->visible->value->getScriptSource ().has_value ()) {
-	    this->registerProperty ("animationlayers[" + std::to_string (a) + "].visible", *image.animationLayers[a]->visible->value);
+	const auto& layer = *image.animationLayers[a];
+	const std::string prefix = "animationlayers[" + std::to_string (a) + "].";
+	for (const auto& [name, setting] : { std::pair { "rate", &layer.rate }, std::pair { "blend", &layer.blend },
+					     std::pair { "visible", &layer.visible } }) {
+	    // a script on a puppet's rate or blend never ran here; only its timeline is wanted for now
+	    const bool scripted = setting == &layer.visible && (*setting)->value->getScriptSource ().has_value ();
+	    if (scripted || (*setting)->value->getAnimation ().has_value ()) {
+		this->registerProperty (prefix + name, *(*setting)->value);
+	    }
 	}
     }
 

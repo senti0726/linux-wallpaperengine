@@ -18,8 +18,10 @@ public:
     void forget (ScriptableObject& object);
     JSValue instantiate (Data::Model::DynamicValue& value) override;
     /** WE's IAnimation for a layer's timeline: the one named `name` (or on that property), or without a name the one
-     * on `bound`. null when the layer has none */
-    JSValue animation (const ScriptableObject& object, const Data::Model::DynamicValue* bound, const char* name);
+     * on `bound`. null when the layer has none. `prefix` limits it to the properties that start with it */
+    JSValue animation (
+	const ScriptableObject& object, const Data::Model::DynamicValue* bound, const char* name, const std::string& prefix = ""
+    );
 
 private:
     JSClassExoticMethods m_exoticMethods;

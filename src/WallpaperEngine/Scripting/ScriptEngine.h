@@ -42,7 +42,7 @@ using namespace WallpaperEngine::Data::Model;
 using ScriptLayerHandle = int;
 static constexpr ScriptLayerHandle kInvalidLayerHandle = 0;
 
-class ScriptEngine {
+class ScriptEngine : private AnimationListener {
 public:
     struct LoadedModule {
 	DynamicValue& value;
@@ -54,6 +54,8 @@ public:
 	JSValue object = JS_UNDEFINED;
 	/** update () threw once already: later throws stay quiet (one log line per script, not per frame) */
 	bool updateFailed = false;
+	/** the same for animationEvent () */
+	bool eventFailed = false;
 	/** the property is `angles`: scripts see and return degrees, the scene keeps radians */
 	bool degrees = false;
 	/** its layer was destroyed: never called again */
@@ -72,7 +74,7 @@ public:
 	std::unique_ptr<Adapters::ScriptableObjectAdapter> object;
     };
 
-    ~ScriptEngine ();
+    ~ScriptEngine () override;
     ScriptEngine (Render::Wallpapers::CScene& scene, Media::MediaSource& mediaSource);
     ScriptEngine (const ScriptEngine&) = delete;
     ScriptEngine& operator= (const ScriptEngine&) = delete;
@@ -125,6 +127,14 @@ public:
     void buildLayer (const std::function<void ()>& build);
     /** the scripts of this layer id are never called again (thisScene.destroyLayer) */
     void retireScripts (int id);
+
+    /** the timeline on this value belongs to layer `id`, whose scripts hear its events */
+    void ownTimeline (const DynamicValue& value, int id);
+    /**
+     * An event of an animation in layer `id`'s model file. They come up while the scene draws, when a handler must not
+     * create or destroy layers, so they wait for the next frame's start: still before its timelines, WE's order
+     */
+    void queueAnimationEvent (int id, AnimationEvent event);
 
     /**
      * Runs a frame tick in the javascript engine. Dispatches any pending events,
@@ -219,6 +229,12 @@ private:
     /** calls a handler of the script and logs its throw; frees the argument */
     void notifyScript (ScriptEntry& script, const char* name, JSValue argument);
     void notifyMediaStatus (ScriptEntry& script);
+    void animationsTicking () override;
+    void animationEvent (const DynamicValue& value, const AnimationEvent& event) override;
+    /** animationEvent (event, value) of every script of layer `id`: WE doesn't look at which property it is on */
+    void notifyAnimationEvent (int id, const AnimationEvent& event);
+    std::map<const DynamicValue*, int> m_timelineOwners;
+    std::vector<std::pair<int, AnimationEvent>> m_modelEvents;
     /** startScripts () is running */
     bool m_starting = false;
     /** the settings bound to a user property hold the scene's stored value until every init () has run */

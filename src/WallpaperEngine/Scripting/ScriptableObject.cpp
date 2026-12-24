@@ -71,6 +71,9 @@ void ScriptableObject::registerProperty (const std::string& name, DynamicValue& 
     // a timeline linked to another has no clock of its own in WE: it waits while its owner's "startpaused" does.
     // Only the owner carries the flag (3163060610's clock pill: a paused Radius, and a Size that grew without it)
     if (const auto& animation = value.getAnimation (); animation.has_value ()) {
+	if (!animation->events.empty ()) {
+	    this->getScene ().getScriptEngine ().ownTimeline (value, this->getId ());
+	}
 	const auto follow = [] (DynamicValue& child, const DynamicValue& owner) {
 	    if (owner.getAnimation ().has_value () && owner.getAnimation ()->paused && child.getAnimation ().has_value ()) {
 		DynamicValue::findAnimation (&child)->paused = true;

@@ -152,6 +152,14 @@ DynamicValueParser::parse (const json& data, const Properties& properties, bool 
 		    }
 		}
 	    }
+	    if (const auto events = opts->find ("events"); events != opts->end () && events->is_array ()) {
+		for (const auto& event : *events) {
+		    if (event.is_object ()) {
+			anim.events.push_back ({ .frame = num (event, "frame", 0.0f), .name = text (event, "name") });
+		    }
+		}
+		std::ranges::stable_sort (anim.events, {}, &AnimationEvent::frame);
+	    }
 	    const auto modeIt = opts->find ("mode");
 	    const std::string mode = modeIt != opts->end () && modeIt->is_string () ? modeIt->get<std::string> () : "loop";
 	    anim.mode = mode == "mirror" ? TimelineAnimation::Mirror

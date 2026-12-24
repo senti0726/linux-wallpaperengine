@@ -9,6 +9,7 @@
 #include "WallpaperEngine/Scripting/ScriptEngine.h"
 #include "WallpaperEngine/Scripting/ScriptableObject.h"
 #include "WallpaperEngine/Render/Objects/CImage.h"
+#include "WallpaperEngine/Render/Objects/CModel.h"
 #include "WallpaperEngine/Render/Objects/CParticle.h"
 #include "WallpaperEngine/Render/Objects/CRenderable.h"
 #include "WallpaperEngine/Render/Objects/CSound.h"
@@ -467,59 +468,75 @@ static JSValue transformmatrix_get (JSContext* ctx, JSValueConst, int, JSValueCo
     return result;
 }
 
-// thisLayer.getAnimationLayer (index or name): WE's IAnimationLayer for a puppet's animation layer, and the
-// `thisObject` of a script on that layer's `visible` (ScriptEngine::queueScript). Data: [layer, index]
+static JSValue animation_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data);
+
+// thisLayer.getAnimationLayer (index or name): WE's IAnimationLayer for an animation layer of a puppet or a 3D model,
+// and the `thisObject` of a script on that layer's `visible` (ScriptEngine::queueScript). Data: [layer, index]
 enum AnimationLayerMethod { AL_Play, AL_Stop, AL_Pause, AL_IsPlaying, AL_GetFrame, AL_SetFrame, AL_EndedCallback };
 
-static WallpaperEngine::Render::Objects::CImage* animationLayerImage (JSContext* ctx, JSValueConst* data) {
+/** calls `use` with the CImage or CModel behind data[0]; false when the layer is neither */
+template <typename Use> static bool withAnimationLayers (JSContext* ctx, JSValueConst* data, const Use& use) {
     int64_t address = 0;
     JS_ToInt64 (ctx, &address, data[0]);
-    return dynamic_cast<WallpaperEngine::Render::Objects::CImage*> (
-	reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address)
-    );
+    auto* object = reinterpret_cast<WallpaperEngine::Scripting::ScriptableObject*> (address);
+    if (auto* image = dynamic_cast<WallpaperEngine::Render::Objects::CImage*> (object); image != nullptr) {
+	use (*image, image->getImage ().animationLayers);
+	return true;
+    }
+    if (auto* model = dynamic_cast<WallpaperEngine::Render::Objects::CModel*> (object); model != nullptr) {
+	use (*model, model->getMesh ().animationLayers);
+	return true;
+    }
+    return false;
 }
 
 static JSValue
 animationlayer_call (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
-    auto* image = animationLayerImage (ctx, data);
     int32_t index = 0;
     JS_ToInt32 (ctx, &index, data[1]);
-
-    if (image == nullptr || index < 0) {
-	return magic == AL_IsPlaying ? JS_FALSE : magic == AL_GetFrame ? JS_NewFloat64 (ctx, 0.0) : JS_UNDEFINED;
+    JSValue result = magic == AL_IsPlaying ? JS_FALSE : magic == AL_GetFrame ? JS_NewFloat64 (ctx, 0.0) : JS_UNDEFINED;
+    if (index < 0) {
+	return result;
     }
 
     const auto at = static_cast<size_t> (index);
-    switch (magic) {
-	case AL_Play: image->playPuppetLayer (at); break;
-	case AL_Stop: image->stopPuppetLayer (at); break;
-	case AL_Pause: image->pausePuppetLayer (at); break;
-	case AL_IsPlaying: return JS_NewBool (ctx, image->isPuppetLayerPlaying (at));
-	case AL_GetFrame: return JS_NewFloat64 (ctx, image->getPuppetLayerFrame (at));
-	case AL_SetFrame: {
-	    double frame = 0.0;
-	    if (argc > 0) {
-		JS_ToFloat64 (ctx, &frame, argv[0]);
+    withAnimationLayers (ctx, data, [&] (auto& object, const auto&) {
+	switch (magic) {
+	    case AL_Play: object.playPuppetLayer (at); break;
+	    case AL_Stop: object.stopPuppetLayer (at); break;
+	    case AL_Pause: object.pausePuppetLayer (at); break;
+	    case AL_IsPlaying: result = JS_NewBool (ctx, object.isPuppetLayerPlaying (at)); break;
+	    case AL_GetFrame: result = JS_NewFloat64 (ctx, object.getPuppetLayerFrame (at)); break;
+	    case AL_SetFrame: {
+		double frame = 0.0;
+		if (argc > 0) {
+		    JS_ToFloat64 (ctx, &frame, argv[0]);
+		}
+		object.setPuppetLayerFrame (at, static_cast<float> (frame));
+		break;
 	    }
-	    image->setPuppetLayerFrame (at, static_cast<float> (frame));
-	    break;
+	    // no "single" layer has been seen with a callback, so nothing is called back
+	    default: break;
 	}
-	// the fork never ends a layer (no "single" layer has been seen with a callback), so nothing is called back
-	default: break;
-    }
+    });
 
-    return JS_UNDEFINED;
+    return result;
 }
 
 static JSValue
 animationlayer_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
-    auto* image = animationLayerImage (ctx, data);
-    if (image == nullptr || argc < 1) {
+    const std::vector<ImageAnimationLayerUniquePtr>* found = nullptr;
+    bool model = false;
+    withAnimationLayers (ctx, data, [&] (auto& object, const auto& list) {
+	found = &list;
+	model = std::is_same_v<std::decay_t<decltype (object)>, WallpaperEngine::Render::Objects::CModel>;
+    });
+    if (found == nullptr || argc < 1) {
 	return JS_NULL;
     }
 
     int32_t index = -1;
-    const auto& layers = image->getImage ().animationLayers;
+    const auto& layers = *found;
     if (JS_IsString (argv[0])) {
 	const char* name = JS_ToCString (ctx, argv[0]);
 	for (size_t i = 0; name != nullptr && i < layers.size (); i++) {
@@ -550,17 +567,42 @@ animationlayer_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, 
     JS_FreeValue (ctx, bound[0]);
 
     const auto at = static_cast<size_t> (index);
-    JS_SetPropertyStr (ctx, result, "frameCount", JS_NewInt32 (ctx, static_cast<int32_t> (image->getPuppetLayerFrameCount (at))));
-    JS_SetPropertyStr (ctx, result, "rate", JS_NewFloat64 (ctx, layers[at]->rate->value->getFloat ()));
-    JS_SetPropertyStr (ctx, result, "blend", JS_NewFloat64 (ctx, layers[at]->blend->value->getFloat ()));
+    withAnimationLayers (ctx, data, [&] (auto& object, const auto&) {
+	JS_SetPropertyStr (
+	    ctx, result, "frameCount", JS_NewInt32 (ctx, static_cast<int32_t> (object.getPuppetLayerFrameCount (at)))
+	);
+    });
+    if (model) {
+	const std::pair<const char*, DynamicValue*> settings[] = {
+	    { "rate", &*layers[at]->rate->value },
+	    { "blend", &*layers[at]->blend->value },
+	    { "visible", &*layers[at]->visible->value },
+	};
+	for (const auto& [name, value] : settings) {
+	    JSValue accessor[] = { JS_NewInt64 (ctx, reinterpret_cast<int64_t> (value)), data[1] };
+	    const JSAtom atom = JS_NewAtom (ctx, name);
+	    JS_DefinePropertyGetSet (
+		ctx, result, atom, JS_NewCFunctionData (ctx, layerproperty_get, 0, 0, 2, accessor),
+		JS_NewCFunctionData (ctx, layerproperty_set, 1, 0, 2, accessor), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE
+	    );
+	    JS_FreeAtom (ctx, atom);
+	}
+    } else {
+	// a puppet's frame is time * rate: a new rate would make it jump, so its scripts only read these
+	JS_SetPropertyStr (ctx, result, "rate", JS_NewFloat64 (ctx, layers[at]->rate->value->getFloat ()));
+	JS_SetPropertyStr (ctx, result, "blend", JS_NewFloat64 (ctx, layers[at]->blend->value->getFloat ()));
+    }
+    // the timelines on this animation layer's own settings: magic is its index + 1
+    JS_SetPropertyStr (ctx, result, "getAnimation", JS_NewCFunctionData (ctx, animation_get, 0, index + 1, 2, data));
     JS_SetPropertyStr (ctx, result, "name", JS_NewString (ctx, layers[at]->name.c_str ()));
 
     return result;
 }
 
 static JSValue animationlayercount_get (JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValueConst* data) {
-    auto* image = animationLayerImage (ctx, data);
-    return JS_NewInt32 (ctx, image == nullptr ? 0 : static_cast<int32_t> (image->getPuppetLayerCount ()));
+    size_t count = 0;
+    withAnimationLayers (ctx, data, [&count] (auto&, const auto& layers) { count = layers.size (); });
+    return JS_NewInt32 (ctx, static_cast<int32_t> (count));
 }
 
 // getAnimation (): WE's IAnimation, a property's keyframe timeline. Data: [how many, value addresses...], the
@@ -631,12 +673,14 @@ static JSValue animationToJs (JSContext* ctx, const std::vector<const DynamicVal
     return result;
 }
 
-JSValue ScriptableObjectAdapter::animation (const ScriptableObject& object, const DynamicValue* bound, const char* name) {
+JSValue ScriptableObjectAdapter::animation (
+    const ScriptableObject& object, const DynamicValue* bound, const char* name, const std::string& prefix
+) {
     const auto& properties = object.getProperties ();
     auto found = properties.end ();
     for (auto it = properties.begin (); it != properties.end (); ++it) {
 	const auto& animation = it->second.value.getAnimation ();
-	if (!animation.has_value ()) {
+	if (!animation.has_value () || !it->first.starts_with (prefix)) {
 	    continue;
 	}
 	if (name == nullptr ? &it->second.value == bound : animation->name == name) {
@@ -644,7 +688,7 @@ JSValue ScriptableObjectAdapter::animation (const ScriptableObject& object, cons
 	    break;
 	}
 	// a property's name counts too, an animation's own name first
-	if (name != nullptr && it->first == name) {
+	if (name != nullptr && it->first == prefix + name) {
 	    found = it;
 	}
     }
@@ -668,8 +712,9 @@ JSValue ScriptableObjectAdapter::animation (const ScriptableObject& object, cons
     return animationToJs (this->getEngine ().getContext (), values);
 }
 
-// thisLayer.getAnimation (name), data: [layer, adapter]. Without a name it is the running script's own property
-static JSValue animation_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+// thisLayer.getAnimation (name), data: [layer, adapter]. Without a name it is the running script's own property.
+// magic: 0, or an animation layer's index + 1 to look only at its settings
+static JSValue animation_get (JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
     int64_t address = 0, adapterAddress = 0;
     JS_ToInt64 (ctx, &address, data[0]);
     JS_ToInt64 (ctx, &adapterAddress, data[1]);
@@ -684,7 +729,9 @@ static JSValue animation_get (JSContext* ctx, JSValueConst, int argc, JSValueCon
     if (name == nullptr) {
 	return JS_EXCEPTION;
     }
-    JSValue result = adapter.animation (object, nullptr, name);
+    JSValue result = adapter.animation (
+	object, nullptr, name, magic == 0 ? "" : "animationlayers[" + std::to_string (magic - 1) + "]."
+    );
     JS_FreeCString (ctx, name);
     return result;
 }
@@ -719,7 +766,7 @@ JSValue ScriptableObjectAdapter::instantiate (ScriptableObject& object) {
 	JS_SetPropertyStr (ctx, result, "getVideoTexture", JS_NewCFunction (ctx, videotexture_get, "getVideoTexture", 0));
 	JS_SetPropertyStr (ctx, result, "getEffect", JS_NewCFunctionData (ctx, effect_get, 1, 0, 2, graph));
 	JS_SetPropertyStr (ctx, result, "getAnimation", JS_NewCFunctionData (ctx, animation_get, 0, 0, 2, graph));
-	JS_SetPropertyStr (ctx, result, "getAnimationLayer", JS_NewCFunctionData (ctx, animationlayer_get, 1, 0, 1, data));
+	JS_SetPropertyStr (ctx, result, "getAnimationLayer", JS_NewCFunctionData (ctx, animationlayer_get, 1, 0, 2, graph));
 	JS_SetPropertyStr (
 	    ctx, result, "getAnimationLayerCount", JS_NewCFunctionData (ctx, animationlayercount_get, 0, 0, 1, data)
 	);

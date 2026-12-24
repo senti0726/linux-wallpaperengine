@@ -40,6 +40,7 @@ CLight::CLight (Wallpapers::CScene& scene, const Light& light) :
     this->registerProperty ("exponent", *light.exponent->value);
     this->registerProperty ("innercone", *light.innercone->value);
     this->registerProperty ("outercone", *light.outercone->value);
+    this->registerProperty ("controlpoint", *light.controlpoint->value);
 }
 
 bool CLight::isVisible () const {
@@ -96,6 +97,19 @@ glm::vec3 CLight::getWorldDirection () const {
     static const int fwd = static_cast<int> (envFloat ("WPE_LIGHT_FWD", 0));
     const glm::vec4 forward = fwd == 1 ? glm::vec4 (0, 1, 0, 0) : fwd == 2 ? glm::vec4 (0, 0, -1, 0) : glm::vec4 (1, 0, 0, 0);
     return glm::normalize (glm::vec3 (rot * forward));
+}
+
+glm::vec3 CLight::getWorldTubeEnd () const {
+    const glm::vec3 point = this->m_light.controlpoint->value->getVec3 ();
+    if (this->getScene ().getScene ().camera.projection.isPerspective) {
+	// all of the own matrix, scale and angles included: 3708206626's street lamps, still 6.8 -> 0.3 against WE
+	return glm::vec3 (this->worldMatrix (this->m_light) * glm::vec4 (point, 1.0f));
+    }
+    const auto resolved = this->resolveTransform (this->m_light);
+    const glm::vec2 flat = glm::vec2 (point) * glm::vec2 (resolved.scale);
+    const float c = glm::cos (resolved.angle), s = glm::sin (resolved.angle);
+    return this->getWorldOrigin ()
+	+ glm::vec3 (c * flat.x - s * flat.y, s * flat.x + c * flat.y, point.z * resolved.scale.z);
 }
 
 glm::vec3 CLight::getRadiance () const {

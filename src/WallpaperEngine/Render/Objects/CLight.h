@@ -27,6 +27,8 @@ public:
     [[nodiscard]] glm::vec3 getWorldOrigin () const;
     /** unit direction the light points along, world space (spot / directional) */
     [[nodiscard]] glm::vec3 getWorldDirection () const;
+    /** the far end of a tube light, world space */
+    [[nodiscard]] glm::vec3 getWorldTubeEnd () const;
     /** colour * intensity */
     [[nodiscard]] glm::vec3 getRadiance () const;
     [[nodiscard]] float getRadius () const;

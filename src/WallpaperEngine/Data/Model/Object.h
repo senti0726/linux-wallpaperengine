@@ -801,6 +801,8 @@ struct LightData {
     /** spot cone, degrees */
     UserSettingUniquePtr innercone;
     UserSettingUniquePtr outercone;
+    /** tube: the other end, in the light's own space */
+    UserSettingUniquePtr controlpoint;
     bool castshadow = false;
     /** directional shadows: how far from the camera each of the three cascades reaches */
     glm::vec3 cascades = { 2.0f, 8.0f, 50.0f };

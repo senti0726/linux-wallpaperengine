@@ -856,7 +856,7 @@ void CScene::updateCamera () {
 }
 
 void CScene::updateLights () {
-    // Point lights are fitted against Windows WE (3444010160). Spot, tube and directional follow WE's V1 template
+    // Point lights are fitted against Windows WE (3444010160), tube lights (3708206626). Spot and directional follow WE's V1 template
     // but are UNFITTED: no spot scene renders comparably yet. Experiment knob: WPE_LIGHT_CONE=full reads
     // innercone/outercone as full angles (halved) instead of half angles
     static const bool fullCone = [] {
@@ -891,7 +891,7 @@ void CScene::updateLights () {
 	    case Objects::CLight::Tube:
 		a.tubeColor[slot] = glm::vec4 (radiance, radius);
 		a.tubeOriginA[slot] = glm::vec4 (origin, exponent);
-		a.tubeOriginB[slot] = glm::vec4 (origin + light->getWorldDirection (), 0.0f);
+		a.tubeOriginB[slot] = glm::vec4 (light->getWorldTubeEnd (), 0.0f);
 		break;
 	    case Objects::CLight::Directional:
 		// ComputePBRLightShadowInfinite takes L = towards the light

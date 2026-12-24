@@ -134,6 +134,7 @@ private:
 	uint32_t frameCount = 0;
 	/** keyframes indexed [bone][frame] */
 	std::vector<std::vector<PuppetAnimationFrame>> tracks = {};
+	std::vector<Data::Model::AnimationEvent> events = {};
     };
 
     /** a puppet animation layer's own clock, moved by its script (WE's IAnimationLayer: play, pause, setFrame) */
@@ -143,6 +144,8 @@ private:
 	bool playing = true;
 	/** the frame it holds while paused or stopped */
 	float held = 0.0f;
+	/** the unwrapped frame whose events have fired */
+	float ticked = 0.0f;
     };
 
     struct PuppetLayer {
@@ -162,6 +165,8 @@ private:
     bool loadPuppetAnimationData (const std::vector<char>& data, size_t mdlsOffset);
     [[nodiscard]] std::vector<PuppetLayer> activePuppetLayers () const;
     void updatePuppetAnimation ();
+    /** reports the events the layers' animations passed since the last frame to the scripts */
+    void passPuppetEvents ();
     void posePuppet (const std::vector<PuppetLayer>& layers, float time, std::vector<GLfloat>& positions) const;
     [[nodiscard]] std::vector<glm::mat4> posePuppetBones (const std::vector<PuppetLayer>& layers, float time) const;
     [[nodiscard]] glm::vec2 computePuppetCanvasSize (const glm::vec2& size);

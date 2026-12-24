@@ -64,12 +64,16 @@ private:
     const std::vector<char>& m_data;
 };
 
+} // namespace
+
 /**
  * The events in the metadata after an animation's tracks: a count, then per event its time in seconds and a JSON text
  * {"frame":31,"name":"Look Left"}, not sorted. What stands before the count depends on the file's version, so find the
  * first text and step back over its time and the count
  */
-std::vector<AnimationEvent> readEvents (const std::vector<char>& data, const size_t from, const size_t to) {
+std::vector<AnimationEvent> WallpaperEngine::Render::Objects::readAnimationEvents (
+    const std::vector<char>& data, const size_t from, const size_t to
+) {
     std::vector<AnimationEvent> events;
     const std::string_view span (data.data () + from, std::min (to, data.size ()) - from);
     const size_t first = span.find ("{\"");
@@ -91,6 +95,7 @@ std::vector<AnimationEvent> readEvents (const std::vector<char>& data, const siz
     return events;
 }
 
+namespace {
 constexpr size_t MARKER_SIZE = 9;
 constexpr uint32_t FRAME_SIZE = sizeof (float) * 9;
 } // namespace
@@ -221,7 +226,7 @@ ModelSkeleton::load (const std::vector<char>& data, const size_t from, const std
 	    size_t at = in.cursor;
 	    const auto readLastEvents = [&] (const size_t from, const size_t to) {
 		if (!skeleton->m_animations.empty () && to > from) {
-		    skeleton->m_animations.back ().events = readEvents (data, from, to);
+		    skeleton->m_animations.back ().events = readAnimationEvents (data, from, to);
 		}
 	    };
 	    for (uint32_t index = 0; index < count; index++) {

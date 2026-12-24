@@ -1,6 +1,7 @@
 #include "CImage.h"
 
 #include "CRenderable.h"
+#include "ModelSkeleton.h"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <utility>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -958,6 +960,7 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 		}
 		this->m_puppetAnimations.push_back (std::move (animation));
 	    }
+	    const size_t metadata = cursor;
 
 	    // each record is followed by version-dependent metadata (35 zero bytes in
 	    // MDLA0006); step to the next byte where a whole record parses
@@ -970,6 +973,10 @@ bool CImage::loadPuppetAnimationData (const std::vector<char>& data, const size_
 		    throw std::runtime_error ("could not find the next animation record");
 		}
 		cursor = next;
+	    }
+	    if (consistent) {
+		this->m_puppetAnimations.back ().events
+		    = readAnimationEvents (data, metadata, index + 1 < animationCount ? cursor : sectionEnd);
 	    }
 	}
     } catch (const std::exception& ex) {
@@ -1073,6 +1080,8 @@ void CImage::setPuppetLayerFrame (const size_t index, const float frame) {
     } else {
 	clock.held = frame;
     }
+    // a jump passes no events
+    clock.ticked = frame;
 }
 
 void CImage::playPuppetLayer (const size_t index) {
@@ -1099,6 +1108,27 @@ void CImage::stopPuppetLayer (const size_t index) {
     this->pausePuppetLayer (index);
     if (index < this->m_puppetLayerClocks.size ()) {
 	this->m_puppetLayerClocks[index].held = 0.0f;
+	this->m_puppetLayerClocks[index].ticked = 0.0f;
+    }
+}
+
+void CImage::passPuppetEvents () {
+    const auto& layers = this->getImage ().animationLayers;
+    for (size_t index = 0; index < this->m_puppetLayerClocks.size (); index++) {
+	const auto* animation = this->puppetLayerAnimation (index);
+	// not from a hidden layer, as in a 3D model
+	if (animation == nullptr || animation->events.empty () || !layers[index]->visible->value->getBool ()) {
+	    continue;
+	}
+	const float frame = this->puppetLayerRawFrame (index);
+	const float before = std::exchange (this->m_puppetLayerClocks[index].ticked, frame);
+	const auto mode = animation->mode == "single" ? TimelineAnimation::Single
+	    : animation->mode == "mirror"	      ? TimelineAnimation::Mirror
+						      : TimelineAnimation::Loop;
+	// a "single" runs on past its end, so an event there is passed like any other
+	for (auto& event : crossedEvents (animation->events, before, frame, animation->frameCount, mode, false)) {
+	    this->getScene ().getScriptEngine ().queueAnimationEvent (this->getId (), std::move (event));
+	}
     }
 }
 
@@ -1107,6 +1137,8 @@ void CImage::updatePuppetAnimation () {
 	|| this->m_puppetVertexBones.empty ()) {
 	return;
     }
+
+    this->passPuppetEvents ();
 
     // g_Time: the scene clock, which --record steps exactly, so renders stay reproducible
     this->posePuppet (this->activePuppetLayers (), this->getScene ().getTime (), this->m_puppetSkinnedPositions);

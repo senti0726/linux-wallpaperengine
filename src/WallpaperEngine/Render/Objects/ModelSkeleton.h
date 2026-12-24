@@ -15,6 +15,9 @@
 #include "WallpaperEngine/Data/Model/Object.h"
 
 namespace WallpaperEngine::Render::Objects {
+/** the events stored after an animation's tracks in a .mdl, in the bytes [from, to); puppets have them too */
+std::vector<Data::Model::AnimationEvent> readAnimationEvents (const std::vector<char>& data, size_t from, size_t to);
+
 /**
  * The skeleton (MDLS) and animations (MDLA) of a 3D .mdl, posed by the object's "animationlayers".
  *

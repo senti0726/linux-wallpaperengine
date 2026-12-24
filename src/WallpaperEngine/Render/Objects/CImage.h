@@ -69,9 +69,9 @@ public:
 
     /**
      * A puppet attachment point (MDAT) at the current scene time, in the puppet's own space
-     * (centred, y up): position, and the bone's rotation away from its bind pose (radians)
+     * (centred, y up): the bone's pose times the point's own matrix
      */
-    [[nodiscard]] std::optional<std::pair<glm::vec2, float>> puppetAttachment (const std::string& name) const;
+    [[nodiscard]] std::optional<glm::mat4> puppetAttachment (const std::string& name) const;
     [[nodiscard]] const glm::vec3& getCompositeColor () const override;
 
     /**

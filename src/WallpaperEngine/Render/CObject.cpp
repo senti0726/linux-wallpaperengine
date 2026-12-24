@@ -21,12 +21,6 @@ using namespace WallpaperEngine::Render::Wallpapers;
 
 namespace {
 // angles are already in radians in scene.json — see CParticle.cpp
-glm::vec2 rotateVec2 (const glm::vec2& value, const float angle) {
-    const float cosAngle = std::cos (angle);
-    const float sinAngle = std::sin (angle);
-    return { value.x * cosAngle - value.y * sinAngle, value.x * sinAngle + value.y * cosAngle };
-}
-
 glm::vec3 nodeAngles (const Object& object) {
     if (object.is<Image> ()) {
 	return object.as<Image> ()->angles->value->getVec3 ();
@@ -147,16 +141,16 @@ CObject::ResolvedTransform CObject::resolveTransform (const Object& object) cons
     for (int i = count - 2; i >= 0; --i) {
 	ResolvedTransform local = localTransform (*chain[i]);
 	// "attachment": the parent puppet's MDAT point acts as one more parent between the puppet and
-	// the object: its origin is an offset from that point, turned with the bone. 3363252053's head
+	// the object, scale and turn included (WE FUN_140176de0 with FUN_140263490: parent * bone * point *
+	// child, the bind pose is not taken out). 3351179520's head grows with its bone. 3363252053's head
 	// (object 4350, origin +1297, +221 on bone 4) lands on the neck this way, as in WE; without the
 	// point it hung ~900 px to the right of her
 	if (chain[i]->attachment.has_value ()) {
 	    const auto* parent = dynamic_cast<const Objects::CImage*> (this->getScene ().getObject (chain[i]->parent.value ()));
 	    if (const auto point = parent != nullptr ? parent->puppetAttachment (*chain[i]->attachment) : std::nullopt) {
-		const glm::vec2 offset = rotateVec2 ({ local.origin.x, local.origin.y }, point->second);
-		local.origin.x = point->first.x + offset.x;
-		local.origin.y = point->first.y + offset.y;
-		local.angle += point->second;
+		resolved.origin += linear * glm::vec3 ((*point)[3]);
+		linear = linear * glm::mat3 (*point);
+		angleSum += std::atan2 ((*point)[0][1], (*point)[0][0]);
 	    }
 	}
 	// Compose parent chains as matrices (matching WE FUN_140176de0): multiplying scales and adding

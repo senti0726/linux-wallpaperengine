@@ -1215,22 +1215,19 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
     return world;
 }
 
-std::optional<std::pair<glm::vec2, float>> CImage::puppetAttachment (const std::string& name) const {
+std::optional<glm::mat4> CImage::puppetAttachment (const std::string& name) const {
     const auto it = this->m_puppetAttachments.find (name);
     if (it == this->m_puppetAttachments.end ()) {
 	return std::nullopt;
     }
 
     // a puppet without animations or a rest pose has no bones left (loadPuppetMesh drops them): bind pose
-    const glm::mat4 bind = it->second.bindWorld;
-    glm::mat4 world = bind;
+    glm::mat4 world = it->second.bindWorld;
     if (it->second.bone < this->m_puppetBones.size ()) {
 	world = this->posePuppetBones (this->activePuppetLayers (), this->getScene ().getTime ())[it->second.bone];
     }
 
-    const glm::mat4 point = world * it->second.local;
-    const float angle = std::atan2 (world[0][1], world[0][0]) - std::atan2 (bind[0][1], bind[0][0]);
-    return std::make_pair (glm::vec2 (point[3][0], point[3][1]), angle);
+    return world * it->second.local;
 }
 
 void CImage::posePuppet (const std::vector<PuppetLayer>& layers, const float time, std::vector<GLfloat>& positions) const {

@@ -1871,7 +1871,7 @@ void CImage::setupPasses () {
 	// TODO: PROPERLY CHECK IF THIS IS ALL THAT'S NEEDED
 	if (!writesToTarget && this->shouldRenderFinalPass (std::next (cur) == end)) {
 	    // where the final pass would land were it not the last (renderDependencyComposite)
-	    if (!isFirstPass && !meshPass) {
+	    if (!meshPass) {
 		this->m_finalOffscreenFBO = drawTo;
 	    }
 	    // TODO: PROPERLY CHECK EFFECT'S VISIBILITY AND TAKE IT INTO ACCOUNT
@@ -2172,19 +2172,26 @@ void CImage::renderDependencyComposite () {
     const BlendingMode blending = pass->getBlendingMode ();
     const bool lit = !this->m_lightPassMatrices.empty () && this->m_lightPassMatrices.size () == this->m_passes.size ();
     glm::mat4 litViewProjection (1.0f);
+    // a layer without effects draws its picture in its only pass, which is the copy when offscreen (3742497499's
+    // background, seen through its DREAMLIKE letters)
+    const bool lone = this->m_passes.size () == 1;
+    const glm::mat4& projection = lone ? this->m_modelViewProjectionCopy : this->m_modelViewProjectionPass;
+    const EffectMatrices& effect = lone ? this->m_effectCopy : this->m_effectPass;
 
     pass->setDestination (this->m_finalOffscreenFBO);
-    pass->setPosition (this->getPassSpacePosition ());
-    pass->setModelViewProjectionMatrix (&this->m_modelViewProjectionPass);
-    pass->setModelViewProjectionMatrixInverse (&this->m_modelViewProjectionPassInverse);
+    pass->setPosition (lone ? this->getCopySpacePosition () : this->getPassSpacePosition ());
+    pass->setModelViewProjectionMatrix (&projection);
+    pass->setModelViewProjectionMatrixInverse (
+	lone ? &this->m_modelViewProjectionCopyInverse : &this->m_modelViewProjectionPassInverse
+    );
     // the layer's buffers hold what the pass writes, as between effect passes
     pass->setBlendingMode (BlendingMode_Normal);
     if (lit) {
-	litViewProjection = this->m_modelViewProjectionPass * glm::inverse (this->m_lightModelCopy);
+	litViewProjection = projection * glm::inverse (this->m_lightModelCopy);
 	pass->setModelMatrix (&this->m_lightModelCopy);
 	pass->setViewProjectionMatrix (&litViewProjection);
     }
-    pass->setEffectMatrices (&this->m_effectPass.mvp, &this->m_effectPass.mvpInverse, &this->m_effectPass.model);
+    pass->setEffectMatrices (&effect.mvp, &effect.mvpInverse, &effect.model);
     glColorMask (true, true, true, true);
     pass->render ();
 

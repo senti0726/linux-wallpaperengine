@@ -142,7 +142,9 @@ private:
     struct TextureAnimationState {
 	uint32_t currentTexture = 0;
 	glm::vec2 translation = { 0.0f, 0.0f };
-	glm::vec4 rotation = { 0.0f, 0.0f, 0.0f, 0.0f };
+	// the whole texture: a puppet's mesh pass keeps its material's SPRITESHEET, but samples the one-frame
+	// buffer its effects wrote, and all zeros would put every UV on one texel (3674832813's dragon)
+	glm::vec4 rotation = { 1.0f, 0.0f, 0.0f, 1.0f };
     };
 
     static GLuint compileShader (const char* shader, GLuint type);

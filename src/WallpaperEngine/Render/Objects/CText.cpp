@@ -1119,7 +1119,18 @@ void CText::render () {
 	glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
 
-    if (m_effectLayer != nullptr) {
+    // while every effect is switched off (3684196773's clock, by script) WE draws the text straight onto the scene, so its
+    // alpha counts once and not three times
+    const bool effectVisible = m_effectLayer != nullptr
+	&& std::ranges::any_of (m_text.effectLayer->effects, [] (const auto& effect) {
+	       return effect->effect != nullptr && effect->visible->value->getBool ();
+	   });
+    if (m_effectLayer != nullptr && (effectVisible || feedsOthers)) {
+	if (m_programBlendMode != 0) {
+	    glDeleteProgram (m_program);
+	    m_program = 0;
+	    buildShader (0);
+	}
 	renderThroughEffects (
 	    glm::vec4 (glm::vec3 (color), color.a * alpha), shadowColor, shiftX, bufferToScreen, hidden
 	);

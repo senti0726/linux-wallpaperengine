@@ -90,6 +90,12 @@ public:
     LoadedModule* getRunningModule () const { return m_runningModule; }
     /** makes this script's layer the global thisLayer / thisObject, and the script the running one */
     void enterScript (LoadedModule& loaded);
+    /** calls a script's function, then the promise jobs it left */
+    JSValue invoke (JSValue function, JSValue self, int argc, JSValue* argv);
+    /** the class of thisScene / input / createScriptProperties ()'s object, to check what a method is called on */
+    JSClassID getSceneClassId () const;
+    JSClassID getInputClassId () const;
+    JSClassID getPropertiesCreatorClassId () const;
     /** logs the pending exception and clears it */
     void logException (const char* context) const;
     JSValue dynamicToJs (DynamicValue& value) const;
@@ -283,6 +289,16 @@ private:
     std::vector<ScriptEntry*> m_scriptOrder;
 
     LoadedModule* m_runningModule = nullptr;
+    /** gives the script that runs next its full time */
+    void startClock ();
+    /** QuickJS asks this now and then while a script runs: 1 stops the script */
+    int checkClock ();
+    /** the thread's CPU time when the running script was entered */
+    double m_scriptStart = 0.0;
+    /** runs what `await` and Promise.then left to do, unless a script is still running */
+    void runJobs ();
+    /** script calls inside each other: a script that creates a layer runs that layer's scripts */
+    int m_callDepth = 0;
 
     ScriptLayerHandle m_nextLayerId = 1;
     bool m_layerRegistryReady = false;

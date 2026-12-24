@@ -24,6 +24,7 @@ public:
 
     Render::Wallpapers::CScene& getScene () const { return m_scene; }
     JSValue getInstance () const { return m_instance; }
+    JSClassID getClassId () const { return m_classId; }
     ScriptEngine& getEngine () const { return m_engine; }
 
 private:

@@ -111,6 +111,12 @@ template <int components> auto vector_get (JSContext* ctx, JSValue source) -> de
 	JSValue z = JS_GetPropertyStr (ctx, source, "z");
 	JSValue w = JS_GetPropertyStr (ctx, source, "w");
 
+	ScopeGuard guard ([=] {
+	    for (const JSValue part : { x, y, z, w }) {
+		JS_FreeValue (ctx, part);
+	    }
+	});
+
 	if (!JS_IsNumber (x) || !JS_IsNumber (y)) {
 	    throw std::runtime_error ("Unsupported type conversion for VectorAdapter");
 	}
@@ -425,6 +431,18 @@ template JSValue vector_length<3> (JSContext* ctx, JSValueConst this_val, int ar
 template JSValue vector_length<4> (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
 
 template <int components>
+JSValue vector_length_sqr (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    JSClassID classId = 0;
+
+    auto* container = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (this_val, &classId));
+
+    VEC_MAGIC_CHECK_EXCEPTION (container, components);
+
+    const auto vector = vector_get<components> (container->value);
+    return JS_NewFloat64 (ctx, glm::dot (vector, vector));
+}
+
+template <int components>
 JSValue vector_constructor (JSContext* ctx, JSValueConst new_target, int argc, JSValueConst* argv, int magic) {
     auto it = vectorAdapterInstances<components>.find (magic);
 
@@ -549,13 +567,15 @@ template <int components> JSValue vector_add (JSContext* ctx, JSValueConst this_
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
     newContainer->value.update (
-	vector_get<components> (ctx, argv[0]) + vector_get<components> (container->value),
+	other + vector_get<components> (container->value),
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -577,6 +597,8 @@ JSValue vector_subtract (JSContext* ctx, JSValueConst this_val, int argc, JSValu
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
@@ -585,7 +607,7 @@ JSValue vector_subtract (JSContext* ctx, JSValueConst this_val, int argc, JSValu
     newContainer->value.update (
 	// a.subtract (b) is a - b (it was b - a: 3448290956's eyeballs, offset = value.subtract (parent.origin),
 	// landed 7650 px off the eye and were never seen)
-	vector_get<components> (container->value) - vector_get<components> (ctx, argv[0]),
+	vector_get<components> (container->value) - other,
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -607,13 +629,15 @@ JSValue vector_multiply (JSContext* ctx, JSValueConst this_val, int argc, JSValu
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
     newContainer->value.update (
-	vector_get<components> (ctx, argv[0]) * vector_get<components> (container->value),
+	other * vector_get<components> (container->value),
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -634,6 +658,8 @@ template <int components> JSValue vector_divide (JSContext* ctx, JSValueConst th
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
@@ -641,7 +667,7 @@ template <int components> JSValue vector_divide (JSContext* ctx, JSValueConst th
 
     newContainer->value.update (
 	// a.divide (b) is a / b, the same order as subtract
-	vector_get<components> (container->value) / vector_get<components> (ctx, argv[0]),
+	vector_get<components> (container->value) / other,
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -662,17 +688,9 @@ template <int components> JSValue vector_dot (JSContext* ctx, JSValueConst this_
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
-    JSValue newVector = container->adapter.instantiate ();
-    const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
-
-    VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
-
-    newContainer->value.update (
-	glm::dot (vector_get<components> (ctx, argv[0]), vector_get<components> (container->value)),
-	DynamicValue::UpdateSource::Initialization
+    return JS_NewFloat64 (
+	ctx, glm::dot (vector_get<components> (container->value), vector_get<components> (ctx, argv[0]))
     );
-
-    return newVector;
 }
 
 template JSValue vector_dot<2> (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv);
@@ -689,6 +707,8 @@ template <int components> JSValue vector_cross (JSContext* ctx, JSValueConst thi
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
@@ -696,7 +716,7 @@ template <int components> JSValue vector_cross (JSContext* ctx, JSValueConst thi
 
     newContainer->value.update (
 	// a.cross (b) is a x b, the same order as subtract and divide
-	glm::cross (vector_get<components> (container->value), vector_get<components> (ctx, argv[0])),
+	glm::cross (vector_get<components> (container->value), other),
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -723,6 +743,8 @@ template <int components> JSValue vector_mix (JSContext* ctx, JSValueConst this_
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
@@ -730,7 +752,7 @@ template <int components> JSValue vector_mix (JSContext* ctx, JSValueConst this_
 
     newContainer->value.update (
 	// a.mix (b, t) is mix (a, b, t), the same order as subtract and divide
-	glm::mix (vector_get<components> (container->value), vector_get<components> (ctx, argv[0]), amount),
+	glm::mix (vector_get<components> (container->value), other, amount),
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -751,13 +773,15 @@ template <int components> JSValue vector_min (JSContext* ctx, JSValueConst this_
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
     newContainer->value.update (
-	glm::min (vector_get<components> (ctx, argv[0]), vector_get<components> (container->value)),
+	glm::min (other, vector_get<components> (container->value)),
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -778,13 +802,15 @@ template <int components> JSValue vector_max (JSContext* ctx, JSValueConst this_
 
     VEC_MAGIC_CHECK_EXCEPTION (container, components);
 
+    // before the new vector: a bad argument throws, and nobody would free it
+    const auto other = vector_get<components> (ctx, argv[0]);
     JSValue newVector = container->adapter.instantiate ();
     const auto* newContainer = static_cast<VectorOpaqueContainer<components>*> (ObjectAdapter::opaqueOf (newVector, &classId));
 
     VEC_MAGIC_CHECK_EXCEPTION (newContainer, components);
 
     newContainer->value.update (
-	glm::max (vector_get<components> (ctx, argv[0]), vector_get<components> (container->value)),
+	glm::max (other, vector_get<components> (container->value)),
 	DynamicValue::UpdateSource::Initialization
     );
 
@@ -991,7 +1017,7 @@ VectorAdapter<components>::VectorAdapter (ScriptEngine& engine) :
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), m_prototype, "lengthSqr",
-	JS_NewCFunction (this->m_engine.getContext (), guarded<vector_length<components>>, "lengthSqr", 0), JS_PROP_ENUMERABLE
+	JS_NewCFunction (this->m_engine.getContext (), guarded<vector_length_sqr<components>>, "lengthSqr", 0), JS_PROP_ENUMERABLE
     );
     JS_DefinePropertyValueStr (
 	this->m_engine.getContext (), m_prototype, "normalize",

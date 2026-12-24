@@ -6,9 +6,17 @@
 
 using namespace WallpaperEngine::Scripting;
 
+// nullptr with a pending TypeError when a getter is called on something else than `input`
+static const InputObject* get_input (JSContext* ctx, JSValueConst this_val) {
+    const auto* engine = static_cast<ScriptEngine*> (JS_GetContextOpaque (ctx));
+    return static_cast<InputObject*> (JS_GetOpaque2 (ctx, this_val, engine->getInputClassId ()));
+}
+
 JSValue get_cursor_world_position (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    JSClassID classId;
-    auto* input = static_cast<InputObject*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* input = get_input (ctx, this_val);
+    if (input == nullptr) {
+	return JS_EXCEPTION;
+    }
 
     // the cursor in scene units, y up (origins' space): it was always (0, 0, 0), the bottom-left corner, so
     // 3448290956's cursor-following head, eyeballs and mouth posed for a cursor in the corner, not at rest
@@ -37,8 +45,10 @@ JSValue get_cursor_world_position (JSContext* ctx, JSValueConst this_val, int ar
 }
 
 JSValue get_cursor_screen_position (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    JSClassID classId;
-    auto* input = static_cast<InputObject*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* input = get_input (ctx, this_val);
+    if (input == nullptr) {
+	return JS_EXCEPTION;
+    }
     auto position = input->getScene ().getMousePositionNormalized ();
 
     JSValue result = input->getScene ().getScriptEngine ().getAdapters ().vec2->instantiate ();

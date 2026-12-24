@@ -94,7 +94,7 @@ public:
 
 	return result;
     }
-    template <typename T> [[nodiscard]] std::optional<T> optional (const std::string& key) const noexcept {
+    template <typename T> [[nodiscard]] std::optional<T> optional (const std::string& key) const {
 	auto base = this->base ();
 	const auto it = base.find (key);
 
@@ -102,17 +102,16 @@ public:
 	    return std::nullopt;
 	}
 
-	return *it;
-    }
-    template <typename T> [[nodiscard]] T optional (const std::string& key, T defaultValue) const noexcept {
-	auto base = this->base ();
-	const auto it = base.find (key);
-
-	if (it == base.end () || it->is_null ()) {
-	    return defaultValue;
+	// the wrong type counts as missing: one odd field of a wallpaper must not end the program
+	try {
+	    return static_cast<T> (*it);
+	} catch (const std::exception& e) {
+	    sLog.error ("Ignoring ", key, ": ", e.what ());
+	    return std::nullopt;
 	}
-
-	return (*it);
+    }
+    template <typename T> [[nodiscard]] T optional (const std::string& key, T defaultValue) const {
+	return this->optional<T> (key).value_or (std::move (defaultValue));
     }
     [[nodiscard]] UserSettingUniquePtr user (const std::string& key, const Properties& properties) const;
     template <typename T>

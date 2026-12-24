@@ -279,6 +279,10 @@ ScriptEngine::ScriptEngine (Wallpapers::CScene& scene, Media::MediaSource& media
 	sLog.exception ("ScriptEngine: Failed to create JS context");
     }
 
+    JS_SetContextOpaque (this->m_context, this);
+    // a guess at far more than a script needs, not measured. Past it a script gets an "out of memory" exception
+    JS_SetMemoryLimit (this->m_runtime, 256 * 1024 * 1024);
+
     this->m_globalThis = JS_GetGlobalObject (this->m_context);
 
     this->m_adapters = {
@@ -412,6 +416,82 @@ globalThis.__feedAudio = function (a16, a32, a64) {
 	logJSException (this->m_context, "audio-buffers");
     }
     JS_FreeValue (this->m_context, result);
+
+    this->startClock ();
+    JS_SetInterruptHandler (
+	this->m_runtime, [] (JSRuntime*, void* engine) { return static_cast<ScriptEngine*> (engine)->checkClock (); },
+	this
+    );
+}
+
+JSClassID ScriptEngine::getSceneClassId () const { return this->m_sceneObject->getClassId (); }
+
+JSClassID ScriptEngine::getInputClassId () const { return this->m_inputObject->getClassId (); }
+
+JSClassID ScriptEngine::getPropertiesCreatorClassId () const {
+    return this->m_scriptPropertiesObject->getCreatorClassId ();
+}
+
+/** what this thread computed so far: a stopped process, a suspended laptop or a busy machine don't count */
+static double threadSeconds () {
+    timespec now {};
+    clock_gettime (CLOCK_THREAD_CPUTIME_ID, &now);
+    return static_cast<double> (now.tv_sec) + static_cast<double> (now.tv_nsec) / 1e9;
+}
+
+void ScriptEngine::startClock () { this->m_scriptStart = threadSeconds (); }
+
+int ScriptEngine::checkClock () {
+    // a script that never returns stops the whole renderer, and only a kill would end it. Loading may build many
+    // layers, each with its textures and shaders
+    const double limit = this->m_starting || (this->m_runningModule != nullptr && this->m_runningModule->loading) ? 60.0 : 10.0;
+    if (threadSeconds () - this->m_scriptStart < limit) {
+	return 0;
+    }
+    const auto running = std::ranges::find_if (this->m_scriptOrder, [this] (const ScriptEntry* script) {
+	return &script->second == this->m_runningModule;
+    });
+    sLog.error (
+	"ScriptEngine [", running == this->m_scriptOrder.end () ? "?" : (*running)->first, "]: still running after ",
+	limit, " s, stopped for good"
+    );
+    if (running != this->m_scriptOrder.end ()) {
+	(*running)->second.retired = true;
+    }
+    this->startClock ();
+    return 1;
+}
+
+JSValue ScriptEngine::invoke (JSValue function, JSValue self, int argc, JSValue* argv) {
+    this->m_callDepth++;
+    JSValue result = JS_Call (this->m_context, function, self, argc, argv);
+    this->m_callDepth--;
+    this->runJobs ();
+    return result;
+}
+
+void ScriptEngine::runJobs () {
+    // `await` and Promise.then continue once the script's own call is over, as in a browser, not inside a nested one
+    if (this->m_callDepth > 0 || !JS_IsJobPending (this->m_runtime)) {
+	return;
+    }
+    // the caller still has to see its own exception
+    const bool threw = JS_HasException (this->m_context);
+    JSValue exception = threw ? JS_GetException (this->m_context) : JS_UNDEFINED;
+
+    this->m_callDepth++;
+    // a job can queue the next one for ever: the rest waits for the next call
+    for (int i = 0; i < 10000 && JS_IsJobPending (this->m_runtime); i++) {
+	JSContext* ctx = nullptr;
+	if (JS_ExecutePendingJob (this->m_runtime, &ctx) < 0) {
+	    logJSException (this->m_context, "promise");
+	}
+    }
+    this->m_callDepth--;
+
+    if (threw) {
+	JS_Throw (this->m_context, exception);
+    }
 }
 
 void ScriptEngine::feedAudio () {
@@ -886,7 +966,7 @@ JSValue ScriptEngine::call (JSValue module, int argc, JSValue argv[], const char
 	return JS_UNDEFINED;
     }
 
-    return JS_Call (this->m_context, function, module, argc, argv);
+    return this->invoke (function, module, argc, argv);
 }
 
 void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentValue, ScriptableObject& object) {
@@ -906,6 +986,8 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
     if (it != this->m_scriptModules.end ()) {
 	return;
     }
+
+    this->startClock ();
 
     // store it first and mark it running while it loads: its top level runs createScriptProperties ()...finish (),
     // which binds to the running module's values. Marked after the load, every script's properties were the
@@ -999,7 +1081,10 @@ void ScriptEngine::queueScript (const std::string& key, DynamicValue& currentVal
 	logJSException (this->m_context, key.c_str ());
     } else {
 	auto* definition = static_cast<JSModuleDef*> (JS_VALUE_GET_PTR (compiled));
+	this->m_callDepth++;
 	JSValue evaluated = JS_EvalFunction (this->m_context, compiled);
+	this->m_callDepth--;
+	this->runJobs ();
 
 	if (JS_IsException (evaluated)) {
 	    logJSException (this->m_context, key.c_str ());
@@ -1080,6 +1165,7 @@ bool ScriptEngine::runsBefore (std::size_t placeA, std::string_view x, std::size
 
 void ScriptEngine::enterScript (LoadedModule& loaded) {
     this->m_runningModule = &loaded;
+    this->startClock ();
     JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", JS_DupValue (this->m_context, loaded.layer));
     JS_SetPropertyStr (
 	this->m_context, this->m_globalThis, "thisObject",
@@ -1126,6 +1212,8 @@ void ScriptEngine::startScripts (const std::vector<std::string>& keys) {
     });
     forEachNew ([this] (ScriptEntry& script) { this->notifyMediaStatus (script); });
 
+    this->m_runningModule = nullptr;
+    this->startClock ();
     this->feedAudio ();
     forEachNew ([this] (ScriptEntry& script) { this->updateScript (script.first, script.second); });
 
@@ -1249,6 +1337,7 @@ void ScriptEngine::buildLayer (const std::function<void ()>& build) {
     auto pending = std::move (this->m_pendingScripts);
     auto initQueue = std::move (this->m_initQueue);
     auto* running = this->m_runningModule;
+    const double scriptStart = this->m_scriptStart;
     JSValue layer = JS_GetPropertyStr (this->m_context, this->m_globalThis, "thisLayer");
     JSValue object = JS_GetPropertyStr (this->m_context, this->m_globalThis, "thisObject");
 
@@ -1278,6 +1367,8 @@ void ScriptEngine::buildLayer (const std::function<void ()>& build) {
     this->m_pendingScripts = std::move (pending);
     this->m_initQueue = std::move (initQueue);
     this->m_runningModule = running;
+    // the time in here counts for the script that made the layer: else one creating layers for ever never runs out
+    this->m_scriptStart = scriptStart;
     JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisLayer", layer);
     JS_SetPropertyStr (this->m_context, this->m_globalThis, "thisObject", object);
 }
@@ -1373,6 +1464,10 @@ std::vector<std::string> ScriptEngine::loadPendingModules () {
 }
 
 void ScriptEngine::tick () {
+    // no script yet: the last frame's must not pay for what runs before the first one
+    this->m_runningModule = nullptr;
+    this->startClock ();
+
     // run intervals
     this->m_engineObject->tick ();
 

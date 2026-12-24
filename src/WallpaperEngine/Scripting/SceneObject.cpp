@@ -18,9 +18,11 @@
 
 using namespace WallpaperEngine::Scripting;
 
-SceneObject* get_opaque (JSValueConst this_val) {
-    JSClassID classId;
-    return static_cast<SceneObject*> (JS_GetAnyOpaque (this_val, &classId));
+// the scene a method was called on; nullptr with a pending TypeError for anything else (`const f = thisScene.getLayer;
+// f ("x")`, `.call ([1, 2])`), whose own data must not be read as a SceneObject
+static SceneObject* get_opaque (JSContext* ctx, JSValueConst this_val) {
+    const auto* engine = static_cast<ScriptEngine*> (JS_GetContextOpaque (ctx));
+    return static_cast<SceneObject*> (JS_GetOpaque2 (ctx, this_val, engine->getSceneClassId ()));
 }
 
 // thisScene's plain properties (WE's ISceneProperties) and the scene setting behind each
@@ -74,7 +76,10 @@ WallpaperEngine::Scripting::scriptedSceneSettings (const WallpaperEngine::Render
 }
 
 JSValue scene_get_property (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
-    auto* container = get_opaque (this_val);
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     const auto& property = SCENE_PROPERTIES[magic];
     auto& value = property.value (container->getScene ().getScene ());
 
@@ -91,7 +96,10 @@ JSValue scene_get_property (JSContext* ctx, JSValueConst this_val, int argc, JSV
 JSValue scene_set_property (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic) {
     using WallpaperEngine::Data::Model::DynamicValue;
 
-    auto* container = get_opaque (this_val);
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     const auto& property = SCENE_PROPERTIES[magic];
     auto& value = property.value (container->getScene ().getScene ());
     double number = 0.0;
@@ -111,7 +119,10 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
 	return JS_ThrowTypeError (ctx, "%s: bad call (fork)", __func__);
     }
 
-    auto* container = get_opaque (this_val);
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
 
     JSValue layer = argv[0];
 
@@ -172,7 +183,10 @@ JSValue get_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst
 
 // thisScene.getAnimation (name): the first layer's timeline with that name (3444535389's "ckk")
 JSValue get_animation (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     const char* name = argc > 0 ? JS_ToCString (ctx, argv[0]) : nullptr;
     JSValue result = JS_NULL;
 
@@ -191,7 +205,10 @@ JSValue get_animation (JSContext* ctx, JSValueConst this_val, int argc, JSValueC
 
 // thisScene.enumerateLayers (): every layer in draw order. getLayerIndex (layer): its place in that list
 JSValue enumerate_layers (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto* container = get_opaque (this_val);
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     JSValue result = JS_NewArray (ctx);
     uint32_t index = 0;
 
@@ -208,9 +225,13 @@ JSValue enumerate_layers (JSContext* ctx, JSValueConst this_val, int argc, JSVal
 }
 
 JSValue get_layer_count (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     int32_t count = 0;
 
-    for (auto object : get_opaque (this_val)->getScene ().getObjectsByRenderOrder ()) {
+    for (auto object : container->getScene ().getObjectsByRenderOrder ()) {
 	count += object->is<ScriptableObject> () ? 1 : 0;
     }
 
@@ -248,14 +269,24 @@ static int layer_index (SceneObject* container, const WallpaperEngine::Scripting
 }
 
 JSValue get_layer_index (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     const auto* layer = argc > 0 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
-    return JS_NewInt32 (ctx, layer_index (get_opaque (this_val), layer));
+    return JS_NewInt32 (ctx, layer_index (container, layer));
 }
 
 // a createLayer () configuration as scene.json data: vectors become "x y z" strings, asset handles their path.
 // Angles in a vector are a layer's own (degrees), the scene's are radians
-static WallpaperEngine::Data::JSON::JSON layer_config (JSContext* ctx, JSValueConst value, const std::string& key, int depth) {
+// `budget` is how many more values may be read: `new Array (2e9)` or an array of arrays of itself has no end here
+static WallpaperEngine::Data::JSON::JSON
+layer_config (JSContext* ctx, JSValueConst value, const std::string& key, int depth, int& budget) {
     using WallpaperEngine::Data::JSON::JSON;
+
+    if (--budget < 0) {
+	return nullptr;
+    }
 
     if (JS_IsBool (value)) {
 	return JS_ToBool (ctx, value) != 0;
@@ -287,9 +318,9 @@ static WallpaperEngine::Data::JSON::JSON layer_config (JSContext* ctx, JSValueCo
 	int32_t count = 0;
 	JS_ToInt32 (ctx, &count, length);
 	JS_FreeValue (ctx, length);
-	for (int32_t i = 0; i < count; i++) {
+	for (int32_t i = 0; i < count && budget > 0; i++) {
 	    JSValue entry = JS_GetPropertyUint32 (ctx, value, static_cast<uint32_t> (i));
-	    result.push_back (layer_config (ctx, entry, "", depth + 1));
+	    result.push_back (layer_config (ctx, entry, "", depth + 1, budget));
 	    JS_FreeValue (ctx, entry);
 	}
 	return result;
@@ -316,7 +347,7 @@ static WallpaperEngine::Data::JSON::JSON layer_config (JSContext* ctx, JSValueCo
 
     JSValue path = JS_GetPropertyStr (ctx, value, "file");
     const bool asset = JS_IsString (path) && key != "effects" && depth <= 1;
-    JSON result = asset ? layer_config (ctx, path, "", depth + 1) : JSON::object ();
+    JSON result = asset ? layer_config (ctx, path, "", depth + 1, budget) : JSON::object ();
     JS_FreeValue (ctx, path);
     if (asset) {
 	return result;
@@ -325,11 +356,11 @@ static WallpaperEngine::Data::JSON::JSON layer_config (JSContext* ctx, JSValueCo
     JSPropertyEnum* properties = nullptr;
     uint32_t count = 0;
     if (JS_GetOwnPropertyNames (ctx, &properties, &count, value, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
-	for (uint32_t i = 0; i < count; i++) {
+	for (uint32_t i = 0; i < count && budget > 0; i++) {
 	    const char* name = JS_AtomToCString (ctx, properties[i].atom);
 	    JSValue entry = JS_GetProperty (ctx, value, properties[i].atom);
 	    if (name != nullptr) {
-		if (JSON converted = layer_config (ctx, entry, name, depth + 1); !converted.is_null ()) {
+		if (JSON converted = layer_config (ctx, entry, name, depth + 1, budget); !converted.is_null ()) {
 		    result[name] = std::move (converted);
 		}
 	    }
@@ -373,8 +404,15 @@ static std::string script_asset (SceneObject* container, const std::string& path
 JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     using WallpaperEngine::Data::JSON::JSON;
 
-    auto* container = get_opaque (this_val);
-    JSON config = argc > 0 ? layer_config (ctx, argv[0], "", 0) : JSON ();
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
+    int budget = 100000;
+    JSON config = argc > 0 ? layer_config (ctx, argv[0], "", 0, budget) : JSON ();
+    if (budget <= 0) {
+	return JS_ThrowRangeError (ctx, "createLayer: the configuration is too big");
+    }
 
     if (config.is_null ()) {
 	config = "models/util/solidlayer.json";
@@ -428,26 +466,37 @@ JSValue create_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueCo
 }
 
 JSValue sort_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     int32_t index = 0;
     const auto* layer = argc > 1 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
     if (layer == nullptr || JS_ToInt32 (ctx, &index, argv[1]) != 0) {
 	return JS_FALSE;
     }
-    return JS_NewBool (ctx, get_opaque (this_val)->getScene ().sortLayer (*layer, index));
+    return JS_NewBool (ctx, container->getScene ().sortLayer (*layer, index));
 }
 
 JSValue destroy_layer (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
     const auto* layer = argc > 0 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
     if (layer == nullptr) {
 	return JS_FALSE;
     }
-    get_opaque (this_val)->getScene ().destroyLayer (*layer);
+    container->getScene ().destroyLayer (*layer);
     return JS_TRUE;
 }
 
 // thisScene.getInitialLayerConfig (layer): its scene.json entry, which scripts hand back to createLayer (3047405322's
 // player bars)
 JSValue get_initial_layer_config (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
+    if (get_opaque (ctx, this_val) == nullptr) {
+	return JS_EXCEPTION;
+    }
     const auto* layer = argc > 0 ? resolve_layer (ctx, this_val, argv[0]) : nullptr;
     if (layer == nullptr || layer->getObject ().initialConfig.empty ()) {
 	return JS_NULL;
@@ -464,7 +513,11 @@ JSValue get_initial_layer_config (JSContext* ctx, JSValueConst this_val, int arg
 // thisScene.getCameraTransforms / setCameraTransforms: the static camera {eye, center, up, zoom} as a plain object. The
 // Workshop's "3D Camera" script (3047596375) moves it every frame. A flat scene only uses the zoom: its eye is ignored
 JSValue get_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    auto& scene = get_opaque (this_val)->getScene ();
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
+    auto& scene = container->getScene ();
     const auto& camera = scene.getCamera ();
     const auto vector = [&] (const glm::vec3& v) {
 	JSValue result = scene.getScriptEngine ().getAdapters ().vec3->instantiate ();
@@ -488,7 +541,11 @@ JSValue set_camera_transforms (JSContext* ctx, JSValueConst this_val, int argc, 
 	return JS_FALSE;
     }
 
-    auto& scene = get_opaque (this_val)->getScene ();
+    auto* container = get_opaque (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
+    auto& scene = container->getScene ();
     auto view = scene.getCamera ().getStaticView ();
     // a part that is missing or not a finite number keeps its value
     const auto number = [&] (JSValueConst object, const char* name, float& out) {

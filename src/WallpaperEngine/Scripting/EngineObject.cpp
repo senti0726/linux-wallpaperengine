@@ -403,7 +403,7 @@ void EngineObject::runTimers (std::map<uint32_t, Timeout>& timers, bool repeat) 
 	    this->m_engine.enterScript (*script);
 	}
 
-	JSValue result = JS_Call (ctx, callback, JS_NULL, 0, nullptr);
+	JSValue result = this->m_engine.invoke (callback, JS_NULL, 0, nullptr);
 	if (JS_IsException (result)) {
 	    // once per script, as for update ()
 	    if (script == nullptr || !std::exchange (script->timerFailed, true)) {

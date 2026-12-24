@@ -80,12 +80,20 @@ int scriptproperties_property_set (
     return -1;
 }
 
+// nullptr with a pending TypeError when a method is called on something else than createScriptProperties ()'s object
+static const OpaqueScriptProperties* get_creator (JSContext* ctx, JSValueConst this_val) {
+    const auto* engine = static_cast<ScriptEngine*> (JS_GetContextOpaque (ctx));
+    return static_cast<OpaqueScriptProperties*> (JS_GetOpaque2 (ctx, this_val, engine->getPropertiesCreatorClassId ()));
+}
+
 JSValue scriptpropertiescreator_add (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
     // the scene's values are in the DynamicValue; only the default is kept, a combo without one starts on its
     // first option
-    JSClassID classId = 0;
-    const auto container = static_cast<OpaqueScriptProperties*> (JS_GetAnyOpaque (this_val, &classId));
-    if (container != nullptr && argc > 0 && JS_IsObject (argv[0])) {
+    const auto* container = get_creator (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
+    if (argc > 0 && JS_IsObject (argv[0])) {
 	JSValue value = JS_GetPropertyStr (ctx, argv[0], "value");
 	if (JSValue options = JS_GetPropertyStr (ctx, argv[0], "options"); JS_IsUndefined (value) && JS_IsObject (options)) {
 	    JSValue first = JS_GetPropertyUint32 (ctx, options, 0);
@@ -111,8 +119,10 @@ JSValue scriptpropertiescreator_add (JSContext* ctx, JSValueConst this_val, int 
 }
 
 JSValue scriptpropertiescreator_finish (JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv) {
-    JSClassID classId = 0;
-    const auto container = static_cast<OpaqueScriptProperties*> (JS_GetAnyOpaque (this_val, &classId));
+    const auto* container = get_creator (ctx, this_val);
+    if (container == nullptr) {
+	return JS_EXCEPTION;
+    }
 
     // get all the properties and set the right values
     const auto* module = container->object.getEngine ().getRunningModule ();

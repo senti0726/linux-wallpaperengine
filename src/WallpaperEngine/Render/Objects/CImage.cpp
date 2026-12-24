@@ -1010,11 +1010,8 @@ std::vector<CImage::PuppetLayer> CImage::activePuppetLayers () const {
 	layers.push_back ({
 	    .animation = animation,
 	    .rate = layer->rate->value->getFloat (),
-	    // an additive layer may add more than its change (3842265910: 1.3)
-	    .weight = std::clamp (
-		layer->blend->value->getFloat (), 0.0f,
-		layer->additive->value->getBool () ? std::numeric_limits<float>::max () : 1.0f
-	    ),
+	    // no upper limit: above 1 the layer overshoots its pose (3842265910 and 3746422401: 1.3)
+	    .weight = std::max (layer->blend->value->getFloat (), 0.0f),
 	    .additive = layer->additive->value->getBool (),
 	    .clock = index < this->m_puppetLayerClocks.size () ? this->m_puppetLayerClocks[index] : PuppetLayerClock {},
 	});
@@ -1209,7 +1206,7 @@ std::vector<glm::mat4> CImage::posePuppetBones (const std::vector<PuppetLayer>& 
 		const glm::mat4 delta = glm::inverse (this->m_puppetBones[bone].restLocal) * sampled;
 		local = local * (layer.weight == 1.0f ? delta : glm::mat4 (1.0f) + layer.weight * (delta - glm::mat4 (1.0f)));
 	    } else {
-		local = layer.weight >= 1.0f ? sampled : local + layer.weight * (sampled - local);
+		local = layer.weight == 1.0f ? sampled : local + layer.weight * (sampled - local);
 	    }
 	}
 

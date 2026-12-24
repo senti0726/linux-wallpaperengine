@@ -2475,6 +2475,11 @@ void CParticle::setupPass () {
     m_passOverride->combos["THICKFORMAT"] = 1;
     if (m_useRopeRenderer) {
 	m_passOverride->shaderOverride = "genericropeparticle";
+	// see ShaderUnit::preprocess; the flat camera's eye is a stand-in, so flat scenes keep the view direction
+	const bool perspective = getScene ().getScene ().camera.projection.isPerspective || (m_particle.flags & 4) != 0;
+	if (perspective && m_particle.renderers[0].orientation == ParticleRenderer::Orientation::Screen) {
+	    m_passOverride->combos["ROPE_FROM_EYE"] = 1;
+	}
     }
     if (m_spritesheetFrames > 0) {
 	m_passOverride->combos["SPRITESHEET"] = 1;

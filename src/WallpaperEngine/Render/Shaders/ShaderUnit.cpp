@@ -121,6 +121,26 @@ void ShaderUnit::preprocess () {
 	static const std::regex input (R"(\binput\b)");
 	this->m_preprocessed = std::regex_replace (this->m_preprocessed, input, "input_");
     }
+    // genericropeparticle.vert without a geometry shader (WE draws ropes with one): a missing bracket moves the rope
+    // half its width aside and by (-1, -1, -1), one pixel in a flat scene but a whole unit in a 3D one (3696819731's
+    // wing trails flew above the plane). ROPE_FROM_EYE faces each piece to the eye, as the geometry shader does
+    const auto swap = [this] (const std::string_view line, const std::string_view with) {
+	if (const auto at = this->m_preprocessed.find (line); at != std::string::npos) {
+	    this->m_preprocessed.replace (at, line.length (), with);
+	}
+    };
+    if (this->m_type == GLSLContext::UnitType_Vertex && this->m_file.find ("genericropeparticle") != std::string::npos) {
+	swap ("position += right * uvs.x * 2.0 - 1.0;", "position += right * (uvs.x * 2.0 - 1.0);");
+	swap (
+	    // with its tab: the include has the same line, commented out
+	    "\tvec3 eyeDirection = mul(g_OrientationForward, CAST3X3(g_ModelMatrixInverse));",
+	    "\n#if ROPE_FROM_EYE\n"
+	    "vec3 eyeDirection = normalize(mul(vec4(g_EyePosition, 1.0), g_ModelMatrixInverse).xyz - (startPosition + endPosition) * 0.5);\n"
+	    "#else\n"
+	    "vec3 eyeDirection = mul(g_OrientationForward, CAST3X3(g_ModelMatrixInverse));\n"
+	    "#endif\n"
+	);
+    }
 }
 
 void ShaderUnit::preprocessVariables () {

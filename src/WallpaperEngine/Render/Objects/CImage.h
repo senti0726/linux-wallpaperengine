@@ -90,6 +90,9 @@ protected:
     void routePasses ();
     /** routes again when a script or user property changed the layer's or an effect's visibility */
     void refreshRouting ();
+
+    /** its own visible, and for a layer others sample its parents' too: when false it only feeds those layers */
+    [[nodiscard]] bool isShown () const;
     /** runs a hidden layer's passes into its composite target for the objects that depend on it */
     void renderHiddenDependency ();
     void renderDependencyComposite ();

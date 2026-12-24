@@ -618,7 +618,8 @@ std::vector<CObject*> CScene::getFrameDrawOrder () const {
 	    isTransparent = coversScreen || image.model->passthrough
 		|| (blending != BlendingMode_Normal && blending != BlendingMode_AlphaToCoverage);
 	    // only drawn offscreen, for the layers that sample it: has to come before them
-	    if (!image.visible->value->getBool () && this->isDependency (cur->getId ())) {
+	    if (this->isDependency (cur->getId ())
+		&& (!image.visible->value->getBool () || this->isHiddenByParent (*cur))) {
 		isTransparent = false;
 	    }
 	} else if (cur->is<Objects::CModel> ()) {
@@ -1065,8 +1066,9 @@ void CScene::renderFrame (const glm::ivec4& viewport) {
 	if (std::ranges::find (debug.skipObjects, cur->getId ()) != debug.skipObjects.end ()) {
 	    continue;
 	}
-	// a hidden text still feeds the layers that sample it
-	if (this->isHiddenByParent (*cur) && !(cur->is<Objects::CText> () && this->isDependency (cur->getId ()))) {
+	// a hidden text or image still feeds the layers that sample it (3761619125's skirt and shoulders)
+	if (this->isHiddenByParent (*cur)
+	    && !((cur->is<Objects::CText> () || cur->is<Objects::CImage> ()) && this->isDependency (cur->getId ()))) {
 	    continue;
 	}
 	if (this->isFilteredOut (cur->getObject ())) {

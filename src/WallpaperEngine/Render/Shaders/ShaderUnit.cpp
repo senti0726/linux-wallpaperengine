@@ -831,13 +831,17 @@ void ShaderUnit::parseParameterConfiguration (
 
     Variables::ShaderVariable* parameter = nullptr;
 
+    // a vector's default can be a plain number: 3370055069's "pos" is a vec2 with 0, and the layer failed to load
+    const auto vectorDefault = [&defvalue] {
+	return defvalue->is_string () ? defvalue->get<std::string> () : defvalue->dump ();
+    };
+
     if (type == "vec4") {
-	parameter
-	    = new Variables::ShaderVariableVector4 (VectorBuilder::parse<glm::vec4> (defvalue->get<std::string> ()));
+	parameter = new Variables::ShaderVariableVector4 (VectorBuilder::parse<glm::vec4> (vectorDefault ()));
     } else if (type == "vec3") {
-	parameter = new Variables::ShaderVariableVector3 (VectorBuilder::parse<glm::vec3> (*defvalue));
+	parameter = new Variables::ShaderVariableVector3 (VectorBuilder::parse<glm::vec3> (vectorDefault ()));
     } else if (type == "vec2") {
-	parameter = new Variables::ShaderVariableVector2 (VectorBuilder::parse<glm::vec2> (*defvalue));
+	parameter = new Variables::ShaderVariableVector2 (VectorBuilder::parse<glm::vec2> (vectorDefault ()));
     } else if (type == "float") {
 	if (defvalue->is_string ()) {
 	    parameter = new Variables::ShaderVariableFloat (std::strtof (defvalue->get<std::string> ().c_str (), nullptr));

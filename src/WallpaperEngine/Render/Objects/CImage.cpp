@@ -1717,7 +1717,7 @@ void CImage::setup () {
 
 void CImage::routePasses () {
     this->m_passes.clear ();
-    this->m_routedVisible = this->getImage ().visible->value->getBool ();
+    this->m_routedVisible = this->isShown ();
 
     for (auto& entry : this->m_allPasses) {
 	entry.routed = entry.visible == nullptr || entry.visible->getBool ();
@@ -1755,7 +1755,7 @@ void CImage::routePasses () {
 }
 
 void CImage::refreshRouting () {
-    bool changed = this->m_routedVisible != this->getImage ().visible->value->getBool ();
+    bool changed = this->m_routedVisible != this->isShown ();
 
     for (const auto& entry : this->m_allPasses) {
 	changed |= entry.visible != nullptr && entry.routed != entry.visible->getBool ();
@@ -1919,7 +1919,7 @@ void CImage::setupPasses () {
 }
 
 bool CImage::shouldRenderFinalPass (bool isLastPass) const {
-    if (!isLastPass || !this->getImage ().visible->value->getBool ()) {
+    if (!isLastPass || !this->isShown ()) {
 	return false;
     }
     // a passthrough layer with no effect shown only fills its composite for the layers that depend on it
@@ -1984,7 +1984,7 @@ void CImage::render () {
 	return;
     }
 
-    if (!this->getImage ().visible->value->getBool ()) {
+    if (!this->isShown ()) {
 	// a hidden layer another object lists in "dependencies" still feeds that object's shaders
 	if (this->getScene ().isDependency (this->getId ())) {
 	    this->renderHiddenDependency ();
@@ -2095,6 +2095,12 @@ void CImage::resizeLayer (const glm::vec2& size) {
 	const glm::uvec2 real = base == nullptr ? glm::uvec2 (size) : FBOProvider::sizeFor (*base, size);
 	fbo->resize (std::max (1u, real.x), std::max (1u, real.y));
     }
+}
+
+bool CImage::isShown () const {
+    // the scene skips a layer under a hidden parent, unless another one samples it
+    return this->getImage ().visible->value->getBool ()
+	&& !(this->getScene ().isDependency (this->getId ()) && this->getScene ().isHiddenByParent (*this));
 }
 
 bool CImage::drawsChildren () const {

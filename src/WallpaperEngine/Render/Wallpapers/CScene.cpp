@@ -216,6 +216,7 @@ CScene::CScene (
 	strength = JSON { { "value", strengthValue.getFloat () }, { "script", *strengthValue.getScriptSource () } };
     }
 
+    const glm::vec3 tint = this->getScene ().camera.bloom.tint;
     const JSON bloom
 	= { { "image", "models/wpenginelinux.json" },
 	    { "name", "bloomimagewpenginelinux" },
@@ -237,6 +238,10 @@ CScene::CScene (
 			JSON::array (
 			    { { { "constantshadervalues",
 				  { { "bloomstrength", strength },
+				    // only the first pass reads it: 3659880761's glow is blue
+				    { "bloomtint",
+				      std::to_string (tint.r) + " " + std::to_string (tint.g) + " "
+					  + std::to_string (tint.b) },
 				    { "bloomthreshold",
 				      this->getScene ().camera.bloom.threshold->value->getFloat () } } } },
 			      { { "constantshadervalues",

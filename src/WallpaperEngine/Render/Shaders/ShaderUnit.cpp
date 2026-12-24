@@ -26,6 +26,8 @@
 
 #define SHADER_HEADER(filename)                                                                                        \
     "#version 330\n"                                                                                                   \
+    /* HLSL lets a float be swizzled (g.xxxx), GLSL only with this */                                                  \
+    "#extension GL_ARB_shading_language_420pack : enable\n"                                                            \
     "// ======================================================\n"                                                      \
     "// Processed shader "                                                                                             \
 	+ filename                                                                                                     \

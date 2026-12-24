@@ -34,6 +34,17 @@ public:
     std::shared_ptr<const TextureProvider> resolve (const std::string& filename);
 
     /**
+     * The picture or video a user picked for a material slot, cut to the shape of the slot's own texture
+     *
+     * @param project the wallpaper the property belongs to
+     * @param property the "scenetexture" property's name
+     * @param own the texture the material itself has in that slot
+     * @return nullptr when nothing is picked or the file can't be used: the slot keeps its own texture
+     */
+    std::shared_ptr<const TextureProvider>
+    resolveUser (const Data::Model::Project& project, const std::string& property, const TextureProvider& own);
+
+    /**
      * Registers a texture in the cache
      *
      * @param name

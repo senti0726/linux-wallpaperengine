@@ -62,6 +62,12 @@ std::shared_ptr<const TextureProvider> RenderContext::resolveTexture (const std:
     return this->m_textureCache->resolve (name);
 }
 
+std::shared_ptr<const TextureProvider> RenderContext::resolveUserTexture (
+    const Data::Model::Project& project, const std::string& property, const TextureProvider& own
+) const {
+    return this->m_textureCache->resolveUser (project, property, own);
+}
+
 const std::map<std::string, std::shared_ptr<CWallpaper>>& RenderContext::getWallpapers () const {
     return this->m_wallpapers;
 }

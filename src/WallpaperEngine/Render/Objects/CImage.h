@@ -224,6 +224,8 @@ private:
     GLuint m_puppetTexCoord = GL_NONE;
     GLuint m_puppetIndices = GL_NONE;
     GLsizei m_puppetIndexCount = 0;
+    /** size of the material's texture when a user's picture took its place */
+    std::optional<glm::vec2> m_replacedTextureSize = std::nullopt;
     bool m_hasPuppetMesh = false;
     /**
      * A puppet with effects runs them on its texture (the sprite atlas the effects' masks are painted

@@ -1,5 +1,6 @@
 #include "GLPlayer.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "WallpaperEngine/Logging/Log.h"
@@ -80,6 +81,14 @@ void GLPlayer::clearUntimed () {
     }
 
     this->m_untimed = false;
+}
+
+void GLPlayer::setCropAspect (double aspect) {
+    if (this->m_handle) {
+	sLog.exception ("Cannot set the crop after playback has started");
+    }
+
+    this->m_cropAspect = aspect;
 }
 
 void GLPlayer::setMuted () {
@@ -254,6 +263,14 @@ void GLPlayer::handleEvent (const mpv_event* event) const {
 	return;
     }
 
+    if (this->m_cropAspect > 0.0 && width > 0 && height > 0) {
+	if (static_cast<double> (width) / static_cast<double> (height) <= this->m_cropAspect) {
+	    height = std::max<int64_t> (1, static_cast<int64_t> (width / this->m_cropAspect));
+	} else {
+	    width = std::max<int64_t> (1, static_cast<int64_t> (height * this->m_cropAspect));
+	}
+    }
+
     this->m_width = width;
     this->m_height = height;
     // reconfigure the texture
@@ -349,6 +366,12 @@ void GLPlayer::init () {
     mpv_set_option_string (this->m_handle, "vo", "libmpv");
     mpv_set_option_string (this->m_handle, "profile", "fast");
     mpv_set_option_string (this->m_handle, "untimed", this->m_untimed ? "yes" : "no");
+
+    // the output has the cut's shape (handleEvent), and panscan fills it instead of adding bars
+    if (this->m_cropAspect > 0.0) {
+	mpv_set_option_string (this->m_handle, "panscan", "1.0");
+	mpv_set_option_string (this->m_handle, "background", "none");
+    }
 
     if (mpv_initialize (this->m_handle) < 0) {
 	sLog.exception ("Could not initialize mpv context");

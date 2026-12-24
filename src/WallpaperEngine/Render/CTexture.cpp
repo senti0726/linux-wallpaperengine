@@ -34,6 +34,9 @@ CTexture::CTexture (RenderContext& context, TextureUniquePtr header) :
 	    std::make_unique<MemoryStreamProtocol> (mipmap->uncompressedData.get (), mipmap->uncompressedSize),
 	    this->m_header->textureWidth, this->m_header->textureHeight
 	);
+	if (this->m_header->videoAspect > 0.0) {
+	    this->m_player->setCropAspect (this->m_header->videoAspect);
+	}
 	// setup texture video player
 	this->m_player->setMuted ();
 	this->m_player->setVolume (0.0f);

@@ -50,6 +50,8 @@ public:
      * render () call, so the video advances at the same rate as everything else in the scene.
      */
     void setFrameLocked (double secondsPerFrame);
+    /** cuts every frame to this width / height, centred, instead of showing all of it. Before playback only */
+    void setCropAspect (double aspect);
     void setMuted ();
     void clearMuted ();
     void setVolume (double volume);
@@ -91,6 +93,7 @@ protected:
     bool m_paused = false;
     bool m_frameLocked = false;
     double m_frameLockStep = 0.0;
+    double m_cropAspect = 0.0;
     /** render () calls so far; the video time is this times m_frameLockStep */
     mutable int64_t m_frameLockSlots = 0;
     /** video frames already stepped through, so we only step when the clock crosses a frame */

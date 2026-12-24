@@ -244,6 +244,20 @@ CImage::CImage (Wallpapers::CScene& scene, const Image& image) :
 	sheet->ignoreFrames ();
     }
 
+    // the user's own picture in the material's first slot, cut to the shape of the texture it replaces
+    if (const auto& first = *this->m_material.passes.front (); this->m_texture != nullptr && !first.textures.empty ()) {
+	if (const auto it = first.usertextures.find (first.textures.begin ()->first); it != first.usertextures.end ()) {
+	    if (auto user = this->getContext ().resolveUserTexture (
+		    this->getScene ().getScene ().project, it->second, *this->m_texture
+		);
+		user != nullptr) {
+		this->m_replacedTextureSize
+		    = glm::vec2 (this->m_texture->getRealWidth (), this->m_texture->getRealHeight ());
+		this->m_texture = std::move (user);
+	    }
+	}
+    }
+
     // detect texture (if any)
     if (this->m_texture == nullptr) {
 	if (this->m_image.shapeQuad) {
@@ -2621,6 +2635,11 @@ glm::vec2 CImage::getSize () const {
     if (!model.fullscreen && !model.autosize && model.width.value_or (0) > 0
 	&& model.height.value_or (0) > 0) {
 	return { static_cast<float> (*model.width), static_cast<float> (*model.height) };
+    }
+
+    // a user's picture doesn't resize the layer it is put on
+    if (this->m_replacedTextureSize.has_value ()) {
+	return *this->m_replacedTextureSize;
     }
 
     return { this->m_texture->getRealWidth (), this->m_texture->getRealHeight () };

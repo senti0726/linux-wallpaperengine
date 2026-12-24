@@ -156,6 +156,8 @@ struct Texture {
     FIF freeImageFormat = FIF_UNKNOWN;
     /** Versions of the image tied to a user property; their patches follow each mipmap */
     uint32_t variantCount = 0;
+    /** width / height a video is cut to, centred (a user's own video); 0 = the whole frame */
+    double videoAspect = 0.0;
     /** The amount of images in the texture file */
     uint32_t imageCount = 0;
     /** List of mipmaps */

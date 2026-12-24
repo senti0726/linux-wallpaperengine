@@ -882,6 +882,34 @@ void CPass::setupTextureUniforms () {
 	}
 	return this->getContext ().resolveTexture (textureName);
     };
+    // a slot tied to a user property shows the user's picture when there is one, else the slot keeps its own. WE only
+    // looks at slots that have a texture of their own; that one gives the shape the picture is cut to
+    const auto resolveUserTexture = [this, &resolvePassTexture] (const int index, const std::string& name)
+	-> std::shared_ptr<const TextureProvider> {
+	const auto& properties = this->m_renderable.getScene ().getScene ().project.properties;
+	if (!properties.contains (name)) {
+	    return resolvePassTexture (index, name);
+	}
+	const std::string* own = nullptr;
+	if (const auto it = this->m_override.textures.find (index); it != this->m_override.textures.end ()) {
+	    own = &it->second;
+	} else if (const auto it = this->m_pass.textures.find (index); it != this->m_pass.textures.end ()) {
+	    own = &it->second;
+	}
+	const auto texture = own != nullptr && !own->empty () ? resolvePassTexture (index, *own) : nullptr;
+	if (texture == nullptr) {
+	    return nullptr;
+	}
+	auto user = this->getContext ().resolveUserTexture (
+	    this->m_renderable.getScene ().getScene ().project, name, *texture
+	);
+	// only a layer's own texture gets its video played (CImage); in any other slot it would stay black
+	if (user != nullptr && (user->getFlags () & TextureFlags_Video) && user != this->m_renderable.getTexture ()) {
+	    sLog.error ("A user video only works as a layer's own picture, not for ", name);
+	    return nullptr;
+	}
+	return user;
+    };
 
     // first set default textures extracted from the shader
     // vertex shader doesn't seem to have texture info
@@ -944,7 +972,7 @@ void CPass::setupTextureUniforms () {
 
     for (const auto& [index, textureName] : this->m_pass.usertextures) {
 	try {
-	    auto texture = resolvePassTexture (index, textureName);
+	    auto texture = resolveUserTexture (index, textureName);
 	    if (texture == nullptr) {
 		continue;
 	    }
@@ -993,7 +1021,7 @@ void CPass::setupTextureUniforms () {
 
     for (const auto& [index, textureName] : this->m_override.usertextures) {
 	try {
-	    auto texture = resolvePassTexture (index, textureName);
+	    auto texture = resolveUserTexture (index, textureName);
 	    if (texture == nullptr) {
 		continue;
 	    }

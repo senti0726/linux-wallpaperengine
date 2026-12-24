@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <climits>
 #include <fcntl.h>
+#include <fstream>
 #include <sstream>
 #include <numeric>
 #include <unistd.h>
@@ -79,10 +80,46 @@ void WallpaperApplication::initializeSubsystems () {
     m_mediaSource = std::make_unique<WallpaperEngine::Media::DBusMediaSource> (std::chrono::milliseconds (2000));
 }
 
+/** The project.json of a preset: another wallpaper ("dependency") with its own settings and pictures, and no "type" */
+static std::optional<WallpaperEngine::Data::JSON::JSON> readPreset (const std::filesystem::path& path) {
+    std::ifstream file (path / "project.json");
+
+    if (!file) {
+	return std::nullopt;
+    }
+
+    std::stringstream contents;
+    contents << file.rdbuf ();
+    auto json = WallpaperEngine::Data::JSON::parseFile (contents.str ());
+
+    if (!json.is_object () || json.contains ("type") || !json.contains ("dependency")) {
+	return std::nullopt;
+    }
+
+    return json;
+}
+
 AssetLocatorUniquePtr WallpaperApplication::setupAssetLocator (const std::string& bg) const {
     auto container = std::make_unique<Container> ();
 
-    const std::filesystem::path path = bg;
+    std::filesystem::path path = bg;
+
+    // a preset has no scene of its own: the wallpaper it depends on is the folder next to it
+    const auto preset = readPreset (path);
+
+    if (preset.has_value ()) {
+	const auto& dependency = preset->at ("dependency");
+	const std::string id = dependency.is_string () ? dependency.get<std::string> () : dependency.dump ();
+	const auto base = std::filesystem::canonical (path).parent_path () / id;
+
+	if (id.empty () || !std::filesystem::exists (base / "project.json")) {
+	    sLog.exception (
+		"This is a preset of wallpaper ", id, ", which has to be downloaded too. Expected it in ", base.string ()
+	    );
+	}
+
+	path = base;
+    }
 
     container->registerAdapterFactory (std::make_unique<MediaCoverFactory> (*this->m_mediaSource));
     container->mount ("$mediaThumbnail", "$mediaThumbnail");
@@ -95,6 +132,11 @@ AssetLocatorUniquePtr WallpaperApplication::setupAssetLocator (const std::string
     try {
 	container->mount (path / "gifscene.pkg", "/");
     } catch (std::runtime_error&) { }
+
+    // the preset's own pictures ("files/..."), after its base: project.json has to be the base's
+    if (preset.has_value ()) {
+	container->mount (bg, "/");
+    }
 
     try {
 	container->mount (this->m_context.settings.general.assets, "/");
@@ -230,6 +272,26 @@ void WallpaperApplication::loadBackgrounds () {
 ProjectUniquePtr WallpaperApplication::loadBackground (const std::string& bg) {
     auto container = this->setupAssetLocator (bg);
     auto json = WallpaperEngine::Data::JSON::parseFile (container->readString ("project.json"));
+
+    // a preset's values go over the defaults of the wallpaper it is made from
+    if (const auto preset = readPreset (bg); preset.has_value () && preset->contains ("preset")
+	&& json.contains ("general") && json["general"].contains ("properties")) {
+	auto& properties = json["general"]["properties"];
+
+	for (const auto& cur : preset->at ("preset").items ()) {
+	    if (cur.value ().is_null () || !properties.contains (cur.key ()) || !properties[cur.key ()].is_object ()) {
+		continue;
+	    }
+
+	    auto& value = properties[cur.key ()]["value"];
+
+	    if (value.is_string () && !cur.value ().is_string ()) {
+		value = cur.value ().dump ();
+	    } else {
+		value = cur.value ();
+	    }
+	}
+    }
 
     // when a background is loaded, reset the screenshot variables
     // this allows taking screenshots after a background changes

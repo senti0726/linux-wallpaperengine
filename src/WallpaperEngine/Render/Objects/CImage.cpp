@@ -1714,6 +1714,7 @@ void CImage::setup () {
 	// opacity alpha squared (3302695207's "snow5" tint, alpha 0.54, blended at 0.29; WE measured 0.54)
 	this->m_neutralColor4 = { 1.0f, 1.0f, 1.0f, 1.0f };
 	this->m_passes.back ()->addUniform ("g_Color4", &this->m_neutralColor4);
+	this->m_colorBlendPass = this->m_passes.back ();
     }
 
     for (auto* pass : this->m_passes) {
@@ -2165,6 +2166,12 @@ void CImage::renderDependencyComposite () {
     if (pass->getDestination () != this->getScene ().getFBO ()) {
 	return;
     }
+    // WE blends with the scene only in the draw onto it (FUN_140245280), so the composite holds the layer before that
+    // (3827775516's lower eyelid, multiplied with the sky behind it, left a pale patch on the cheek)
+    if (pass == this->m_colorBlendPass && this->m_passes.size () > 1) {
+	this->copyToComposite (this->m_passes[this->m_passes.size () - 2]->getDestination ());
+	return;
+    }
 
     const auto dest = pass->getDestination ();
     const glm::mat4* mvp = pass->getModelViewProjectionMatrix ();
@@ -2210,13 +2217,18 @@ void CImage::renderDependencyComposite () {
     }
     pass->setEffectMatrices (mvp, inv, &this->m_lightModelScreenLocal);
 
-    if (this->m_finalOffscreenFBO == this->m_subFBO) {
-	const auto w = static_cast<GLint> (this->m_subFBO->getRealWidth ());
-	const auto h = static_cast<GLint> (this->m_subFBO->getRealHeight ());
-	glBindFramebuffer (GL_READ_FRAMEBUFFER, this->m_subFBO->getFramebuffer ());
-	glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_mainFBO->getFramebuffer ());
-	glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    this->copyToComposite (this->m_finalOffscreenFBO);
+}
+
+void CImage::copyToComposite (const std::shared_ptr<const CFBO>& from) const {
+    if (from == this->m_mainFBO || from != this->m_subFBO) {
+	return;
     }
+    const auto w = static_cast<GLint> (from->getRealWidth ());
+    const auto h = static_cast<GLint> (from->getRealHeight ());
+    glBindFramebuffer (GL_READ_FRAMEBUFFER, from->getFramebuffer ());
+    glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_mainFBO->getFramebuffer ());
+    glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
 void CImage::renderHiddenDependency () {
@@ -2238,7 +2250,13 @@ void CImage::renderHiddenDependency () {
 	this->updatePuppetAnimation ();
     }
 
+    std::shared_ptr<const CFBO> result = nullptr;
     for (Effects::CPass* pass : this->m_passes) {
+	// the blend with the scene stays out of the composite, as in renderDependencyComposite
+	if (pass == this->m_colorBlendPass && result != nullptr) {
+	    break;
+	}
+	result = pass->getDestination ();
 	// the last pass carries the layer's own blend mode, meant for the scene. Here nothing clears its target, so a
 	// translucent one piled up frame after frame (3648665981's scrolling maze became a blue smear). The layer's
 	// buffers hold what the pass writes, as in renderDependencyComposite; a lone puppet mesh pass keeps its blend
@@ -2253,16 +2271,7 @@ void CImage::renderHiddenDependency () {
     }
 
     // dependents sample _rt_imageLayerComposite_<id>_a by name, and the ping-pong may have ended on _b
-    const std::shared_ptr<const CFBO> result = this->m_passes.back ()->getDestination ();
-
-    if (result != this->m_mainFBO && (result == this->m_subFBO)) {
-	const auto w = static_cast<GLint> (result->getRealWidth ());
-	const auto h = static_cast<GLint> (result->getRealHeight ());
-
-	glBindFramebuffer (GL_READ_FRAMEBUFFER, result->getFramebuffer ());
-	glBindFramebuffer (GL_DRAW_FRAMEBUFFER, this->m_mainFBO->getFramebuffer ());
-	glBlitFramebuffer (0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    }
+    this->copyToComposite (result);
 }
 
 

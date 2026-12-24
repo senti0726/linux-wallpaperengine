@@ -96,6 +96,8 @@ protected:
     /** runs a hidden layer's passes into its composite target for the objects that depend on it */
     void renderHiddenDependency ();
     void renderDependencyComposite ();
+    /** copies a ping-pong buffer into _rt_imageLayerComposite_<id>_a, unless it already is that one */
+    void copyToComposite (const std::shared_ptr<const CFBO>& from) const;
 
     void updateScreenSpacePosition ();
     /** a layer placed by the 3D camera; fullscreen layers and the bloom cover the screen whatever the view */
@@ -198,6 +200,8 @@ private:
     glm::mat4 m_modelViewProjectionScreenLocalInverse = {};
     // the buffer the final pass would draw to were it not the last; see renderDependencyComposite
     std::shared_ptr<const CFBO> m_finalOffscreenFBO = nullptr;
+    // the extra pass that blends a layer with a colorBlendMode onto the scene, last in m_passes
+    Effects::CPass* m_colorBlendPass = nullptr;
     // the last pass's matrix while a compose layer draws this layer into its buffer (renderInto)
     glm::mat4 m_redirectMVP = glm::mat4 (1.0f);
     glm::mat4 m_redirectMVPInverse = glm::mat4 (1.0f);

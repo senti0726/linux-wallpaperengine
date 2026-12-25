@@ -181,6 +181,11 @@ private:
     void setupPuppetGeometryCallback (Effects::CPass* pass) const;
     ResolvedTransform updateGeometryBuffers ();
     [[nodiscard]] glm::vec2 resolveGeometrySize (float sceneWidth, float sceneHeight, glm::vec3& origin) const;
+    /**
+     * The part of the scene a fullscreen layer covers (u0, v0, u1, v1). WE draws straight to the screen, so there it is
+     * the screen; we draw the whole canvas and crop it afterwards. 3791967416's spotlight came out 1.34x too big
+     */
+    [[nodiscard]] glm::vec4 screenPart () const;
     void updateScenePosition (
 	const glm::vec3& origin, const glm::vec2& size, const glm::vec3& scale, float sceneWidth, float sceneHeight
     );

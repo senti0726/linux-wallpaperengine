@@ -2160,9 +2160,15 @@ void CImage::renderComposeChildren (const std::shared_ptr<const CFBO>& fbo) {
 
     // screen clip space -> this layer's buffer, the mapping the copy pass uses: texcoord u 0..1 is scene x
     // m_pos.x..m_pos.z, v 0..1 is scene y m_pos.w..m_pos.y (uploadGeometryBuffers), in clip space -1..1.
-    // WE: view = inverse of the layer's world matrix, ortho +-size/2 (FUN_1401ecb20); fullscreen keeps the screen
+    // WE: view = inverse of the layer's world matrix, ortho +-size/2 (FUN_1401ecb20); fullscreen keeps the screen,
+    // here the part of the canvas that is on it
     glm::mat4 toTarget (1.0f);
-    if (!this->getImage ().model->fullscreen) {
+    if (this->getImage ().model->fullscreen) {
+	const glm::vec4 part = this->screenPart () * 2.0f - 1.0f;
+	const glm::vec2 half = glm::vec2 (part.z - part.x, part.w - part.y) / 2.0f;
+	toTarget = glm::scale (toTarget, { 1.0f / half.x, 1.0f / half.y, 1.0f });
+	toTarget = glm::translate (toTarget, { -(part.x + part.z) / 2.0f, -(part.y + part.w) / 2.0f, 0.0f });
+    } else {
 	const float w = this->m_pos.z - this->m_pos.x;
 	const float h = this->m_pos.y - this->m_pos.w;
 	glm::mat4 local = glm::translate (glm::mat4 (1.0f), { -1.0f, -1.0f, 0.0f });
@@ -2341,11 +2347,29 @@ glm::vec2 CImage::resolveGeometrySize (float sceneWidth, float sceneHeight, glm:
     }
 
     if (this->getImage ().model->fullscreen) {
-	size = { sceneWidth, sceneHeight };
-	origin = { sceneWidth / 2.0f, sceneHeight / 2.0f, 0.0f };
+	const glm::vec4 part = this->screenPart ();
+	size = glm::vec2 (part.z - part.x, part.w - part.y) * glm::vec2 (sceneWidth, sceneHeight);
+	// origins are y up, the part's v runs down
+	origin = { (part.x + part.z) / 2.0f * sceneWidth, (1.0f - (part.y + part.w) / 2.0f) * sceneHeight, 0.0f };
     }
 
     return size;
+}
+
+glm::vec4 CImage::screenPart () const {
+    constexpr glm::vec4 whole (0.0f, 0.0f, 1.0f, 1.0f);
+    const WallpaperState& state = this->getScene ().getState ();
+    if (!this->getImage ().model->fullscreen || this->getId () == -1 || !this->getScene ().getCamera ().isOrthogonal ()
+	|| state.getViewportWidth () <= 0) {
+	return whole;
+    }
+    const auto uvs = state.getTextureUVs ();
+    const glm::vec2 scene (this->getScene ().getWidth (), this->getScene ().getHeight ());
+    // whole scene pixels, so the copy of the scene stays sharp; bars (scaling "fit") are outside the scene
+    const glm::vec2 start = glm::round (glm::vec2 (uvs.ustart, std::min (uvs.vstart, uvs.vend)) * scene);
+    const glm::vec2 end = glm::round (glm::vec2 (uvs.uend, std::max (uvs.vstart, uvs.vend)) * scene);
+    const glm::vec4 part (glm::max (start, 0.0f) / scene, glm::min (end, scene) / scene);
+    return part.z > part.x && part.w > part.y ? part : whole;
 }
 
 void CImage::updateScenePosition (
@@ -2427,6 +2451,12 @@ void CImage::uploadGeometryBuffers (const glm::vec2& size) {
 	    realY = -1.0f;
 	    realWidth = 1.0f;
 	    realHeight = 1.0f;
+	    // its copy pass reads the scene by texcoord: only the part on screen
+	    const glm::vec4 part = this->screenPart ();
+	    x = part.x;
+	    y = part.y;
+	    width = part.z;
+	    height = part.w;
 	}
     }
 
@@ -2484,6 +2514,10 @@ CImage::ResolvedTransform CImage::updateGeometryBuffers () {
     if (this->m_hasPuppetMesh && size != previousSize) {
 	this->m_puppetSize = size;
 	this->updatePuppetPositionBuffer (size, this->m_puppetRawPositions);
+    }
+    // the output's crop isn't known while the constructor makes the buffers
+    if (this->getImage ().model->fullscreen && size != previousSize) {
+	this->resizeLayer (size);
     }
 
     this->updateScenePosition (origin, size, scale, sceneWidth, sceneHeight);

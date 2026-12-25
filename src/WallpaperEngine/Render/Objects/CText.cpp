@@ -481,7 +481,7 @@ FT_Face CText::faceFor (char32_t cp) {
 	    return face;
 	}
     }
-    return m_ftFace;
+    return nullptr;
 }
 
 namespace {
@@ -509,13 +509,26 @@ CText::ShapedLine CText::shapeLine (const std::u32string& line) {
     ShapedLine result;
     int pen = 0;
 
-    for (size_t start = 0; start < line.size ();) {
-	// one run per font: code points the scene's font lacks come from the fallback
-	FT_Face face = this->faceFor (line[start]);
-	size_t end = start + 1;
-	while (end < line.size () && (isBlank (line[end]) || this->faceFor (line[end]) == face)) {
-	    end++;
+    // One run per font (FUN_1401b9330): blanks, joiners and code points no font has stay in the current run, and
+    // those before the first run are dropped
+    struct Run {
+	FT_Face face;
+	size_t start;
+    };
+    std::vector<Run> runs;
+    for (size_t i = 0; i < line.size (); i++) {
+	if (isBlank (line[i]) || line[i] == U'\u200D') {
+	    continue;
 	}
+	FT_Face face = this->faceFor (line[i]);
+	if (face != nullptr && (runs.empty () || runs.back ().face != face)) {
+	    runs.push_back ({ face, i });
+	}
+    }
+
+    for (size_t r = 0; r < runs.size (); r++) {
+	const auto [face, start] = runs[r];
+	const size_t end = r + 1 < runs.size () ? runs[r + 1].start : line.size ();
 
 	// WE shapes with harfbuzz: kerning and ligatures apply, advances are unhinted (hb-ft's default)
 	hb_font_t* font = hb_ft_font_create_referenced (face);
@@ -531,6 +544,10 @@ CText::ShapedLine CText::shapeLine (const std::u32string& line) {
 	const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos (buffer, &count);
 	const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions (buffer, &count);
 	for (unsigned int i = 0; i < count; i++) {
+	    if (infos[i].codepoint == 0) {
+		// no font has it: WE draws no missing-glyph box and leaves no gap (FUN_1401b9c50)
+		continue;
+	    }
 	    ShapedGlyph glyph { .face = face, .index = infos[i].codepoint, .cluster = infos[i].cluster };
 	    FT_Glyph outline = nullptr;
 	    if (FT_Load_Glyph (face, glyph.index, FT_LOAD_NO_BITMAP) == 0 && FT_Get_Glyph (face->glyph, &outline) == 0) {
@@ -551,7 +568,6 @@ CText::ShapedLine CText::shapeLine (const std::u32string& line) {
 	}
 	hb_buffer_destroy (buffer);
 	hb_font_destroy (font);
-	start = end;
     }
 
     for (const auto& glyph : result.glyphs) {

@@ -792,8 +792,17 @@ void CPass::setupShaders () {
 	= Shaders::GLSLContext::get ().toGlsl (this->m_shader->vertex (), this->m_shader->fragment ());
 
     // compile the shaders
-    const GLuint vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER);
-    const GLuint fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER);
+    GLuint vertexShaderID = 0;
+    GLuint fragmentShaderID = 0;
+    try {
+	vertexShaderID = compileShader (vertex.c_str (), GL_VERTEX_SHADER);
+	fragmentShaderID = compileShader (fragment.c_str (), GL_FRAGMENT_SHADER);
+    } catch (...) {
+	// both stages: a driver error in one is often caused by the other's interface
+	Shaders::GLSLContext::dumpFailedShader ("gl-vert", vertex);
+	Shaders::GLSLContext::dumpFailedShader ("gl-frag", fragment);
+	throw;
+    }
     // create the final program
     this->m_programID = glCreateProgram ();
     // link the shaders together

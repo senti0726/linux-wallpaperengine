@@ -23,6 +23,9 @@ public:
 
     [[nodiscard]] static GLSLContext& get ();
 
+    /** WPE_SHADER_DUMP=<dir>: write a rejected shader's source there (no-op when unset) */
+    static void dumpFailedShader (const char* stage, const std::string& source);
+
     /**
      * Transparent overlay: layer blend modes (Overlay, Screen... in WE's genericimage shaders) blend against
      * the scene behind, which the overlay does not have. With a backdrop set they blend against that grey

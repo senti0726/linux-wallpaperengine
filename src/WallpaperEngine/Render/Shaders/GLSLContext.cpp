@@ -246,9 +246,8 @@ void copyAssignedAttributes (std::string& vertex) {
 }
 } // namespace
 
-namespace {
-// WPE_SHADER_DUMP=<dir>: write the source of a shader glslang rejects, to find the failing line
-void dumpFailedShader (const char* stage, const std::string& source) {
+// WPE_SHADER_DUMP=<dir>: write the source of a shader glslang or the GL driver rejects, to find the failing line
+void GLSLContext::dumpFailedShader (const char* stage, const std::string& source) {
     const char* dir = std::getenv ("WPE_SHADER_DUMP");
     if (dir == nullptr)
 	return;
@@ -256,7 +255,6 @@ void dumpFailedShader (const char* stage, const std::string& source) {
     std::ofstream out (std::string (dir) + "/" + stage + "-" + std::to_string (count++) + ".glsl");
     out << source;
 }
-} // namespace
 
 std::pair<std::string, std::string> GLSLContext::toGlsl (const std::string& vertexIn, const std::string& fragmentIn) {
     std::string vertex = dropUnmatchedEndifs (vertexIn);

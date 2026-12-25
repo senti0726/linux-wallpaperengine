@@ -79,10 +79,12 @@ SceneUniquePtr WallpaperParser::parseScene (const JSON& file, Project& project) 
                     // bloomhdrstrength 2.0, bloomhdrthreshold 1.0. 0/0 left `bloom: true` scenes flat (820654165)
                     .strength = general.user (hdr ? "bloomhdrstrength" : "bloomstrength", properties, 2.0f),
                     .threshold = general.user (hdr ? "bloomhdrthreshold" : "bloomthreshold", properties, hdr ? 1.0f : 0.65f),
-                    .hdrScatter = general.optional ("bloomhdrscatter", 1.0f),
-                    .hdrFeather = general.optional ("bloomhdrfeather", 0.1f),
-                    .hdrIterations = general.optional ("bloomhdriterations", 8),
-                    .tint = general.optional ("bloomtint", glm::vec3 (1.0f)),
+                    // these four can be bound to a user property ({"user": ..., "value": ...}) like their
+                    // neighbours; a plain optional() threw on that object (workshop 3085606089, 3477054430)
+                    .hdrScatter = general.user ("bloomhdrscatter", properties, 1.0f)->value->getFloat (),
+                    .hdrFeather = general.user ("bloomhdrfeather", properties, 0.1f)->value->getFloat (),
+                    .hdrIterations = general.user ("bloomhdriterations", properties, 8)->value->getInt (),
+                    .tint = general.user ("bloomtint", properties, glm::vec3 (1.0f))->value->getVec3 (),
                 },
                 .parallax = {
                     .enabled = general.user ("cameraparallax", properties, false),

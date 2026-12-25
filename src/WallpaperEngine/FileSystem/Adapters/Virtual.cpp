@@ -14,7 +14,12 @@ ReadStreamSharedPtr VirtualAdapter::open (const std::filesystem::path& path) con
 	throw std::filesystem::filesystem_error ("Cannot find file", path, std::error_code ());
     }
 
-    return file->second;
+    // a fresh stream on every open: handing out the stored one meant the second reader of a file started at
+    // its end and got "" (the second commands/copy pass in workshop 1444077782, 3510729512, 3650020234)
+    const auto& stored = file->second;
+    auto buffer = std::make_unique<char[]> (stored->m_size);
+    std::memcpy (buffer.get (), stored->m_buffer.get (), stored->m_size);
+    return std::make_shared<MemoryStream> (std::move (buffer), stored->m_size);
 }
 
 bool VirtualAdapter::exists (const std::filesystem::path& path) const { return this->files.contains (path); }

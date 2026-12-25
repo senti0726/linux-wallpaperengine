@@ -6,7 +6,7 @@
 namespace WallpaperEngine::Data::Utils {
 struct MemoryStream : std::istream, private std::streambuf {
     MemoryStream (std::unique_ptr<char[]> buffer, const size_t size) :
-	std::istream (this), m_buffer (std::move (buffer)) {
+	std::istream (this), m_buffer (std::move (buffer)), m_size (size) {
 	this->setg (this->m_buffer.get (), this->m_buffer.get (), this->m_buffer.get () + size);
     }
 
@@ -24,6 +24,7 @@ struct MemoryStream : std::istream, private std::streambuf {
     }
 
     std::unique_ptr<char[]> m_buffer;
+    size_t m_size;
 };
 
 using MemoryStreamSharedPtr = std::shared_ptr<MemoryStream>;
